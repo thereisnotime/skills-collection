@@ -831,22 +831,23 @@ export async function forgetRunner(id: string): Promise<{ ok: true; forgotten: s
 const runPath = (source: string, run: string, tail: string): string => `/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/${tail}`;
 export type Decision = "fair" | "not_fair";
 /** One item that holds the label on the run's current receipt, with its latest decision on that receipt (null: not decided on this receipt). */
-export interface DecisionItem { id: string; kind: string; plain: string; file: string | null; raw: string; decision: Decision | null; decided_by: string | null; decided_at: string | null; note: string | null; advice?: unknown }
+export interface Dispute { owner: string; status: "open" | "resolved" | "historical"; resolved_by_decision: number | null; evidence: { receipt_sha256: string; href: string } | null }
+export interface DecisionItem { dispute?: Dispute; id: string; kind: string; plain: string; file: string | null; raw: string; decision: Decision | null; decided_by: string | null; decided_at: string | null; note: string | null; advice?: unknown }
 /** One recorded decision, newest first. stale: it applied to an earlier receipt than the run's current one. */
-export interface DecisionRecord { id: number; item_id: string; item_kind: string; item_file: string | null; decision: Decision; note: string | null; by: string; at: string; receipt_sha256: string; stale: boolean }
+export interface DecisionRecord { dispute?: Dispute; id: number; item_id: string; item_kind: string; item_file: string | null; decision: Decision; note: string | null; by: string; at: string; receipt_sha256: string; stale: boolean }
 export interface ReadyRecord { by: string; at: string; pr_url: string; head_sha: string; comment_posted: boolean; status_set: boolean }
 /** GET /v1/runs/:source/:run/decisions. decidable: finished, labelled TESTED, with a sealed receipt. */
 export interface RunDecisions { source_id: string; run_id: string; display_label: string | null; decidable: boolean; receipt_sha256: string | null; pr_url: string | null; items: DecisionItem[]; all_fair: boolean; decisions: DecisionRecord[]; ready: ReadyRecord | null; /** why the work cannot be sent back: a new start would open a second pull request */ no_send_back?: string }
-export const getDecisions = (source: string, run: string): Promise<RunDecisions> => get<RunDecisions>(runPath(source, run, "decisions"));
+export const getDecisions = (source: string, run: string): Promise<RunDecisions> => get<RunDecisions>(runPath(source, run, "decisions"), { fresh: true });
 /** The retry route's request the server returns with a not_fair decision. note_carried: the new run gets the note as a direction. */
 export interface RetryRequest { method: "POST"; path: string; headers: Record<string, string>; body: Record<string, never>; note: string; note_carried: boolean }
 export interface DecisionResult { ok: true; existing: boolean; decision: Omit<DecisionRecord, "stale">; all_fair: boolean; retry?: RetryRequest; no_send_back?: string }
-/** POST /v1/runs/:source/:run/decisions { item, decision, note? }. item is the item's id. */
-export const postDecision = (source: string, run: string, item: string, decision: Decision, note?: string): Promise<DecisionResult> =>
-  postJson(runPath(source, run, "decisions"), { item, decision, ...(note && note.trim() ? { note: note.trim() } : {}) });
+/** POST /v1/runs/:source/:run/decisions { item, decision, note?, receipt_sha256? }. item is the item's id. */
+export const postDecision = (source: string, run: string, item: string, decision: Decision, note?: string, receipt?: string | null): Promise<DecisionResult> =>
+  postJson(runPath(source, run, "decisions"), { item, decision, ...(receipt ? { receipt_sha256: receipt } : {}), ...(note && note.trim() ? { note: note.trim() } : {}) });
 export interface ReadyResult { ok: true; existing: boolean; pr_url: string; was_draft?: boolean; comment_posted: boolean; status_set: boolean; by?: string; at?: string }
 /** POST /v1/runs/:source/:run/ready {}: every item fair, the policy allows it, a pull request exists. Refusals: role_cannot_approve, not_ready_for_review, not_all_fair, no_pull_request, ... */
-export const markReady = (source: string, run: string): Promise<ReadyResult> => postJson(runPath(source, run, "ready"), {});
+export const markReady = (source: string, run: string, receipt?: string | null): Promise<ReadyResult> => postJson(runPath(source, run, "ready"), receipt ? { receipt_sha256: receipt } : {});
 const RETRY_PATH = /^\/v1\/runs\/[^/]+\/[^/]+\/retry$/;
 /** Send the work back: the exact request the decisions route returned (POST to the run's own retry route, empty body). Any other path is refused here. */
 export async function sendBack(retry: RetryRequest): Promise<{ ok?: boolean; command?: string; tries_note?: string }> {
@@ -967,7 +968,7 @@ export async function doAction(a: NeedAction, asked: Record<string, string>): Pr
 export type NeedKind = "question" | "approval" | "hold";
 export interface Need {
   id: string; kind: NeedKind; title: string; about?: string; repo: string | null; why: string; at: string | null; link: string; run: { source_id: string; run_id: string } | null;
-  question: QuestionCard | null; items: { id: string; plain: string; file: string | null }[]; pr_url: string | null; goal: { program_id: string; repo: string; run_id: string | null; lines: string[] } | null;
+  question: QuestionCard | null; items: { id: string; plain: string; file: string | null; receipt_sha256?: string }[]; pr_url: string | null; goal: { program_id: string; repo: string; run_id: string | null; lines: string[] } | null;
   lines?: ResultLines | null; /** the proof its row in Work shows */ proof?: WorkProof; actions?: NeedAction[]; /** a host that needs a yes before the run can go on there */ stand_in?: HostAsk; odd?: Odd | null; steps: string[]; app: AppRef | null;
   /** recurring jobs this card is about, each with its own buttons, and old schedules that became none */ jobs?: { id: string; name: string; repo: string; when: string; what: string; note: string | null; actions: NeedAction[] }[]; left_out?: { repo: string; name: string; why: string }[];
   /** the stored reading of a finished run (routes/needs.ts riskOf); null when the run has none: no reading is never "routine" */ risk?: RiskView | null;
@@ -1056,8 +1057,19 @@ export interface ShipLine {
 }
 /** One move or take-back of a change across repositories, as the signed record keeps it (loki-ts/src/ship/program_deploy.ts). A step names the folder it changes; ship is the id of that step's own line. */
 export interface ProgramRow { step: string; ship: string | null; end: string }
+export interface RecordedProbe {
+  service: string; environment: ShipEnvironment; status: "healthy" | "FAILED_HEALTH"; http: number | null; attempts: number; at: string;
+  /** Customer examples against this service, separate from HTTP health and signed reports of application effects. */
+  customer?: { status: "passed" | "failed" | "unknown"; reads: number };
+}
+type OutcomeTotals = Record<"expected" | "settled" | "pending" | "failed" | "duplicate" | "unknown", number>;
+type RecordedOutcome = { state: "waiting" } | { state: "outstanding" | "observed_clear"; reports_verified: true; observed_at: string; totals: OutcomeTotals };
 export interface ShipProgram {
   /** Rehearsal only. The service result does not include a customer outcome. */ effects_required?: true;
+  /** Individual responses recorded during this rehearsal. A staging attempt may include only preview checks. */
+  phase_health?: RecordedProbe[];
+  /** One later observation. The policy flag records permission only. */
+  monitoring?: { at: string; state: "healthy" | "degraded" | "held"; sample: number; samples: number; auto_rollback: boolean; checks: RecordedProbe[]; outcome?: RecordedOutcome };
   id: string; kind: "program"; at: string; target: string; environment: ShipEnvironment; by: string | null; trusted: boolean;
   data: { program: string; composite_sha256?: string; release_sha256?: string; order: string[]; moved: ProgramRow[]; rolled_back: ProgramRow[]; /** true: a take-back */ reverse: boolean; rehearsal: boolean; ok: boolean; /** the step whose new build is, or may be, there and was not accepted: the steps before it stayed */ waits?: string | null; /** started: it has not ended; the rows say how far it got */ end?: "started"; trace_id?: string | null };
   /** the goal this change belongs to, in its own words; null when no folder here keeps its record */ goal_words?: string | null;
@@ -1073,9 +1085,11 @@ export interface PlanView { target: string; environment: string; provider: strin
 export interface ShipPlanAnswer { plans: PlanView[]; digest: string; can_decide: boolean }
 export type CustomerReview = { move: string; environment: ShipEnvironment; checked_at: string; plan_passed: boolean;
   /** The plan compares sender and receiver operation IDs. Only observed_clear confirms a match. */ matched_operations?: true;
-  /** Both reports must match the intake list fixed before rollout. */ intake_pinned?: true } &
-  ({ state: "waiting" } | { state: "outstanding" | "observed_clear"; observed_at: string; expires_at: string;
-    totals: Record<"expected" | "settled" | "pending" | "failed" | "duplicate" | "unknown", number> });
+  /** Both reports must match the intake list fixed before rollout. */ intake_pinned?: true;
+  /** The operator fixed expected results and signer identities before rollout. */ outcome_pinned?: true } &
+  ({ state: "waiting"; reports_verified?: never } | { state: "outstanding" | "observed_clear"; observed_at: string; expires_at: string;
+    /** Signatures checked. The counts say whether the results match. */ reports_verified?: true;
+    totals: OutcomeTotals });
 export const getCustomerReview = (repo: string, p: ShipProgram): Promise<CustomerReview> =>
   get<CustomerReview>(`/v1/ship/plan${filterQs({}, { repo, target: p.target, environment: p.environment, move: p.id })}`, { fresh: true, timeoutMs: 32_000 });
 export const getShipPlan = (repo: string, target: string, environment: string): Promise<ShipPlanAnswer> => get<ShipPlanAnswer>(`/v1/ship/plan${filterQs({}, { repo, target, environment })}`);
@@ -1120,7 +1134,8 @@ export const getMoves = (): Promise<{ moves: MoveOf[]; unread: { repo: string; i
 export interface StopReach { gates: number; boxes: number; items: number; not_reached: string[]; still_alive: string[] }
 export interface StopView { id: string; kind: "run" | "goal" | "org" | "all"; target: string; org_id: string | null; reason: string | null; by: string; at: string; lifted_at: string | null; lifted_by: string | null; reached: StopReach }
 export const getStops = (): Promise<{ stops: StopView[] }> => get<{ stops: StopView[] }>("/v1/stop");
-export const postStop = (scope: StopView["kind"], reason: string, target?: string): Promise<{ stop: StopView }> => postJson<{ stop: StopView }>("/v1/stop", { scope, reason, ...(target ? { target } : {}) });
+export const postStop = (scope: StopView["kind"], reason: string, target?: string, retryId?: string): Promise<{ stop: StopView }> =>
+  postJson<{ stop: StopView }>("/v1/stop", { scope, reason, ...(target ? { target } : {}), ...(retryId ? { retry_id: retryId } : {}) });
 export const liftStopById = (id: string): Promise<{ stop: StopView }> => postJson<{ stop: StopView }>(`/v1/stop/${encodeURIComponent(id)}/lift`, {});
 
 // ---- Montrics: the one page of numbers (server routes/montrics.ts, drift.ts, safety.ts). Time is UTC. The browser prints these as sent and counts nothing. ----
@@ -1139,7 +1154,23 @@ export interface Difference { what: string; a: { where: string; value: string };
 export interface DriftReport { checked_at: string; compared: number; not_compared: number; differences: Difference[]; say: string }
 /** From which day today's label rule holds on this Hub, by which version, and how many finished runs read lower because of it. */
 export interface LabelRule { since: string | null; by: string; lowered: number }
+type OutcomeRate = { value: number | null; of: number; missing: number };
+export interface DeliveryWindow {
+  deployments: number;
+  delivery_minutes: OutcomeRate;
+  failures: OutcomeRate & { n: number };
+  recovery_minutes: OutcomeRate;
+  rework: OutcomeRate & { n: number };
+}
+export interface TeamBaseline {
+  team: string; org: string; from: number; split: number; until: number; partial: boolean;
+  missing: { links: number; risk: number; history: number };
+  comparisons: { target: string; environment: string; cohort: { repo: string; risk: string };
+    baseline: DeliveryWindow; current: DeliveryWindow;
+    delta: Record<Exclude<keyof DeliveryWindow, "deployments">, number | null> | null }[];
+}
 export interface MontricsPage {
+  delivery_baseline?: TeamBaseline | null;
   /** absent on an older server */ rule?: LabelRule;
   period: Period; before: Period; days: number; scope: Scope; tz: "UTC"; read_at: ReadAt; late: Late[]; say: string; six: Figure[]; cost_per_delivered: string; /** the server's text, printed as sent */ cost_per_kept: string;
   activity: { sessions: Figure; pieces: number; running: Figure; lost: Figure; not_now?: Figure; repositories: number; people: number };
@@ -1228,18 +1259,25 @@ export type DeliverStateName = "opened" | "answering" | "up_to_date" | "answered
 export type DeliverUndo = "disarm" | "revert" | "take_back_preview" | "take_back_staging" | "take_back_production";
 /** by null: Loki. */
 export interface DeliverStep { n: number; at: string; state: DeliverStateName; act: string | null; by: string | null; say: string; ok: boolean; undo: DeliverUndo | null; undone: boolean; ids: Readonly<Record<string, string | null>>; trace_id: string | null }
-export interface DeliveryChangeView { change: string; pr_url: string; title: string; state: DeliverStateName; say: string; waits: string | null; run_id: string | null; trace_id: string | null; head?: string | null; armed_head?: string | null; merge_commit?: string | null; merged_at?: string | null; live_at?: string | null; rehearsal?: boolean; steps: (DeliverStep & { can_undo: boolean })[] }
+export interface DeliveryChangeView { auto_rehearse?: boolean; change: string; pr_url: string; title: string; state: DeliverStateName; say: string; waits: string | null; run_id: string | null; trace_id: string | null; head?: string | null; armed_head?: string | null; merge_commit?: string | null; merged_at?: string | null; live_at?: string | null; rehearsal?: boolean; steps: (DeliverStep & { can_undo: boolean })[] }
 export interface DeliveryState { on: boolean; by: string | null; targets: string[]; until: string | null; limit_usd: number | null; spent_usd: number }
 export interface DeliveryView {
+  requested_repo?: string;
+  rehearsal_control?: { target: string; target_sha256: string; enabled: boolean; review: string };
+  unreadable?: number;
+  hold?: { kind: "unreadable" | "cancellation" | "confirmation" | "approval"; change: string | null; say: string };
   available_targets?: { name: string; target_sha256: string; rehearsal: boolean }[];
   failing?: { change: string; pr_url: string; at: string; say: string; step: number | null }[];
   repo: string; state: DeliveryState; say: string; will: string[]; still_yours: string[]; price: { per_change_usd: number | null; say: string }; limit_say: string; journeys: { confirmed: number; shown_to_fail: number; say: string }; host: { can_arm: boolean; say: string };
-  changes: DeliveryChangeView[]; batches: { target: string; commit: string; changes: string[]; approvers: string[]; rehearsal?: boolean; say: string }[]; taken_back: { change: string; pr_url: string; at: string; say: string; revert_url: string | null; answered: boolean; /** what Loki did about a repair; absent on an older server */ repair?: { say: string; work: string | null } | null; /** this viewer may start one now */ can_repair?: boolean }[]; can: ("on" | "off")[];
+  changes: DeliveryChangeView[]; batches: { target: string; commit: string; changes: string[]; approvers: string[]; rehearsal?: boolean; say: string }[]; taken_back: { change: string; pr_url: string; at: string; say: string; revert_url: string | null; answered: boolean; /** what Loki did about a repair; absent on an older server */ repair?: { say: string; work: string | null; active?: boolean } | null; /** this viewer may start one now */ can_repair?: boolean }[]; can: ("on" | "off")[];
 }
 export interface JourneyResult { ok: boolean | null; say: string; at: string; commit: string | null }
 export interface JourneyView {
   review?: string;
-  coverage?: { files: string[]; path: string; input: string; limit?: number; cases: { value: string | number; status: number; body: string }[] };
+  coverage?: { files: string[]; path: string; input: string; limit?: number;
+    range?: { min: number; max: number } & ({ kind: "threshold" } |
+      { kind: "linear"; multiplier: number; offset: number; prefix: string; suffix: string });
+    cases: { value: string | number; status: number; body: string }[] };
   id: string; words: string; expected: string; wrong: string[]; kind: "http" | "browser"; routes: string[]; check: string; sha256: string;
   state: "proposed" | "confirmed" | "changed"; by: string | null; at: string | null; shown_to_fail: JourneyResult | null; head: JourneyResult | null; live: (JourneyResult & { target: string }) | null; flaky: boolean; counts: boolean; can: ("confirm" | "remove" | "check")[]; say: string;
 }
@@ -1251,8 +1289,18 @@ async function shipPost(path: string, body: unknown): Promise<string> {
   if (j.ok === false) throw new Error(j.say ?? "Loki did not do it.");
   return j.say ?? "Done.";
 }
-export const getDelivery = (repo: string): Promise<DeliveryView> => get<DeliveryView>(`/v1/ship/delivery?repo=${encodeURIComponent(repo)}`);
+export async function getDelivery(repo: string): Promise<DeliveryView> {
+  const view = await get<DeliveryView>(`/v1/ship/delivery?repo=${encodeURIComponent(repo)}`);
+  const name = repo.toLowerCase(), key = view.repo.toLowerCase();
+  // Older Hubs only identify the default host. Other hosts need the server's explicit slug resolution.
+  const matches = view.requested_repo === undefined
+    ? key === name || key === `github.com/${name}`
+    : view.requested_repo === repo && key.endsWith(`/${name}`);
+  if (!matches) throw new Error("Delivery belongs to a different repository. Refresh to try again.");
+  return view;
+}
 export const deliveryOn = (repo: string, ask: DeliveryOnAsk = {}): Promise<string> => shipPost("/v1/ship/delivery/on", { repo, ...ask });
+export const setRehearsal = (repo: string, enabled: boolean, review: string): Promise<string> => shipPost("/v1/ship/delivery/rehearsal", { repo, enabled, review });
 export const startRepair = (repo: string, change: string): Promise<string> => shipPost("/v1/ship/delivery/repair", { repo, change });
 export const deliveryOff = (repo: string): Promise<string> => shipPost("/v1/ship/delivery/off", { repo });
 export const deliveryUndo = (repo: string, change: string, step: number): Promise<string> => shipPost("/v1/ship/delivery/undo", { repo, change, step });

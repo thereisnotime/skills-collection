@@ -481,6 +481,173 @@ await leg("a damaged cell of the sign-in settings: no 500, no more access than b
   eq([saved.status, saved.json.unreadable, saved.json.draft, saved.json.provider.group_roles], [200, null, null, { devs: "operator" }], "saving again mends it");
   h.stop();
 });
+await leg("team preview is scoped, read only and fails closed", async () => {
+  const h = hub();
+  try {
+    ORG(h);
+    person(h, "acme", "admin@acme.example", "admin");
+    const token = ten.createToken(h.db, { orgId: "acme", name: "preview", userId: "admin@acme.example" }).token;
+    const db = h.db.$client;
+    db.run("insert into teams (org_id,id,name,created_at) values ('acme','red','Red','2026-01-01'), ('acme','green','Green','2026-01-01'), ('beta','blue','Blue','2026-01-01')");
+    ten.addTeamRepos(h.db, { orgId: "acme", teamId: "red", repos: ["acme/api"] });
+    ten.addProjectRepos(h.db, { orgId: "acme", repos: ["acme/store"] });
+    ten.addTeamRepos(h.db, { orgId: "acme", teamId: "green", repos: ["acme/store"] });
+    eq((await api(h, "PUT", "/v1/teams/pools", token, { team: "green", owner: "admin@acme.example", usd: 9 })).status, 200, "sibling budget");
+    const run = db.query(`insert into runs (source_id,run_id,started_at,ended_at,org_id,origin_repo,cost_usd,
+      partial_usd,measured_sessions,total_sessions,input_tokens,output_tokens,last_seq,tampered)
+      values ('s',?,?,?,'acme',?,5,0,1,1,10,10,1,0)`);
+    const now = new Date().toISOString();
+    run.run("current", now, now, "acme/api");
+    run.run("old", "2020-01-01", "2020-01-01", "acme/api");
+    run.run("other", "invalid", "invalid", "acme/web");
+    run.run("sibling", "2020-01-01", "2020-01-01", "acme/store");
+    run.run("logged", "2020-01-01", "2020-01-01", "acme/api");
+    db.run("update runs set last_event_at = '2020-01-01' where run_id in ('logged','sibling')");
+    for (const id of ["logged", "old", "sibling"]) db.run("insert into events (source_id,run_id,seq,ts,type,data,line_sha256,received_at) values ('s',?,1,?,'start','{}','sha',?)", [id, now, now]);
+    const read = (team: string) => api(h, "GET", `/v1/teams/pools?preview=1&team=${team}&usd=5&days=30`, token);
+    // Authentication updates last_used_at on first use. Measure only the preview requests.
+    eq((await api(h, "GET", "/v1/me", token)).status, 200, "preview caller authenticated");
+    const changes = () => db.query("select total_changes() n").get();
+    const before = changes();
+    const { preview } = (await read("red")).json;
+    eq([preview.spent, preview.reached, preview.aged.runs, preview.aged.logs, preview.expiring, preview.protected],
+      [5, true, 2, 1, null, null], "team only, logs require last_event_at, unknown holds");
+    eq((await read("blue")).status, 404, "other tenant");
+    eq(changes(), before, "no writes");
+    const setting = process.env.LOKI_CONTROL_EVIDENCE_HOLDS, file = join(T, "team-holds.json");
+    const entry = { org: "acme", team: "red", complete: true, repos: ["acme/api"],
+      as_of: new Date().toISOString(), expires_at: new Date(Date.now() + 60000).toISOString(),
+      runs: ["current", "logged", "old"].map(run_id => ({ source_id: "s", run_id, repo: "acme/api", last_seq: 1, held: run_id === "logged" })) };
+    const inventory = (fields: Record<string, unknown> = {}) => writeFileSync(file, JSON.stringify({ version: 1, teams: [{ ...entry, ...fields }] }), { mode: 0o600 });
+    try {
+      process.env.LOKI_CONTROL_EVIDENCE_HOLDS = file;
+      inventory();
+      const known = (await read("red")).json.preview;
+      eq([known.hold_status, known.expiring, known.protected, known.expiring_logs, known.protected_logs],
+        ["matched", 1, 1, null, 1], "covered hold and missing log timestamp");
+      ok(!JSON.stringify(known).includes("logged") && !JSON.stringify(known).includes(file), "no raw IDs or server paths");
+      for (const fields of [{ team: "other" }, { org: "beta" }, { repos: ["acme/web"] }, { complete: false },
+        { expires_at: entry.as_of }, { runs: entry.runs.slice(1) }, { runs: [entry.runs[0], entry.runs[0], entry.runs[2]] },
+        { runs: entry.runs.map(r => ({ ...r, last_seq: 0 })) }]) {
+        inventory(fields);
+        const stale = (await read("red")).json.preview;
+        eq([stale.hold_status, stale.expiring, stale.protected], ["unverified", null, null], "reject incomplete or stale inventory");
+      }
+      inventory({ runs: entry.runs.map(r => ({ ...r, held: r.run_id === "old" })) });
+      const changed = (await read("red")).json.preview;
+      eq([changed.expiring, changed.expiring_logs, changed.protected_logs], [1, 1, 1], "refresh private evidence and count dated retained logs");
+      eq(changes(), before, "scoped inventory reads do not write rows");
+      const apply = (preview_sha256: string) => api(h, "PUT", "/v1/teams/pools", token, {
+        team: "red", owner: "admin@acme.example", usd: 5, days: 30, apply_retention: true, preview_sha256,
+      });
+      eq((await apply("0".repeat(64))).status, 409, "wrong pin refuses every write");
+      eq(changes(), before, "stale request cannot spend or retire");
+      const { checkCaps } = await import(join(CP, "db/caps.ts"));
+      const { removeRun, pruneRuns, dropRunEvents, setRetention } = await import(join(CP, "db/prune.ts"));
+      const advisory = "merge-queue-logged";
+      const after = new Date(Date.parse(entry.as_of) + 1000).toISOString();
+      db.run("insert into events (source_id,run_id,seq,ts,type,data,line_sha256,received_at) values ('s',?,1,?,'merge_queue.observed','{}','sha',?)",
+        [advisory, "2020-01-01", after]);
+      eq((await apply(changed.preview_sha256)).status, 409, "newly received advisory invalidates the proposal");
+      eq((await read("red")).json.preview.preview_sha256, null, "inventory cannot cover a later stream");
+      db.run("update events set received_at = ? where run_id = ?", [now, advisory]);
+      eq((await apply(changed.preview_sha256)).status, 409, "the extra advisory changes the digest even with an old timestamp");
+      const updated = (await read("red")).json.preview;
+      // An ingest collision sets conflict independently of the tamper flag
+      // and can leave the sequence number and original event unchanged.
+      db.run("update runs set conflict = 1 where run_id = 'current'");
+      const conflicted = (await read("red")).json.preview;
+      eq([conflicted.spent, conflicted.reached, conflicted.hold_status, conflicted.preview_sha256],
+        [null, null, "unverified", null], "conflicting evidence invalidates the reviewed policy");
+      eq((await apply(updated.preview_sha256)).status, 409, "conflicting evidence blocks application");
+      db.run("update runs set conflict = 0 where run_id = 'current'");
+      db.run("insert into store_leases (run,org_id,holder,epoch) values ('logged','acme','worker',1)");
+      eq((await apply(updated.preview_sha256)).status, 409, "a lease prevents retirement");
+      db.run("delete from store_leases where run = 'logged'");
+      db.run("insert into run_notes (id,org_id,source_id,run_id,actor,body,sha256,created_at) values ('note','acme','s','logged','admin','review','sha',?)", [now]);
+      eq((await apply(updated.preview_sha256)).status, 409, "dependent evidence prevents retirement");
+      db.run("delete from run_notes where id = 'note'");
+      const sibling = () => [
+        db.query("select * from team_pools where org_id = 'acme' and team = 'green'").get(),
+        db.query("select * from runs where run_id = 'sibling'").get(),
+        db.query("select * from events where run_id = 'sibling'").get(),
+      ];
+      const untouched = sibling();
+      const attempts = await Promise.all([apply(updated.preview_sha256), apply(updated.preview_sha256)]);
+      eq(attempts.map(r => r.status).sort(), [200, 409], "one successful use of the reviewed proposal");
+      eq(attempts.find(r => r.status === 200)?.json.applied, { runs: 1, events: 2, logs_only: 0 }, "one eligible run and both streams retired");
+      eq(sibling(), untouched, "the other team's pool, run and log are identical");
+      eq(db.query("select run_id from runs order by run_id").values(), [["current"], ["old"], ["other"], ["sibling"]], "held and unrelated runs survive");
+      eq(db.query("select run_id from events order by run_id").values(), [["old"], ["sibling"]], "held evidence survives");
+      ok(checkCaps(h.db, { person: null, repo: "acme/api" }).stop, "team cap enforced");
+      eq(checkCaps(h.db, { person: null, repo: "acme/web" }).stop, null, "no team cap on a sibling");
+      eq((await apply(updated.preview_sha256)).status, 409, "applied preview cannot be replayed");
+      const { ingest } = await import(join(CP, "server/ingest.ts"));
+      for (const run of ["logged", advisory]) {
+        const type = run === advisory ? "merge_queue.observed" : "heartbeat";
+        const event = { v: 1, run, type, seq: 2, ts: now, stage: null, data: {} };
+        eq(ingest(h.db, { source: "s", run_id: run, events: [event] }).status, 400, "retirement blocks partial replay");
+      }
+      eq(db.query("select run_id from events order by run_id").values(), [["old"], ["sibling"]], "neither stream returns");
+      const queue = await import(join(CP, "server/routes/queue.ts"));
+      for (const repo of ["acme/api", "acme/store"]) {
+        eq(queue.enqueue(db, { kind: "start", ref: repo + "#1", repo }, { org: "acme" }).status, 201, "queue " + repo);
+      }
+      const take = () => queue.lease(db, { owner: "worker" }, { org: "acme" }).body;
+      eq([take().item?.ref, take().reason], ["acme/store#1", "spend_cap"], "only the sibling's work can start");
+      eq(db.query("select state from queue_items where repo = 'acme/api'").get(), { state: "queued" }, "capped work stays queued");
+      for (const attempt of [() => removeRun(db, "s", "old"), () => pruneRuns(db, { repo: "acme/api" }), () => dropRunEvents(db, "s", "old")]) {
+        let blocked = false;
+        try { attempt(); } catch { blocked = true; }
+        ok(blocked, "direct removal cannot bypass the evidence boundary");
+      }
+      ok(setRetention(db, "acme", { runs: 1 }, "test"), "org sweep refused");
+      eq(setRetention(db, "beta", { runs: 1 }, "test"), null, "another tenant remains independent");
+
+    } finally {
+      if (setting === undefined) delete process.env.LOKI_CONTROL_EVIDENCE_HOLDS;
+      else process.env.LOKI_CONTROL_EVIDENCE_HOLDS = setting;
+    }
+    const { previewTeam } = await import(join(CP, "db/caps.ts"));
+    const at = new Date("2026-03-15T00:00:00Z");
+    const aged = previewTeam(h.db, "acme", "red", 5, 30, at)!.aged?.runs;
+    for (const started of ["2026-03-01", "2026-04-01", "2026-03-01T00:30:00+01:00"]) {
+      run.run("boundary", started, started, "acme/api");
+      const impact = previewTeam(h.db, "acme", "red", 5, 30, at)!;
+      eq([impact.spent, impact.reached, impact.aged?.runs], [null, null, aged], "ambiguous month boundary " + started);
+      db.run("delete from runs where run_id = 'boundary'");
+    }
+    for (const field of ["cost_usd = -1", "tampered = 1", "measured_sessions = 0"]) {
+      db.run(`update runs set ${field} where run_id = 'current'`);
+      const impact = (await read("red")).json.preview;
+      eq([impact.spent, impact.reached, impact.aged.runs], [null, null, 1], "uncertain spend " + field);
+      db.run("update runs set cost_usd = 5, tampered = 0, measured_sessions = 1 where run_id = 'current'");
+    }
+    db.run("update runs set ended_at = 'invalid' where run_id = 'old'");
+    eq((await read("red")).json.preview.aged, null, "an invalid end date blocks the preview");
+    db.run("update runs set ended_at = '2020-01-01' where run_id = 'old'");
+    db.run("update runs set origin_repo = 'acme/api ' where run_id = 'current'");
+    const ambiguous = (await read("red")).json.preview;
+    eq([ambiguous.spent, ambiguous.aged], [null, null], "ambiguous repository attribution");
+    db.run("update runs set origin_repo = 'acme/api' where run_id = 'current'");
+    const path = "/v1/teams/pools?preview=1&team=red&usd=5&days=30";
+    person(h, "acme", "viewer@acme.example", "viewer");
+    const viewer = ten.createToken(h.db, { orgId: "acme", name: "viewer", userId: "viewer@acme.example" }).token;
+    eq((await api(h, "GET", path, viewer)).status, 403, "viewer cannot preview");
+    const { holdTo } = await import(join(CP, "db/company.ts"));
+    holdTo(h.db, { org: "acme", userId: "admin@acme.example", teams: [], repos: ["acme/api"], by: "test" });
+    eq((await read("red")).status, 403, "restricted administrator cannot preview");
+    holdTo(h.db, { org: "acme", userId: "admin@acme.example", teams: [], repos: [], by: "test" });
+    run.run("invalid", "invalid", now, "acme/api");
+    const invalid = (await read("red")).json.preview;
+    eq([invalid.spent, invalid.aged], [null, null], "invalid team dates");
+    db.run("update runs set started_at = '2020-01-01' where run_id = 'invalid'");
+    run.run("unknown", now, now, null);
+    const missing = (await read("red")).json.preview;
+    eq([missing.spent, missing.aged], [null, null], "missing attribution");
+  } finally { h.stop(); }
+});
+
 await leg("a team is kept in one place: a hold follows the provider's group, and a hold to a team made by hand is the membership", async () => {
   const { heldTo, holdTo } = await import(join(CP, "db/company.ts"));
   const h = hub(); ORG(h); ten.addProjectRepos(h.db, { orgId: "acme", repos: ["acme/web"] });

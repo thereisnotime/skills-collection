@@ -6,6 +6,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { cleanupLeakedFixtures } from "../db/fixture-cleanup.ts";
 import { isPgUrl, openDb, storeLabel, type Db } from "../db/migrate.ts";
+import { PgDatabase } from "../db/pg.ts";
 import { runs } from "../db/schema.ts";
 import { ingest, strayRun } from "./ingest.ts";
 import { forgetFacts } from "./montrics_facts.ts";
@@ -27,7 +28,7 @@ import { applyRetention, dropSeen, removeRun } from "../db/prune.ts";
 import { START_WATCH_MS, type runCheck, type spawnStart } from "./spawn.ts";
 import { goOnCut, reconcileDeadRuns } from "./reconcile.ts";
 import { followLocal } from "./follow.ts";
-import { accuracyState, accuracyTick, defaultGh, runBaseOf, runFolderOf, setSentHome, syncLocalRepos, type AccuracyPass, type GhRunner } from "./repos.ts";
+import { accuracyState, accuracyTick, defaultGh, runBaseOf, runFolderOf, setSentHome, syncLocalRepos, type AccuracyPass, type GhRunner, type PrProofSource } from "./repos.ts";
 import { estateTick } from "./routes/estate.ts";
 import { holesTick } from "./routes/holes.ts";
 import { settleHere } from "./routes/start.ts";
@@ -36,7 +37,7 @@ import { registerRoutes, type ServiceCtl } from "./routes/index.ts";
 import { numbersTick } from "./routes/numbers.ts";
 import { awayDoor, awayKeeps, awaySecure, cameAway, farHosts, type DoorSeams } from "./routes/door.ts";
 import { continueHere } from "./routes/control.ts";
-import { hubWorkQueue, stopOf } from "./routes/queue.ts";
+import { hubWorkQueue, paymentReconciler, stopOf } from "./routes/queue.ts";
 
 const MAX_BODY = 1_000_000;
 
@@ -75,8 +76,8 @@ const wire: MiddlewareHandler = async (c, next) => {
   c.res.headers.set("server-timing", `app;dur=${(performance.now() - began).toFixed(1)}`);
 };
 
-/** dbPath ":memory:" for tests. Migrations run here, so /ready is true as soon as this returns. uiDir overrides the built-UI location. */
-export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: string; /** the owner token; serve.ts always gives one, only an app bound to no port (a test) has none */ token?: string; /** the name the token holder's actions are recorded under */ owner?: string; loopbackOnly?: boolean; repoDir?: string; startBin?: string; spawnImpl?: typeof spawnStart; checkImpl?: typeof runCheck; ghImpl?: GhRunner; /** this server's own install directory (serve.ts passes it): once it is gone the page says so and onInstallGone runs */ installDir?: string; onInstallGone?: () => void; /** #743: the wrapper that keeps this server up, and how the server exits for a restart or a stop (serve.ts passes the real one, tests a recorder) */ service?: ServiceCtl; /** LOKI_TENANCY=1 (serve.ts): scoped API tokens from the store, beside the owner token */ tenancy?: boolean; /** B1 LOKI_QUEUE=control (serve.ts): the work queue routes under /v1/queue; off = not mounted */ queue?: boolean; /** D3 LOKI_CP_ACCURACY=1 (serve.ts): the accuracy ledger refresh pass on the reconcile timer (loopback-bound servers only); off = no GitHub call */ accuracy?: boolean; /** HUB-ACTIONS: where each Hub-spawned start's output goes (0600 logs); default: requests/ beside the database file, none for ":memory:" */ requestsDir?: string | null; /** how long a start click waits for the CLI's first answer (spawn.ts START_WATCH_MS; 0 when spawnImpl is a stub) */ startWatchMs?: number; /** E3: the newest published release, from the update-check cache (serve.ts passes loki-ts latestReader; tests an injected source; absent: null, no registry read) */ latestVersion?: () => string | null; /** the second app of one process, the one other machines reach (serve.ts, when sharing is on): it shares the first app's store, runs no timer and no start-up work, accepts neither the owner token nor the lkb_ of a browser of this machine, and answers only a Host that names this machine, its share names or its public address */ /** the address people open this Hub on (serve.ts LOKI_CONTROL_PUBLIC_URL): what links the Hub makes begin with */ publicUrl?: string | null; /** why the network listener is not up although the switch is on (serve.ts writes it after this app is made) */ shareState?: { problem: string | null }; far?: { names: string[]; public_url: string | null; /** its listener speaks https itself */ secure?: boolean; shared?: { db: Db; sqlite: Database } }; /** where share.json is (routes/door.ts): GET and PUT /v1/share */ shareFile?: string | null; /** the tests' seams for routes/door.ts */ door?: DoorSeams }) {
+/** dbPath ":memory:" for tests. Migrations run here. /ready rechecks the current store on each request. */
+export function createApp(opts: { prProofSource?: PrProofSource; dbPath: string; uiDir?: string; answerDir?: string; /** the owner token; serve.ts always gives one, only an app bound to no port (a test) has none */ token?: string; /** the name the token holder's actions are recorded under */ owner?: string; loopbackOnly?: boolean; repoDir?: string; startBin?: string; spawnImpl?: typeof spawnStart; checkImpl?: typeof runCheck; ghImpl?: GhRunner; /** this server's own install directory (serve.ts passes it): once it is gone the page says so and onInstallGone runs */ installDir?: string; onInstallGone?: () => void; /** #743: the wrapper that keeps this server up, and how the server exits for a restart or a stop (serve.ts passes the real one, tests a recorder) */ service?: ServiceCtl; /** LOKI_TENANCY=1 (serve.ts): scoped API tokens from the store, beside the owner token */ tenancy?: boolean; /** B1 LOKI_QUEUE=control (serve.ts): the work queue routes under /v1/queue; off = not mounted */ queue?: boolean; /** D3 LOKI_CP_ACCURACY=1 (serve.ts): the accuracy ledger refresh pass on the reconcile timer (loopback-bound servers only); off = no GitHub call */ accuracy?: boolean; /** HUB-ACTIONS: where each Hub-spawned start's output goes (0600 logs); default: requests/ beside the database file, none for ":memory:" */ requestsDir?: string | null; /** how long a start click waits for the CLI's first answer (spawn.ts START_WATCH_MS; 0 when spawnImpl is a stub) */ startWatchMs?: number; /** E3: the newest published release, from the update-check cache (serve.ts passes loki-ts latestReader; tests an injected source; absent: null, no registry read) */ latestVersion?: () => string | null; /** the second app of one process, the one other machines reach (serve.ts, when sharing is on): it shares the first app's store, runs no timer and no start-up work, accepts neither the owner token nor the lkb_ of a browser of this machine, and answers only a Host that names this machine, its share names or its public address */ /** the address people open this Hub on (serve.ts LOKI_CONTROL_PUBLIC_URL): what links the Hub makes begin with */ publicUrl?: string | null; /** why the network listener is not up although the switch is on (serve.ts writes it after this app is made) */ shareState?: { problem: string | null }; far?: { names: string[]; public_url: string | null; /** its listener speaks https itself */ secure?: boolean; shared?: { db: Db; sqlite: Database } }; /** where share.json is (routes/door.ts): GET and PUT /v1/share */ shareFile?: string | null; /** the tests' seams for routes/door.ts */ door?: DoorSeams }) {
   const uiDir = opts.uiDir ?? defaultUiDir();
   const far = !!opts.far;
   const { db, sqlite } = opts.far?.shared ?? openDb(opts.dbPath); // a SQLite file, or a postgres:// URL that connects or throws one sentence; the second app of a process uses the first's store
@@ -116,6 +117,10 @@ export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: st
     if (now === folders) return;
     try { if (readReceiptsAgain(db) > 0) forgetFacts(db); folders = now; } catch (err) { background("reading stored receipts", err); }
   };
+  let closed = false;
+  const paymentTick = !far && opts.loopbackOnly && opts.token && opts.queue && process.env.LOKI_QUEUE_AUTO_RECONCILE === "1"
+    ? paymentReconciler(sqlite, () => closed) : null;
+  const payments = () => { void paymentTick?.().catch((err: unknown) => background("reading signed payment receipts", err)); };
   const reconciler = setInterval(() => {
     keep();
     try { receipts(); } catch (err) { background("reading stored receipts", err); }
@@ -124,6 +129,7 @@ export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: st
     try { reconcileDeadRuns(db, { cut: (r) => { void goOnCut(db, r).catch((err) => background("going on after a restart", err)); } }); } catch (err) { background("reconciling dead runs", err); }
     void accTick().catch((err: unknown) => background("reading pull request outcomes", err));
     void settleHere(sqlite).catch((err: unknown) => background("closing work started here", err));
+    payments();
     try { holesTick(sqlite); } catch (err) { background("checking known holes", err); }
     try { estateTick(sqlite); } catch (err) { background("reading versions", err); }
     void numbersTick(sqlite).catch((err: unknown) => background("reading watched numbers", err));
@@ -163,7 +169,7 @@ export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: st
     // localhost and [::1] are other origins than 127.0.0.1 (the browser keeps its sign-in per origin), so a page asked for under those names goes to the recorded address, path and query kept (the browser keeps the #page)
     app.use("*", async (c, next) => {
       const m = /^(localhost|\[::1\])(:\d+)?$/i.exec(c.req.header("host") ?? ""), p = c.req.path;
-      if (m && (c.req.method === "GET" || c.req.method === "HEAD") && !/^\/(v1|scim|auth|health|ready)(\/|$)/.test(p)) return c.redirect(`http://127.0.0.1${m[2] ?? ""}${p}${new URL(c.req.url).search}`, 307);
+      if (m && (c.req.method === "GET" || c.req.method === "HEAD") && !/^\/(v1|scim|auth|health|live|ready)(\/|$)/.test(p)) return c.redirect(`http://127.0.0.1${m[2] ?? ""}${p}${new URL(c.req.url).search}`, 307);
       return next();
     });
     app.use("*", hostGuard()); // a non-loopback Host is refused (DNS rebinding)
@@ -224,15 +230,29 @@ export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: st
   // keeper_pid: the `loki control serve` wrapper that owns this server (null when not started by loki); a stop checks it equals the recorded PID.
   // tenancy: install_path is this machine's layout (and part of a checkout's source id), so once the store holds an API token only the owner gets it; nor does
   // another machine without the owner's token, which would read the host of a team's database here.
-  const healthOwner = (c: Context): boolean => !far && (((!opts.tenancy || !anyToken(db)) && (!!opts.loopbackOnly || peerIsLoopback(c))) || (!!opts.token && tokenMatches(c.req.header("authorization"), opts.token)));
+  const healthOwner = (c: Context): boolean => !far && ((!!opts.token && tokenMatches(c.req.header("authorization"), opts.token)) ||
+    ((!!opts.loopbackOnly || peerIsLoopback(c)) && (!opts.tenancy || anyToken(db) === false)));
   // db: the store this server uses (owner only, as install_path; never a password), so a second start on the same store finds this one and uses it.
   const dbFile = opts.dbPath === ":memory:" || isPgUrl(opts.dbPath) ? null : resolve(opts.dbPath), store = opts.dbPath === ":memory:" ? null : storeLabel(opts.dbPath);
   // whether people can sign in here; a store that does not answer never fails /health
   const signIn = (): string | null => { try { return opts.tenancy && providerOrgs(db).length > 0 ? "/auth/login" : null; } catch { return null; } };
+  for (const path of ["/health", "/live", "/ready"]) app.use(path, async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
   app.get("/health", (c) => c.json({ service: "loki-control", pid: process.pid, ...(healthOwner(c) ? { install_path: import.meta.dir, db: store } : {}), version: startVersion, installed_version: readInstalled(), ui: !!uiDir && existsSync(join(uiDir, "index.html")), keeper_pid: opts.service?.keeperPid ?? null, supervised: typeof opts.service?.keeperPid === "number", act: !!opts.loopbackOnly, sign_in: signIn(), queue: !!opts.queue, hub_work: opts.queue && (!opts.loopbackOnly || hubWorkQueue()) ? "queue" : "local" }));
+  // Unlike /health's sign-in hints, liveness never consults the database.
+  app.get("/live", (c) => c.json({ live: true }));
   app.get("/ready", (c) => {
-    try { sqlite.query("select 1").get(); } catch { return c.json({ ready: false }, 503); } // asked each time: a database that comes back is ready again
-    return c.json({ ready: true });
+    let ready = false;
+    try {
+      // A shared listener must probe the very handle backing its routes.
+      // A local store must never satisfy a configured Postgres probe.
+      const pg = isPgUrl(opts.dbPath);
+      if (!closed && db.$client === sqlite) {
+        ready = sqlite instanceof PgDatabase
+          ? (!pg || sqlite.filename === store) && sqlite.ready(!!opts.queue) === true
+          : !pg && !!sqlite.query("select 1").get();
+      }
+    } catch { /* Never include a database error or connection string in a probe. */ }
+    return c.json({ ready }, ready ? 200 : 503);
   });
 
   app.post("/v1/ingest", async (c) => {
@@ -241,6 +261,9 @@ export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: st
     let body: unknown;
     try { body = JSON.parse(text); } catch { return c.json({ error: "invalid JSON" }, 400); }
     const a = currentActor();
+    const stream = (body as { run_id?: unknown } | null)?.run_id;
+    if (a && a.kind !== "owner" && typeof stream === "string" && stream.startsWith("merge-queue-"))
+      return c.json({ error: "Queue observations require the Hub owner." }, 403);
     if (opts.tenancy && a && a.kind !== "owner" && a.item && strayRun(db, a.item, body)) return c.json({ error: "this run token is for another organisation's work", code: "run_not_in_org" }, 403);
     const r = ingest(db, body);
     return c.json(r.body, r.status);
@@ -365,7 +388,7 @@ export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: st
   receipts();
   // on the app other machines reach nobody is at this computer: a carrier or a proxy that runs here connects from 127.0.0.1 too
   const stops: Array<() => void> = [];
-  registerRoutes({ app, act, db, repoDir, onClose: (stop) => stops.push(stop), token: opts.token, loopback: !!opts.loopbackOnly && !far, far, secure, owner: opts.owner ?? "owner", shareFile: opts.shareFile ?? null, shareState: opts.shareState, publicUrl: opts.far?.public_url ?? opts.publicUrl ?? null, door: opts.door, tenancy: !!opts.tenancy, queue: !!opts.queue, sqlite, peerIsLoopback: far ? () => false : peerIsLoopback, local: far ? () => false : local, startBin: opts.startBin, spawnImpl: opts.spawnImpl, checkImpl: opts.checkImpl, ghImpl: opts.ghImpl, answerDir, requestsDir, startWatchMs: opts.startWatchMs ?? (opts.spawnImpl ? 0 : START_WATCH_MS), service: opts.service, versions: () => ({ version: startVersion, installed_version: readInstalled(), latest_version: opts.latestVersion?.() ?? null }) });
+  registerRoutes({ app, act, db, repoDir, prProofSource: opts.token && !far ? opts.prProofSource : undefined, onClose: (stop) => stops.push(stop), token: opts.token, loopback: !!opts.loopbackOnly && !far, far, secure, owner: opts.owner ?? "owner", shareFile: opts.shareFile ?? null, shareState: opts.shareState, publicUrl: opts.far?.public_url ?? opts.publicUrl ?? null, door: opts.door, tenancy: !!opts.tenancy, queue: !!opts.queue, sqlite, peerIsLoopback: far ? () => false : peerIsLoopback, local: far ? () => false : local, startBin: opts.startBin, spawnImpl: opts.spawnImpl, checkImpl: opts.checkImpl, ghImpl: opts.ghImpl, answerDir, requestsDir, startWatchMs: opts.startWatchMs ?? (opts.spawnImpl ? 0 : START_WATCH_MS), service: opts.service, versions: () => ({ version: startVersion, installed_version: readInstalled(), latest_version: opts.latestVersion?.() ?? null }) });
   // :id is `source:run` (run ids never contain a colon), or a run id alone: the newest run of that id the caller may see
   app.get("/v1/runs/:id", (c) => {
     const id = c.req.param("id"), i = id.indexOf(":"), actor = currentActor();
@@ -399,7 +422,7 @@ export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: st
     headers.set("content-encoding", "gzip");
     return new Response(z.body, { headers });
   };
-  // Static UI with SPA fallback. Registered last so /v1, /health and /ready always win.
+  // Static UI with SPA fallback. Registered last so /v1, /health, /live and /ready always win.
   app.get("*", (c) => {
     let p: string;
     try { p = decodeURIComponent(new URL(c.req.url).pathname); } catch { return c.json({ error: "malformed URL encoding" }, 400); }
@@ -418,10 +441,12 @@ export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: st
     return page(join(root, "index.html"));
   });
 
-  let closed = false;
+  // Defer until the Hub has opened successfully. A failed start must not settle work.
+  const firstPayments = paymentTick ? setImmediate(payments) : null;
   return { app, db, accuracyTick: accTick, close: () => {
     if (closed) return;
     closed = true;
+    if (firstPayments) clearImmediate(firstPayments);
     clearInterval(reconciler);
     clearInterval(streams);
     for (const stop of stops) try { stop(); } catch (err) { background("stopping a Hub route", err); }

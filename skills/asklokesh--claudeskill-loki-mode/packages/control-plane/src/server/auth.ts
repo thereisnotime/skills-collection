@@ -217,6 +217,8 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/repos/issues", "machine"],
   ["GET", "/v1/verify-pr/checks", "machine"], // reads GitHub with this machine's gh login (loopback only, like /v1/pr-state)
   ["GET", "/v1/verify-pr/setup", "machine"],
+  ["GET", "/v1/verify-pr/proof", "machine"],
+  ["GET", "/v1/verify-pr/preview", "machine"],
   ["POST", "/v1/repos/start-issues", "machine"], // Hub multi-issue start (routes/start.ts): spawns loki start on this machine, as /v1/start does
   ["GET", "/v1/audit", "org:admin"], // #991: the organisation's own rows
   ["GET", "/v1/audit/summary", "org:admin"],
@@ -370,6 +372,8 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["POST", "/v1/wide/:id/undo", "runs:write"],
   // the production release (routes/ship.ts): this machine's own ship records, so the owner's
   ["GET", "/v1/ship/history", "machine"],
+  ["GET", "/v1/ship/incidents", "runs:read"], ["POST", "/v1/ship/incidents/ack", "runs:write"],
+  ["POST", "/v1/ship/incidents/escalate", "runs:write"],
   ["GET", "/v1/ship/look-after", "machine"], ["POST", "/v1/ship/look-after", "machine"],
   ["POST", "/v1/changes/:id/update", "work:start"],
   ["GET", "/v1/cost/run", "runs:read"],
@@ -379,6 +383,7 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["POST", "/v1/ship/program", "machine"],
   ["GET", "/v1/ship/program/:id", "machine"],
   // delivery and journeys (routes/ship.ts): a person only, and the handler asks the role again
+  ["POST", "/v1/ship/delivery/rehearsal", "org:admin"],
   ["GET", "/v1/ship/delivery", "runs:read"], ["POST", "/v1/ship/delivery/on", "org:admin"], ["POST", "/v1/ship/delivery/off", "work:start"], ["POST", "/v1/ship/delivery/undo", "work:start"], ["POST", "/v1/ship/delivery/merge", "work:start"], ["POST", "/v1/ship/delivery/merge-many", "work:start"], ["POST", "/v1/ship/delivery/unmerge", "work:start"],
   ["POST", "/v1/ship/delivery/yes", "runs:write"], ["POST", "/v1/ship/delivery/wrong-call", "work:start"], ["POST", "/v1/ship/delivery/repair", "work:start"], ["GET", "/v1/ship/journeys", "runs:read"], ["POST", "/v1/ship/journeys/propose", "work:start"],
   ["POST", "/v1/ship/journeys/confirm", "org:admin"], ["POST", "/v1/ship/journeys/remove", "org:admin"], ["POST", "/v1/ship/journeys/check", "work:start"],
@@ -485,12 +490,12 @@ export function runInOrg(db: Db, source: string, run: string, who: ScopedActor, 
 
 /** The routes that look only at what a person held to teams or repositories may see (each filters by viewOf or runInOrg). Any other route spans the
  *  organisation, so it refuses them: a route that is not here is closed to them until someone makes it filter. */
-const HELD_ROUTES = [/^\/v1\/runs(\/.*)?$/, /^\/v1\/preview(\/points)?$/, /^\/v1\/work(\/.*)?$/, /^\/v1\/montrics(\.csv|\/(split|rows|rows\.csv|check|levels|stages))?$/, /^\/v1\/expected$/, /^\/v1\/needs(\/(seen|accept-group))?$/, /^\/v1\/wide(\/.*)?$/, /^\/v1\/changes(\/.*)?$/, /^\/v1\/stream$/, /^\/v1\/stats(\/(cost|outcomes|accuracy))?$/, /^\/v1\/cost\/(repos|metering|run)$/, /^\/v1\/fleet\/(runs|summary)$/, /^\/v1\/queue\/items(\/[^/]+(\/(cancel|unhold))?)?$/, /^\/v1\/start$/, /^\/v1\/repos\/start-issues$/, /^\/v1\/knowledge(\/(find|facts|drift|report|mcp))?$/, /^\/v1\/whoami$/, /^\/v1\/me$/, /^\/v1\/views(\/[^/]+)?$/, /^\/v1\/sessions(\/[^/]+)?$/, /^\/v1\/push(\/(test|subs(\/[^/]+)?))?$/, /^\/v1\/open\/asks(\/[^/]+)?$/, /^\/v1\/org\/endpoints$/, /^\/v1\/holes(\/(groups|report|scans|scan|fix|[^/]+\/decide))?$/];
+const HELD_ROUTES = [/^\/v1\/ship\/incidents(\/(ack|escalate))?$/, /^\/v1\/runs(\/.*)?$/, /^\/v1\/preview(\/points)?$/, /^\/v1\/work(\/.*)?$/, /^\/v1\/montrics(\.csv|\/(split|rows|rows\.csv|check|levels|stages))?$/, /^\/v1\/expected$/, /^\/v1\/needs(\/(seen|accept-group))?$/, /^\/v1\/wide(\/.*)?$/, /^\/v1\/changes(\/.*)?$/, /^\/v1\/stream$/, /^\/v1\/stats(\/(cost|outcomes|accuracy))?$/, /^\/v1\/cost\/(repos|metering|run)$/, /^\/v1\/fleet\/(runs|summary)$/, /^\/v1\/queue\/items(\/[^/]+(\/(cancel|unhold))?)?$/, /^\/v1\/start$/, /^\/v1\/repos\/start-issues$/, /^\/v1\/knowledge(\/(find|facts|drift|report|mcp))?$/, /^\/v1\/whoami$/, /^\/v1\/me$/, /^\/v1\/views(\/[^/]+)?$/, /^\/v1\/sessions(\/[^/]+)?$/, /^\/v1\/push(\/(test|subs(\/[^/]+)?))?$/, /^\/v1\/open\/asks(\/[^/]+)?$/, /^\/v1\/org\/endpoints$/, /^\/v1\/holes(\/(groups|report|scans|scan|fix|[^/]+\/decide))?$/];
 // Read only for a held person: these answers name repositories and are filtered to theirs; the writes on the same paths stay with the whole organisation.
 const HELD_READS = [/^\/v1\/(envs(\/of)?|footprints|backlog|estate|numbers|edge)$/];
 
-/** True when the store holds any API token. A store whose tenancy tables cannot be read holds none. */
-export const anyToken = (db: Db): boolean => { try { return !!db.select({ id: apiTokens.id }).from(apiTokens).limit(1).get(); } catch { return false; } };
+/** An unavailable store cannot establish that the Hub has no API tokens. */
+export const anyToken = (db: Db): boolean | null => { try { return !!db.select({ id: apiTokens.id }).from(apiTokens).limit(1).get(); } catch { return null; } };
 /** The run actor a presented run token stands for (#792), or null. It carries the item id the token was made for, so a route can later require the run
  *  to be that item's; today the guard enforces only the routes runs:ingest declares. Its label (run:<item id>) is what an audit row records. */
 export function runActorOf(bearer: string, ownerSha256: string | undefined, at: Date): ScopedActor | null {

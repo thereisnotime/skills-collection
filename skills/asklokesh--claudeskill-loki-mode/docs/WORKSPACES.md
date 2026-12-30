@@ -12,6 +12,14 @@ bash tests/min/workspace.sh --cancellation
 
 Three repositories represent orders, the store and a worker. All their individual tests can pass while a delayed retry ships a cancelled order. Watch the joint check stop that version, accept the fix and fail again when each essential change is removed. The example also exercises an older worker during migration and rejects contradictory signed records. It uses disposable repositories, a temporary signing key and example jobs. It makes no provider call, opens no pull request and deploys nothing.
 
+With Redis 7 or newer installed locally, run the same example with a private Redis Streams broker.
+
+```bash
+bash tests/min/workspace.sh --cancellation --broker
+```
+
+The worker commits a refund to SQLite and exits before acknowledging the cancellation. The fixture checks the pending message, kills its own Redis process and starts a new one from the same append-only log. It uses a temporary Unix socket with TCP disabled. The next worker must reclaim the original message without republishing it. The check requires one refund, no shipment for the cancelled order, one shipment for the ordinary order and an empty pending list.
+
 For a rehearsal that includes merging two pull requests, staging and recovery, use the [local cart exercise](DEPLOYMENT.md#try-the-whole-flow-locally). It uses real Git repositories with a scripted coding session and a simulated host. This tests the handoff between services. It does not turn on multi-repository delivery for a real host.
 
 ## Choose the projects
@@ -66,6 +74,24 @@ Keep stderr empty. Route setup failures to a different code. A timeout, extra ou
 
 Leave `essential` out to check every changed member. An explicit list must be nonempty. Each changed service left out still needs its own passing check with another member. An optional `integration.command` runs once on the final versions and can block the result. A successful command alone cannot prove the customer journey. A workspace with no `integration.proof` needs passing cross-service checks recorded against the goal. When a workspace adds a new interface and then retires the old one in a later step, it needs a second check.
 
+### Check examples across services
+
+For an explicit workspace program, end the goal with a separate section like this.
+
+```text
+Customer examples:
+- normal order => accepted
+- returned order => refunded
+```
+
+Use distinct scenarios and at least two different expected results. In the home repository, track an operator-reviewed `examples.sh` on the base branch. Set the workspace's `integration.command` to `sh examples.sh`. The script must exercise the actual programs from the detached workspace trees. For example, an orders check can call the returns checkout through `LOKI_WS_DIR_SHOP_RETURNS`. Print only compact JSON rows in the requested order, with no diagnostics on stderr.
+
+```json
+[["normal order","accepted"],["returned order","refunded"]]
+```
+
+A zero exit with a wrong answer holds the program. An operator must review the script and the expected results separately from the work plan. Approve the displayed digest in the terminal. Alternatively, a trusted supervisor can supply that reviewed digest as `LOKI_APPROVED_EXAMPLES_SHA256` on a restart of the same program. Keep it in protected job configuration, outside the repository. Never copy an unreviewed value automatically from a job log. Each invocation checks the exact approval again. Changes to the goal, frozen revision, workspace binding, base branch, script or ordered examples invalidate it. An approval permits the check to run. It supplies no merge or deployment permission.
+
 ## Keep earlier releases working during a migration
 
 Use `integration.proof` for the new outcome. Use `integration.compatibility` for behavior existing customers still need while services move at different times. Commit two separate shell scripts in the home repository before starting. For example, one script can check that a cancelled order keeps the original actor. The other can confirm an ordinary order ships once and a cancelled one never ships.
@@ -82,7 +108,11 @@ integration:
 
 Nest this block under the workspace name. In the example the compatibility script must return zero and print only `PASS ordinary orders ship once and cancelled orders stay cancelled` to stdout, with empty stderr. Have it exercise the actual callers using the same workspace directories as the outcome script. Keep both scripts unchanged throughout the migration. A missing check, changed file, different result or timeout holds the change.
 
-For a library and two callers, Loki makes fresh detached checkouts at each of these nine points.
+When you configure a compatibility check, Loki runs it even if each service changes just once. For two changed services, it checks five states in order. It starts with both original versions, updates the first service, updates the second, restores the second and finally restores the first. Unchanged services stay at their recorded commits. A passing final test alone can miss an incompatible combination during delivery or rollback.
+
+The local pull request rehearsal requires both scripts and treats every changed service as essential. It checks the same delivery order again using the merge commits. This rehearsal uses local Git repositories only.
+
+For a migration that expands a library, updates two callers and retires the old interface, Loki makes fresh detached checkouts at each of these nine points.
 
 | Check | Library | First caller | Second caller |
 | --- | --- | --- | --- |
@@ -102,6 +132,7 @@ Try `bash tests/min/workspace.sh --cancellation` to see a broken expansion pass 
 loki workspace list
 loki workspace show shop
 loki workspace infer shop
+loki workspace impact shop acme/pricing --json
 loki start --workspace shop --no-pr --parallel 2 --max-cost 25 --brief "Show the cart total including tax"
 loki status
 ```
@@ -116,7 +147,33 @@ loki status
 - A worker can stop before its final price arrives. If that happens on a capped workspace, reconcile prior usage before starting another budget. An incomplete price cannot be counted as zero.
 - `--fresh` sets the earlier program aside, including its spending and proof records. It starts a new budget period. If interrupted while setting work aside, rerun with `--fresh` to recover. Inspect the prior branches before discarding any work.
 - `after` orders dependent repositories. Separate pull requests can merge at different times. Check the stated order, compatibility during the transition and recovery in reverse order.
-- `loki workspace infer <name>` prints suggested `after:` edges from root package.json, go.mod and pyproject.toml dependencies. A package must have a unique provider in its ecosystem. For example, if `price/api` publishes `@price/sdk` and `stock/api` publishes `@stock/sdk`, an import of `api` selects neither repository. A source import can still identify a sibling's declared package when the caller omits the dependency from its manifest. Loki scans up to 400 TS, JS, Python or Go source files per repository. It also checks client generator configurations (openapitools.json, openapi-generator*.yaml, orval.config.*) for input paths inside a sibling checkout. Suggestions cite a manifest dependency or a file and line. The command checks for cycles and leaves loki.yaml unchanged.
+- `loki workspace infer <name>` suggests `after:` entries from root package.json, go.mod and pyproject.toml dependencies and client generator configurations. Suggestions cite a manifest dependency or a file and line. The command checks for cycles and leaves loki.yaml unchanged.
+
+### Which checks repeat after a restart?
+
+A saved workspace can reuse a completed check when its goal, work order, inputs, examples, command and reachable dependency revisions still match. If a service is rebuilt, Loki reopens work that depended on its previous result. Missing records require fresh checks. The final workspace check and proof still apply. Keep the original workspace and its local records when resuming.
+
+### Preview downstream work
+
+Run `loki workspace impact shop acme/pricing` before changing a service. Each numbered step lists repositories to check together, repository-wide CODEOWNERS hints and the reason for each dependency. Later steps include indirect consumers. Add `--json` to read the proposed steps, revision hints, unconfirmed checkouts and review leads in another tool. A configured order can express a precaution even when no runtime call exists.
+
+This preview reads local checkouts only. It never clones a repository, starts a model, edits the workspace or authorizes a merge. Check any missing or changed checkout, review uncertain imports and confirm callers outside this workspace separately. A clean tracked revision does not cover untracked files. Cycles stop the preview.
+
+### Review impact in the Hub
+
+While a goal is waiting for a plan decision, the local owner can open **Review workspace impact** and choose **Find local workspaces**. Select a configured workspace and the repository where the change starts. **Preview impact** shows affected repositories, known owners, dependency clues and missing checkouts. **Recheck revisions** compares the configuration and all member revisions with the preview. Preview again if a revision moves.
+
+This read-only view supports up to 20 local members and has a 30-second limit. It neither fetches repositories nor queues work. Inspect links the scan cannot confirm and test the customer outcome across services before delivery.
+
+### Check callers before retiring an interface
+
+A Go checkout can import a pricing package through go.work without listing it in its own go.mod. If a committed source file imports `shop.example/pricing/quote` and one clean workspace member publishes the module `shop.example/pricing`, Loki can suggest migrating checkout after pricing adds its replacement interface. The service map and change planner use the same import. A removal must wait for checkout to migrate.
+
+Check the **Source imports to review** section before accepting an order. Python import names can differ from distribution names. For example, `from acme.rates import total` may refer to the distribution `acme-rates`. Loki flags a possible caller without adding an automatic dependency. Check the provider and include the caller's migration if needed. A matching confirmed call takes precedence. Resolve duplicate providers or uncommitted changes and run inference again.
+
+The signed program result checks the migration again. For each retiring service, the caller needs a verified migration before removal and a passing interface check that names both services. A possible Python or HTTP caller also needs the workspace compatibility checks across the rollout and reversal. An older receipt can still have a valid signature while its outcome reads `NOT_PROVEN` because the migration was never demonstrated.
+
+The source scan reads committed runtime files. It skips test files, comments, examples and untracked files. Each repository has separate limits for JavaScript and TypeScript together, Go, and Python. Each group allows 400 files, 256 KiB per file and 8 MiB total. A truncated scan is a reason to review affected interfaces. For example, incomplete Go imports can hold removal of a Go package. An incomplete list of HTTP operations holds removal at the provider itself. Inference cannot discover a repository missing from the workspace or prove a dynamic call never happens.
 
 ## Find a caller missing from the brief
 
@@ -158,9 +215,15 @@ loki deploy program "$ID" --target web --environment staging --by Dana --sha256 
 
 These commands move software. Use them only with authorized test targets. Set `ID` to the reviewed program identifier and `COMPOSITE_SHA256` to the `composite_sha256` field of its verified `composite.json`. Replace Dana with the actual operator. The command-line pin identifies the complete ordered change. It is required for phased moves. Approval of a particular deployment also checks its own destination. Keep the local program branches available.
 
+For local rehearsals with `integration.compatibility`, prepare the signed base version of **every** service, including unchanged receivers, in each environment you will use. Give each its own [local health address](DEPLOYMENT.md#rehearse-a-phased-workspace). Even when each service changes only once, Loki checks the versions running together against the signed order, probes the whole group after rollout and verifies the previous environment before promotion. A healthy service running an untested revision can stop the move. Restore the checked revision or rerun the joint checks against the intended versions.
+
+After a local rehearsal in preview or staging, [monitor the exact move](DEPLOYMENT.md#monitor-a-completed-rehearsal) to catch later service failures. Monitoring runs in the foreground and leaves rollback off by default. For a merged local release, Loki also checks approved customer examples on the running services. An incorrect total can block promotion even when every health endpoint returns HTTP 200.
+
+For a phased rehearsal with delayed effects such as orders or messages, [pin the expected outcomes and configure two signed reports](DEPLOYMENT.md#verify-signed-customer-outcomes) before rehearsal. This mode disables automatic rollback.
+
 If staged work can leave orders or messages in progress, review [customer outcomes after a local move](DEPLOYMENT.md#check-customer-outcomes-after-a-local-move). The optional application report can hold a phased retry even when every service looks healthy.
 
-Check the result of each step before continuing. The same signed order must have reached the preceding environment, with each healthy deployment still current. An updated order starts over at preview. A workspace that changes only the home repository still uses its signed program. An expansion followed by a retirement can run as a group only on [local rehearsal targets](DEPLOYMENT.md#rehearse-a-phased-workspace) in preview and staging. Each environment must start at the exact healthy base revisions. A phased workspace cannot start hosted preview or move as a group to production. The Hub shows the checks in both directions on the goal page. Older orders without these checks cannot promote or roll back as a group. Review [deployment and recovery controls](DEPLOYMENT.md) first.
+Check the result of each step before continuing. The same signed order must have reached the preceding environment, with each healthy deployment still current. An updated order starts over at preview. A workspace that changes only the home repository still uses its signed program. An expansion followed by a retirement can run as a group only on [local rehearsal targets](DEPLOYMENT.md#rehearse-a-phased-workspace) in preview and staging. Each environment must start at the exact healthy base revisions. Loki checks all services after the final step and checks preview again before staging. A failed check can trigger reversal of a new rollout. A phased workspace cannot start hosted preview or move as a group to production. The Hub shows the checks in both directions on the goal page. Older orders without these checks cannot promote or roll back as a group. Review [deployment and recovery controls](DEPLOYMENT.md) first.
 
 Alternatively, `loki start --workspace shop "<brief>" --deploy --target web --destination preview` requests deployment after a successful build. A build that ends without VERIFIED stops before delivery and retains its exit code. The following options apply to `loki start --deploy`.
 

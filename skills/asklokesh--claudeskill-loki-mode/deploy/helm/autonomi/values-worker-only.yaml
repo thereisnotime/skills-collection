@@ -1,0 +1,33 @@
+# A separate worker release for an existing HTTPS Hub. Do not upgrade a Hub
+# installation with these values. Supply site-specific settings as shown in
+# deploy/helm/README.md. No local control token, dashboard, database or RBAC.
+profile:
+  workerOnly: true
+worker:
+  mode: deployment
+  # Optional private routing. Set config.airgap=true, leave externalUrl and
+  # workerEgress empty, and name three existing HTTPS Services in this namespace.
+  # privateServices: {hub: hub-proxy, git: enterprise-git, model: model-proxy}
+  # Each Service must use TCP 443 on its pods, matching app.kubernetes.io/name
+  # to the Service name. Assumes cluster.local DNS, kube-dns and trusted TLS.
+  # Use a GitHub Enterprise host and a Claude-compatible private model gateway.
+  # Supply ANTHROPIC_API_KEY and, for private clones, GH_ENTERPRISE_TOKEN via
+  # worker.extraEnv Secret references. Constrain proxy upstreams separately.
+  # Verify CNI enforcement and other additive policies before attaching work.
+  hubQueue:
+    externalUrl: ""
+    anyRepo: true
+    # Set tokenSecret.name and tokenSecret.key to a pre-created worker token.
+    # KEDA also needs statsTokenSecret.name and statsTokenSecret.key.
+security:
+  rbac:
+    enabled: false
+  networkPolicy:
+    enabled: true
+    # Supply explicit workerEgress rules unless privateServices generates them.
+    workerEgress: []
+persistence:
+  controlDb:
+    enabled: false
+  auditLogs:
+    enabled: false

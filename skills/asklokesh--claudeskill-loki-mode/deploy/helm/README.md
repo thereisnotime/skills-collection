@@ -1,6 +1,6 @@
 # Autonomi Loki Mode - Helm Chart
 
-Production Kubernetes deployment for the Autonomi Loki Mode multi-agent autonomous development system.
+Kubernetes deployment options for the Autonomi Hub and Loki Mode workers.
 
 ## Prerequisites
 
@@ -130,6 +130,13 @@ runs without a bearer token:
   it (unless `persistence.controlDb.retainOnUninstall` keeps the claim).
 
 ## Upgrade
+
+Chart 0.3.0 uses `/live` for Hub liveness and `/ready` for readiness. Keep
+the Hub image at the chart's application version to get the PostgreSQL
+writer check. If you pin an older image, confirm that it serves both paths
+before upgrading. For an image without `/live`, keep
+`controlplane.probes.liveness.path=/health` until the image upgrade.
+Keep the existing database, lease records and queue holds during a rollout.
 
 Chart 0.2.0 changes two defaults. Read this before upgrading from 0.1.0:
 
@@ -556,15 +563,13 @@ TLS. Rendered with `helm template` only; never installed on a real cluster.
 
 ## Install profiles: enterprise and air-gapped
 
-Two values files sit beside `values-production.yaml` and `values-ha.yaml`.
-`values.yaml` gained new keys, all off or empty by default, and the default
-render is unchanged: with neither file, `helm template` renders the same bytes
-as before these profiles existed (also with `values-production.yaml` and
-`values-ha.yaml`).
+The enterprise profile runs a Hub in a private network. The other profiles
+extend it. The separate `values-ha.yaml` preset scales workers around a single Hub.
 
 | File | For |
 | --- | --- |
 | `values-enterprise.yaml` | A Control Plane inside your own network that keeps its data and is not open |
+| `values-enterprise-ha.yaml` | Layered on the enterprise file for multiple Hubs on external PostgreSQL |
 | `values-airgap.yaml` | Layered on the enterprise file, for a site with no route to the internet |
 
 ```bash
@@ -620,7 +625,7 @@ them without a refusal.
 - (refused, no override) The store directory is not also one of the emptyDirs
   (`config.controlDb=/tmp/control.db` would put the store off its volume).
 - Resource requests and limits, and liveness and readiness probes on the
-  Control Plane's own routes: `/health`, and `/ready`, which queries the store.
+  Control Plane's own routes. `/live` checks the process and `/ready` queries the store.
 - Organisations are on by default; `controlplane.tenancy` sets `LOKI_TENANCY=1` as well.
 - No Kubernetes API token in the Control Plane pod
   (`controlplane.automountServiceAccountToken=false`) and no Role
@@ -656,6 +661,180 @@ What this is and is not:
   report it.
 - `deploy/helm/control-plane` (the standalone Control Plane chart) has no
   profile; these files are for `deploy/helm/autonomi`.
+
+## Replicated enterprise Hub
+
+Use this overlay for a **new** installation. Render without contacting a cluster.
+
+```bash
+chart=deploy/helm/autonomi
+helm template factory "$chart" --namespace factory \
+  -f "$chart/values-enterprise.yaml" -f "$chart/values-enterprise-ha.yaml" \
+  --set secrets.existingSecret=hub-auth \
+  --set controlplane.database.existingSecret=hub-db
+```
+
+```text
+Users and CI -> company gateway -> internal Service -> three Hub replicas
+                                                         |
+Independent workers <------ claim and renew via Hub API   |
+                                                         v
+                                    shared PostgreSQL writer and queue
+```
+
+- Supply `hub-auth` with the same `LOKI_CONTROL_TOKEN` for all Hubs and
+  `hub-db` with `LOKI_CONTROL_DB` naming one PostgreSQL writer endpoint and database.
+  Use distinct Secrets. Keep provider credentials off the Hub. Both charts set
+  `LOKI_CONTROL_REQUIRE_POSTGRES=1` for a configured database. File paths,
+  blank values and URLs without a host or database prevent startup.
+- Configure your gateway, TLS and network policies. The inherited defaults admit
+  same-namespace clients and permit DNS and same-namespace outbound traffic.
+  For an external database add its actual destination and port to
+  `security.networkPolicy.egress`, retaining required DNS rules. Restrict
+  `ingressFrom` to the gateway and worker sources. Verify enforcement in the cluster.
+- Connect [separately managed workers](#worker-only-install) with scoped worker tokens, `LOKI_CONTROL_URL`,
+  `LOKI_QUEUE=control` and `loki queue work`. Without workers, requests wait.
+  Workers handle repository access and model sessions. A retry can repeat work.
+  Check existing pull requests, deploy records and external effects before retrying.
+  See [runtime boundaries](../../docs/runtime.md) for session isolation limits.
+- This overlay uses three Hubs, advisory node and zone spread, and a budget of
+  one voluntary disruption. Provide capacity for one extra pod during rolling
+  updates. A budget does not protect against node loss. The chart does not
+  provision a database, elect a primary, replicate local files or guarantee uptime.
+- Use `/live` for liveness and `/ready` to route requests. On PostgreSQL, readiness
+  checks the expected database name, a table read, transaction mode, recovery state
+  and insert and update privileges on sources and, when enabled, queue items.
+  The database probe has a two-second deadline. A failed check discards the session. The next query must
+  reconnect. Other requests may still block the process. Test a real write
+  separately. Do not automatically repeat a write with unknown commit status.
+
+A Hub joining a PostgreSQL installation leaves existing worker deadlines intact.
+During a rollout, drain older Hubs that reset deadlines on startup. A shared
+writer address still needs external fencing, replication and promotion. Two
+writable databases with the same name can both pass readiness. A missing
+synchronous standby can block commits even when a read probe succeeds.
+
+### Rehearse a writer interruption locally
+
+Use a source checkout with the control plane dependencies already installed.
+Run as an unprivileged user with Python 3.9+, Bun and PostgreSQL 15 server and
+client tools on PATH. This local mode ignores cluster contexts and existing
+database connections. It needs free loopback ports and temporary disk space.
+
+```bash
+(cd packages/control-plane && bun run build:server)
+bash deploy/helm/exercise.sh --local-failover --jobs 32 --recovery-seconds 15
+```
+
+Choose 5 to 500 jobs and a 1 to 120 second recovery budget before the run.
+The exercise starts two Hubs, a fresh writer and a named synchronous replica.
+Three assignments are active when it stops one Hub and the writer. It checks
+that the surviving Hub rejects a read-only replica, promotes the replica only
+after the old writer has stopped, and times recovery through an acknowledged
+completion. The deadline includes the interruption and the checks before that
+completion. Backup and restore to a third database are timed separately.
+
+The exercise requires every ordinary job to finish once, one uncertain order
+to remain held for a receipt, and matching queue and audit rows after restore.
+A competing worker tests the expired assignment and the previous holder must
+lose write access to it. The last JSON line reports results on success.
+A failure exits nonzero. All database processes and Hubs are temporary.
+
+Both regional worker pools are simulated clients with separate local identities
+on one machine. The relay changes the writer endpoint locally. The promoted
+writer has no replacement standby. Repeat on your own isolated infrastructure
+with real workers, routing, fencing and a replacement standby before relying
+on a recovery objective. No payment provider or Kubernetes cluster is used.
+
+### Worker-only install
+
+Use a **new Helm release in a worker namespace** to give an existing Hub
+capacity inside your network. Applying this profile to a Hub release would
+remove its resources. It creates no Hub, Service, PVC, RBAC grants, Secrets
+or Hub test pod. The worker has an empty workspace, an unprivileged service
+account with token automount disabled, and a NetworkPolicy with no ingress.
+
+First enable the Hub queue and tenancy behind a TLS gateway. Register the
+organization's repositories and issue a worker-role token for that organization
+(`queue:work` and `queue:stats`). Store it in a pre-existing Secret in the
+worker namespace. Never supply the Hub owner token. Helm can validate the
+Secret reference, but only the Hub can validate the token and its scope.
+Workers can lease across the organization's authorized repositories. Limit the
+Git credential accordingly and isolate workers for different trust domains.
+
+Save site-specific values in `fleet.yaml`. Replace the example DNS policy and
+destination addresses with the actual cluster DNS, Hub, Git and model endpoints.
+The chart requires explicit egress rules. Check the CNI enforces them and the
+worker image trusts the gateway certificate. Use only Secret key references
+for Git and model credentials. Omit unused entries.
+
+```yaml
+worker:
+  hubQueue:
+    externalUrl: https://hub.example.internal
+    tokenSecret: {name: queue-worker, key: WORKER}
+  extraEnv:
+    - name: GITHUB_TOKEN
+      valueFrom: {secretKeyRef: {name: build-keys, key: GIT}}
+    - name: ANTHROPIC_API_KEY
+      valueFrom: {secretKeyRef: {name: build-keys, key: MODEL}}
+security:
+  networkPolicy:
+    workerEgress:
+      - to:
+          - namespaceSelector:
+              matchLabels: {kubernetes.io/metadata.name: kube-system}
+        ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+      - to:
+          - ipBlock: {cidr: 192.0.2.10/32}
+          - ipBlock: {cidr: 192.0.2.11/32}
+          - ipBlock: {cidr: 192.0.2.12/32}
+        ports: [{protocol: TCP, port: 443}]
+```
+
+```bash
+chart=deploy/helm/autonomi
+fleet=(-f "$chart/values-worker-only.yaml" -f fleet.yaml)
+helm lint "$chart" "${fleet[@]}"
+helm template builders "$chart" -n builders "${fleet[@]}"
+# After reviewing the output and checking the destination cluster and namespace
+helm install builders "$chart" --kube-context "$CONTEXT" -n builders "${fleet[@]}"
+```
+
+The default Deployment runs `loki queue work`. For KEDA, supply a **different**
+Secret in `worker.hubQueue.statsTokenSecret` with `name` and `key` for a separate
+token authorized to read the same queue's statistics. Use the narrowest grant
+the Hub supports. Its worker role also grants leasing. Verify older Hubs scope
+`GET /v1/queue/stats` to this fleet before enabling autoscaling on a shared Hub.
+KEDA itself needs network access and TLS trust. Set `keda.enabled=true` to
+scale a Deployment, or `worker.mode=serverless` for a ScaledJob running
+`loki queue work --once` with Kubernetes 1.31+ and the KEDA operator installed.
+Each job attempts one item. A lost lease can cause a retry.
+
+Run `bash deploy/helm/exercise.sh --render` for offline checks. On your cluster,
+verify one authorized item leases, reports progress and completes with a receipt.
+Confirm a different organization's item stays outside this fleet. Check idle
+scale-down separately. Restart worker pods after rotating Secret keys.
+
+### Cutover and recovery
+
+Never roll from SQLite to PostgreSQL by simply applying these values. The overlay
+disables local claims. Stop intake, drain workers, back up the old store, stop
+all writers and [migrate the data](../../docs/control-plane-container.md#a-database-for-a-team).
+Verify counts, leases, audit history and a restore before routing traffic. Preserve
+the original volume. Avoid concurrent writers on different databases. For an
+incompatible schema change, use a maintenance window instead of a mixed rollout.
+
+Before production, exercise these cases in a disposable environment. Pause intake
+if a check fails. Route back only after reconciling writes on the authoritative store.
+
+| Exercise | Evidence to retain |
+| --- | --- |
+| Restart one Hub during a run | Other Hubs serve the same run ID and event history. |
+| Demote the writer and promote a replacement | Readiness fails on a replica, recovers on the writer, and a fresh write is visible to another Hub. |
+| Lose a worker during delivery | An expired lease is recovered. The old worker cannot finish the replacement attempt. Count external effects separately. |
+| Roll out an image that cannot become ready | Existing ready replicas stay available. Stop the rollout and restore the previous compatible image. |
+| Restore a database backup | Check the queue and receipts against the code host before workers resume. Record data loss and recovery time. |
 
 ## Air-gapped and restricted-egress installs
 

@@ -220,7 +220,7 @@ artifacts = rows[10]["artifacts"]
 check(len(artifacts) == len(set(artifacts)) == 3 and all(re.fullmatch("[a-f0-9]{64}",x) for x in [*artifacts,rows[4]["workspace"],rows[10]["release"]]), "missing build identities")
 for n, stage in [(12,"preview"),(13,"staging"),(15,"staging"),(16,"preview")]:
     check(rows[n]["environment"] == stage and rows[n]["examples"] == 6 and rows[n]["item"] == {"units":2,"label":"Only 2 left" if n<14 else None}, "incorrect store view")
-check(rows[14]["authorized"] is False and rows[-1]["healthChecks"] == 18, "incorrect boundary or incomplete health checks")
+check(rows[14]["authorized"] is False and rows[16]["automatic"] is True and rows[-1]["healthChecks"] == 45, "incorrect boundary or incomplete health checks")
 print("Local store passed, three merges, preview, staging, retry, production hold, rollback, interruption and cleanup.")
 TOUR
 }
@@ -719,6 +719,58 @@ run "$R" ENVF="$T/d16.env" STUB_ARGS_LOG="$T/vercel.args"; rec="$(ls "$R"/.loki/
     && ok "D16 --env-file: the provider command gets the values, the output shows K=***, the signed record names the keys and holds no value" || bad "D16 env-file: rc $RC args $(cat "$T/vercel.args") out $OUT"
 R="$(mkrepo d16e)"; sealrun "$R" chg-d16e; run "$R" CANARY=1
 [ "$RC" = 4 ] && grep -q "NOT promoted" <<< "$ERR" && ok "D16 --canary on a preview that prints no URL is not promoted (exit 4)" || bad "D16 canary: rc $RC $ERR"
+# The cohort gate runs before the separate promotion verb. No provider, monitor or socket is used.
+if (cd "$ROOT" && TRIAL_DIR="$T" bun --no-install --no-env-file - <<'TRIAL'
+import assert from "node:assert/strict";
+import { mock } from "bun:test";
+import { existsSync } from "node:fs";
+const dir = process.env.TRIAL_DIR, prior = "a".repeat(40), anchor = "b".repeat(40);
+const preview = "https://trial.invalid", monitor = "https://monitor.invalid/";
+let mode = "", count = 0, probes = 0, got;
+const auth = { kind: "ok", path: dir, runId: "trial", receiptSha: "c".repeat(64), anchor };
+const gate = await import("./loki-ts/src/ship/gate.ts");
+mock.module("./loki-ts/src/ship/gate.ts", () => ({ ...gate,
+  targetOf: () => "web", gate: async () => ({ auth, reasons: ++count === 3 && mode === "revoked" ? ["revoked"] : [] })
+}));
+const adaptersindex = await import("./loki-ts/src/ship/adapters/index.ts");
+mock.module("./loki-ts/src/ship/adapters/index.ts", () => ({ ...adaptersindex,
+  firstInstalledCommand: () => "stub", stagedRollout: () => ({ command: "/bin/echo " + preview, promote: () => ["/usr/bin/touch", "promoted"] })
+}));
+const providers = await import("./loki-ts/src/ship/providers.ts");
+mock.module("./loki-ts/src/ship/providers.ts", () => ({ ...providers, provenanceRoot: () => mode === "unsupported" ? null : dir }));
+const record = await import("./loki-ts/src/ship/record.ts");
+mock.module("./loki-ts/src/ship/record.ts", () => ({ ...record,
+  writeProvenance: () => mode !== "unwritten",
+  probeLiveBinding: async () => mode === "mismatch" ? 1 : mode === "unreadable" ? 2 : 0,
+  clearProvenance: () => {}, writeDeployRecord: (_, facts) => { got = facts; return "stub"; },
+  probeHealth: async () => ++probes === 2 && mode === "degraded" ? { ok: false, code: "503" } : { ok: true, code: "200" }
+}));
+const { execute, NO_FLAGS } = await import("./loki-ts/src/ship/deploy.ts");
+globalThis.fetch = async url => {
+  assert.equal(url.origin + "/", monitor);
+  const { start, end } = Object.fromEntries(url.searchParams);
+  const control = { start, end, commit: prior, http: 200, orders: 900, failed: 9 };
+  const trial = { start, end, commit: anchor, http: 200, orders: 100, failed: 1 };
+  if (mode === "worse") trial.failed = 3;
+  if (mode === "thin") trial.orders = 99;
+  if (mode === "wide") trial.orders = 101;
+  if (mode === "earlier") control.end = start;
+  if (mode === "wrong") control.commit = anchor;
+  return Response.json({ target: "web", production: true, preview, control, trial });
+};
+for (mode of ["worse", "thin", "wide", "earlier", "wrong", "revoked", "degraded", "unwritten", "mismatch", "unreadable", "unsupported", "healthy"]) {
+  count = 0; probes = 0;
+  const policy = { url: monitor, target: "web", prior, min_orders: 100, window_s: 1, max_exposure_bps: 1000, max_increase_bps: 0 };
+  const result = await execute(dir, "stub", { ...NO_FLAGS, canary: true, destination: "production" },
+    { LOKI_CANARY_COHORT: JSON.stringify(policy) }, { target: "web", environment: "production", secrets: {} });
+  const ok = mode === "healthy" || mode === "unsupported";
+  assert.deepEqual([result.rc, got.cohort.ok, existsSync(dir + "/promoted")], [ok ? 0 : 7, ok, ok], mode);
+  if (ok || mode === "degraded") assert.equal(probes, 2);
+  if (ok) (await import("node:fs")).unlinkSync(dir + "/promoted");
+  console.log("PASS trial " + mode);
+}
+TRIAL
+); then ok "D16 cohort outcomes and current authorization gate promotion"; else bad "D16 cohort gate"; fi
 R="$(mkrepo d16f)"; sealrun "$R" chg-d16f; run "$R" STUB_RC=0
 [ "$RC" = 0 ] && grep -q '"signature"' "$R"/.loki/deploys/*.json && grep -q "public/.well-known/loki-provenance.json" <<< "$OUT" && grep -q '"signature"' "$R/public/.well-known/loki-provenance.json" && [ -z "$(git -C "$R" status --porcelain)" ] \
     && ok "D16 the deploy record and the provenance doc are signed, and the provenance doc leaves the tree clean for the next deploy" || bad "D16 signed record: rc $RC"

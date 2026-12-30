@@ -1,4 +1,4 @@
-// Driver for tests/min/control-ui.sh: GET /v1/verify-pr/checks and GET /v1/verify-pr/setup (packages/control-plane/src/server/repos.ts), release 11.250.0.
+// Driver for tests/min/control-ui.sh: GET /v1/verify-pr/checks, /setup and /preview (packages/control-plane/src/server/repos.ts), release 11.250.0.
 // Prints "PASS <leg>" or "FAIL <leg>: <why>". New file: control-hub.ts drives the Hub's older read routes and none owns the pull request check routes.
 // In-process, gh stubbed (the ghImpl seam), nothing bound, no network, no real gh. Usage: bun control-verify-routes.ts <repo root> <temp dir>
 //
@@ -13,7 +13,7 @@
 //   P11 drop the gh limiter: V11 red. P12 checkoutOf compares the folder name, not the origin: S4 red. P13 branch rule back to the old regexp: S5 red.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const ROOT = process.argv[2]!, T = realpathSync(process.argv[3]!);
 process.env.LOKI_WORKSPACE_FILE = join(T, "workspace.json");
@@ -61,6 +61,24 @@ await leg("V1 the answer's shape: one row per open pull request, the newest Loki
   t.close();
 });
 
+await leg("V1b every checks list reads the target tip without enabling proof access or passing through check text", async () => {
+  const tip = "b".repeat(40), old = "b".repeat(39) + "a";
+  const row = (number: number, base: string, oid: string | null) => node(number, [[{
+    ...run({ ext: "loki-verify/1 VERIFIED", title: "Verified", conclusion: "SUCCESS" }),
+    text: JSON.stringify({ version: 1, head: "a".repeat(40), base, target: base, private: "local-only detail" }),
+  }]], { baseRef: oid ? { target: { oid } } : null, baseRefOid: old });
+  const t = mk(async argv => {
+    const q = argv.find(v => v.startsWith("query=")) ?? "";
+    ok(q.includes("baseRef{target{oid}}") && q.includes("summary text"), "resolve the branch and read the full check revision");
+    return { code: 0, stdout: answer([row(1, old, tip), row(2, tip, tip), row(3, old, null)]), stderr: "" };
+  });
+  const r = await call(t, "/v1/verify-pr/checks?repo=acme/api");
+  eq(r.json.prs.map((p: any) => [p.base_sha ?? null, !!p.stale, !!p.proof_source]),
+    [[tip, true, false], [tip, false, false], [null, true, false]], "live target and exact decision pins");
+  ok(!r.text.includes("local-only detail"), "raw check data stays out of the answer");
+  t.close();
+});
+
 await leg("V2 a pull request with no Loki verify check has check null", async () => {
   const t = mk(async () => ({ code: 0, stdout: answer([node(1, [[]]), node(2, [])]), stderr: "" }));
   const r = await call(t, "/v1/verify-pr/checks?repo=acme/api");
@@ -89,22 +107,145 @@ await leg("V4 a gh failure is 502 with its plain sentence; unreadable output is 
   t.close(); t2.close(); t3.close();
 });
 
-await leg("V5 a caller that is not on this machine is refused by both routes, and gh is never run", async () => {
+const verifyRoutes = ["checks", "setup", "preview"];
+await leg("V5 callers on another machine cannot read verification routes or start gh", async () => {
   let ran = 0;
   const t = mk(async () => { ran++; return { code: 0, stdout: answer([]), stderr: "" }; });
-  const a = await call(t, "/v1/verify-pr/checks?repo=acme/api", "10.0.0.9"), b = await call(t, "/v1/verify-pr/setup?repo=acme/api", "10.0.0.9");
-  ok(a.status === 403 && b.status === 403, `statuses ${a.status} ${b.status}`);
-  eq(ran, 0, "gh ran for a remote caller");
   const auth = await import(join(CP, "server/auth.ts"));
-  eq([auth.requiredScope("GET", "/v1/verify-pr/checks"), auth.requiredScope("GET", "/v1/verify-pr/setup")], ["machine", "machine"], "scopes");
+  for (const route of verifyRoutes) {
+    const path = `/v1/verify-pr/${route}`;
+    eq(auth.requiredScope("GET", path), "machine", route);
+    eq((await call(t, path + "?repo=acme/api&pr=7", "10.0.0.9")).status, 403, route);
+  }
+  eq(ran, 0, "gh ran for a remote caller");
   t.close();
+});
+
+await leg("V5b preview one open PR and recheck both revisions with fresh GETs", async () => {
+  const repo = "acme/shop", HEAD = "b".repeat(40), base = "a".repeat(40);
+  const pull = { repo, number: 7, state: "open", merged: false, head: HEAD, source: "fix", branch: "main", defaultBranch: "main", files: 2 };
+  let denied = false, tip = base;
+  const paths: string[] = [];
+  const t = mk(async (args) => {
+    eq(args.slice(0, 5), ["api", "--hostname", "github.com", "--method", "GET"], "read only");
+    paths.push(args[5]!);
+    return { code: denied ? 1 : 0, stdout: args[5]!.includes("/pulls/") ? JSON.stringify(pull) : tip, stderr: "" };
+  });
+  const path = `/v1/verify-pr/preview?repo=${repo}&pr=7`, recheck = `${path}&head=${HEAD}&base=${base}`;
+  const { actorStore } = await import(join(CP, "server/actor.ts"));
+  const scoped = await actorStore.run({ kind: "user", label: "reader", orgId: "acme", userId: "reader", tokenId: "read",
+    role: "member", scopes: ["runs:read"], repos: [repo], company: null }, () => call(t, path));
+  eq([scoped.status, scoped.json.code, paths.length], [403, "scope_missing", 0], "a scoped reader cannot use the machine's GitHub login");
+  const response = await call(t, path);
+  eq(response.status, 200, "reader");
+  eq(response.json, { repo, number: 7, head: HEAD, base, branch: "main", files: 2 }, "scope and pins");
+  eq((await call(t, recheck)).status, 200, "unchanged");
+  const reads = [`repos/${repo}/pulls/7`, `repos/${repo}/git/ref/heads/main`];
+  eq(paths, [...reads, ...reads], "fresh reads");
+  denied = true;
+  eq((await call(t, recheck)).status, 502, "access lost");
+  denied = false;
+  pull.head = "c".repeat(40);
+  eq((await call(t, recheck)).status, 409, "changed head");
+  pull.head = HEAD;
+  tip = "d".repeat(40);
+  eq((await call(t, recheck)).status, 409, "changed base");
+  pull.state = "closed";
+  eq((await call(t, path)).status, 502, "closed");
+  eq((await call(t, path + "&head=" + HEAD)).status, 400, "partial pins");
+  t.close();
+});
+
+await leg("V5c a stopped Docker keeps the selection and one explicit recheck recovers it", async () => {
+  const head = "a".repeat(40), base = "b".repeat(40), repo = "acme/api";
+  const pull = { repo, number: 7, state: "open", merged: false, head, source: "fix", branch: "main", defaultBranch: "main", files: 1 };
+  let tip = base;
+  const t = mk(async args => ({ code: 0, stdout: args[5]!.includes("/pulls/") ? JSON.stringify(pull) : tip, stderr: "" }));
+  const path = `/v1/verify-pr/preview?repo=${repo}&pr=7`, pinned = `${path}&head=${head}&base=${base}&preflight=1`;
+  const scratch = mkdtempSync(join(T, "preflight-"));
+  const docker = join(scratch, "docker"), calls = join(scratch, "docker.calls"), ready = join(scratch, "docker.ready");
+  writeFileSync(docker, `#!/bin/sh
+printf '%s\n' "$*" >> "${calls}"
+[ "$*" = 'info --format {{.ServerVersion}}' ] && [ -f "${ready}" ] || exit 1
+echo 27.1.0
+`, { mode: 0o700 });
+  const saved = { ...process.env };
+  process.env.LOKI_VPR_DOCKER = docker;
+  delete process.env.DOCKER_HOST;
+  delete process.env.DOCKER_CONTEXT;
+  try {
+    eq((await call(t, path + "&preflight=1")).status, 400, "both pins are required");
+    eq((await call(t, pinned, "10.0.0.9")).status, 403, "remote machine cannot probe");
+    const first = await call(t, pinned);
+    eq([first.status, first.json.head, first.json.base, first.json.preflight?.ready, first.json.preflight?.docker_daemon],
+      [200, head, base, false, "unreachable"], "keep pins during setup");
+    writeFileSync(ready, "");
+    const retry = await call(t, pinned);
+    eq([retry.json.head, retry.json.base, retry.json.preflight?.ready], [head, base, true], "manual retry");
+    const id = retry.json.handoff;
+    ok(/^[a-f0-9]{32}$/.test(id), "selection offered after recovery");
+    const oldFetch = globalThis.fetch;
+    const env = { LOKI_CONTROL_HUB_URL: "http://127.0.0.1:12345", LOKI_CONTROL_TOKEN: "owner" };
+    const args = [repo + "#7", "--json", "--expect-head", head, "--expect-base", base, "--from-hub=" + id];
+    let reads = 0, checks = 0, stdout = "";
+    globalThis.fetch = (async (u: string, init: RequestInit) => {
+      reads++;
+      eq(init.redirect, "error", "never follow redirects");
+      const headers = new Headers(init.headers);
+      eq(headers.get("authorization"), "Bearer owner", "local token");
+      headers.set("host", "127.0.0.1");
+      return t.app.fetch(new Request(u, { headers }), { requestIP: () => ({ address: "127.0.0.1" }) });
+    }) as typeof fetch;
+    const invoke = (e: typeof env & Record<string, string>, argv = args) => vp.runVerifyPr(argv, { env: e,
+      out: (text: string) => { stdout += text; }, err: () => {}, pinnedCurrent: () => { checks++; return { ...pull, target: "c".repeat(40) }; },
+      prMeta: () => { throw new Error("stale selection reached checkout metadata"); } });
+    try {
+      eq(await invoke({ ...env, LOKI_CONTROL_URL: "https://remote.invalid" }), 2, "remote URL refused");
+      eq(await invoke({ ...env, LOKI_E10_STAGE: "implement" }), 2, "agent refused");
+      eq([reads, checks], [0, 0], "no remote calls or work");
+      rmSync(ready);
+      eq(await invoke(env), 2, "stopped Docker after handoff");
+      eq([reads, checks], [1, 0], "no work during setup");
+      writeFileSync(ready, "");
+      eq(await invoke(env), 2, "verifier refuses moved target after claim");
+      eq([reads, checks, JSON.parse(stdout).decision.outcome], [2, 1, "stale"], "fresh pinned verifier");
+      eq(await invoke(env), 2, "one-use reference refused on replay");
+      eq([reads, checks], [3, 1], "no second check");
+      stdout = "";
+      eq(await invoke(env, args.slice(0, -1)), 2, "manual fallback keeps the same pins");
+      eq([reads, checks], [3, 2], "manual fallback skips only the Hub");
+      const again = (await call(t, pinned)).json.handoff;
+      const fresh = [...args.slice(0, -1), "--from-hub=" + again];
+      let fetched = false;
+      const code = await vp.runVerifyPr(fresh, { env, out: () => {}, err: () => {},
+        pinnedCurrent: () => ({ ...pull, target: base }),
+        prMeta: () => ({ headSha: head, baseSha: base, targetSha: base, cloneUrl: "fixture", issueRefs: [] }),
+        checkout: () => { fetched = true; throw new Error("fixture checkout stopped"); } });
+      eq([code, fetched], [2, true], "matching pins reach the existing verifier's checkout seam");
+    } finally { globalThis.fetch = oldFetch; }
+    tip = "c".repeat(40);
+    eq((await call(t, pinned)).status, 409, "changed target requires a fresh preview");
+    tip = base;
+    pull.head = "d".repeat(40);
+    eq((await call(t, pinned)).status, 409, "changed head requires a fresh preview");
+    pull.head = head;
+    process.env.DOCKER_HOST = "tcp://example.invalid:2375";
+    eq((await call(t, pinned)).json.preflight?.docker_daemon, "unsupported_context", "no remote probe");
+    eq(readFileSync(calls, "utf8").trim().split("\n"), Array(6).fill("info --format {{.ServerVersion}}"), "setup, recheck and successful claims only");
+  } finally {
+    for (const name of ["LOKI_VPR_DOCKER", "DOCKER_HOST", "DOCKER_CONTEXT"]) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+    t.close();
+  }
 });
 
 await leg("V6 a repository name that is not owner/name is 400 and gh is never run", async () => {
   let ran = 0;
   const t = mk(async () => { ran++; return { code: 0, stdout: answer([]), stderr: "" }; });
   for (const bad of ["", "acme", "acme/api/extra", "a b/c", "../x/y", "acme/api;rm", "-x/y"]) {
-    for (const route of ["checks", "setup"]) eq((await call(t, `/v1/verify-pr/${route}?repo=${encodeURIComponent(bad)}`)).status, 400, `${route} ${JSON.stringify(bad)}`);
+    for (const route of verifyRoutes) eq((await call(t, `/v1/verify-pr/${route}?repo=${encodeURIComponent(bad)}`)).status, 400, `${route} ${JSON.stringify(bad)}`);
   }
   eq((await call(t, "/v1/verify-pr/checks")).status, 400, "no repo");
   eq(ran, 0, "gh ran for a bad name");
@@ -173,7 +314,7 @@ await leg("V11 a request from another site is refused and runs no gh; ten reads 
   let ran = 0, now = 0, peak = 0;
   const t = mk(async (argv) => { ran++; now++; peak = Math.max(peak, now); await new Promise((r) => setTimeout(r, 40)); now--; return argv[1] === "graphql" ? { code: 0, stdout: answer([]), stderr: "" } : setupGh(null)(argv); });
   const hit = (path: string, h: Record<string, string>) => t.app.fetch(new Request(`http://127.0.0.1${path}`, { headers: { host: "127.0.0.1", ...h } }), { requestIP: () => ({ address: "127.0.0.1" }) });
-  for (const route of ["checks", "setup"]) {
+  for (const route of verifyRoutes) {
     eq((await hit(`/v1/verify-pr/${route}?repo=acme/api`, { "sec-fetch-site": "cross-site" })).status, 403, `${route} cross-site`);
     eq((await hit(`/v1/verify-pr/${route}?repo=acme/api`, { origin: "https://evil.example" })).status, 403, `${route} foreign origin`);
   }
@@ -190,7 +331,7 @@ await leg("V11 a request from another site is refused and runs no gh; ten reads 
 await leg("V12 a Hub that listens beyond this machine does not mount the routes: 404, not 403", async () => {
   const dir = join(T, "app-open"); rmSync(dir, { recursive: true, force: true }); mkdirSync(join(dir, "repo"), { recursive: true });
   const t = createApp({ dbPath: join(dir, "control.db"), repoDir: join(dir, "repo"), answerDir: join(dir, "answers"), loopbackOnly: false, ghImpl: async () => ({ code: 0, stdout: answer([]), stderr: "" }) });
-  for (const route of ["checks", "setup"]) eq((await call(t, `/v1/verify-pr/${route}?repo=acme/api`)).status, 404, route);
+  for (const route of verifyRoutes) eq((await call(t, `/v1/verify-pr/${route}?repo=acme/api`)).status, 404, route);
   t.close();
 });
 
@@ -214,6 +355,11 @@ await leg("S2 installed: the pinned version of the file on the default branch; n
   const own = (await call(t2, "/v1/verify-pr/setup?repo=acme/api")).json;
   eq(own.installed, { version: "11.249.0", no_action: true, runs_on: "self-hosted", require_verified: true, attest: false }, "file with no action");
   eq([own.file, own.file_no_action], [vp.initWorkflow("9.8.7", { requireVerified: true }), vp.initWorkflow("9.8.7", { runsOn: "self-hosted", requireVerified: true })], "a newer file keeps the settings of the one there");
+  const preview = mk(setupGh(vp.initWorkflow("11.249.0", { previewPolicy: true })));
+  const updated = (await call(preview, "/v1/verify-pr/setup?repo=acme/api")).json.file;
+  preview.close();
+  eq(updated.includes("with: { preview-policy: true }"), true, "updated file keeps preview without enforcement");
+  eq(vp.keptSettings("# preview-policy: true").previewPolicy, undefined, "comment cannot enable preview");
   const t7 = mk(setupGh(vp.initWorkflow("11.249.0", { attest: true }))), signed = (await call(t7, "/v1/verify-pr/setup?repo=acme/api")).json;
   t7.close();
   eq([signed.installed.attest, signed.file], [true, vp.initWorkflow("9.8.7", { attest: true })], "a newer file keeps the signed statement of the one there");

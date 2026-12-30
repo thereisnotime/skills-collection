@@ -5,6 +5,213 @@ All notable changes to Loki Mode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v13.119.0 - Keep work assigned through Hub recovery
+
+### Private installations
+
+- A replacement Hub can recognize work already leased through PostgreSQL. Readiness checks the current writer. Liveness checks the Hub process separately.
+- The Autonomi chart now uses `/live` for liveness. Check pinned images before upgrading. See the Helm guide for the local failover exercise.
+
+### Reviews and delivery
+
+- See historical disputes after a new receipt replaces an earlier finding. When the receipt changes, refresh the decision before submitting it again.
+- Recheck service approvals and change windows before dispatch. A queued change can stop if a review is withdrawn.
+- Kubernetes automatic rollback requires the recorded workload fingerprint and a matching live workload. Review older installations without that evidence manually.
+
+### Getting started and tracking costs
+
+- Open the sample from Home and return to the selected repository. Setup checks distinguish unavailable tools from an unverified model connection.
+- Keep costs for matching change IDs in different repositories separate. Incomplete retry records leave the retry cost unknown.
+
+## v13.118.0 - Recover interrupted work without repeating it
+
+### Payments
+
+- Let the local Hub check signed payment receipts after a restart and every minute. Set `LOKI_QUEUE_AUTO_RECONCILE=1` only after configuring the private export directory, account and independent signing source. The switch is off by default.
+- A matching settlement or permanent void can close the hold without another payment request. Missing or mismatched evidence stays in review. Receipt files must have a single hard link.
+
+### Merge queues
+
+- Recheck GitHub policy statuses when withdrawing a queued change. A delayed approval can require another withdrawal. An uncertain response keeps delivery on hold.
+- Remove the original entry on GitHub. For an open pull request, supply signed removal evidence so Loki can confirm the entry is gone. See the merge queue guide before upgrading active queues.
+
+### Multiple repositories
+
+- Rehearse a Redis interruption between an order refund and acknowledgment of the message. The optional local exercise checks recovery of the pending message across worker and broker restarts.
+
+## v13.117.0 - Check what will merge and what a team can remove
+
+### Getting started and reviewing work
+
+- Run `loki doctor --fix` from home without overwriting personal settings. A blocked project repair now appears in the final result and exit code.
+- See which receipt a dispute belongs to in the Hub. A delayed response cannot silently replace a newer decision.
+- Compare delivery outcomes for the same team, repository, risk, target and environment. Missing evidence leaves gaps visible.
+
+### Pull requests and delivery
+
+- Bind an optional GitHub queue permission to a branch, policy App, verification App and independent signer. Resume an interrupted submission by looking up the original request.
+- Check a combined revision before accepting its result. Worker-issued policy decisions require a single member with the approved parents and tree. Separate signed evidence is required before delivery.
+- Recheck deployment approvals and time windows across services. In a local SQLite rehearsal, keep old columns until delayed work and rollback compatibility are accounted for.
+
+### Operations
+
+- Compare reported container destinations with an independent network log and an approved list. Matching counts cannot establish that every connection was captured.
+- Preview team budgets and retention against a private hold inventory. An explicit application requires a fresh review and can permanently remove eligible records.
+- Reserve a payment handoff before contacting a configured adapter. Uncertain outcomes stay in review until the provider supplies matching evidence. No payment provider is enabled by default.
+
+## v13.116.0 - Resume work and check what changed
+
+### Verification and workspaces
+
+- Copy a one-use verification command from the local Hub. Restore Docker and retry on the same two revisions. A changed revision needs a new preview.
+- Resume a saved workspace plan. Changes to a dependency invalidate affected results before integration. Final checks still run.
+- Route reported merge queue exceptions to the responsible reviewer in the Hub. The cards are advisory and cannot approve a merge.
+
+### Delivery and recovery
+
+- Reconnect a signed pipeline deployment to its original workflow after a lost reply. An ambiguous match stops the retry.
+- Compare failed orders across two builds before promoting a staged trial. Configure your own monitor and traffic limit. A small sample, a worse result beyond the limit or a failed final health check stops promotion.
+- Assign a payment incident to a team, record its response and connect customer feedback to the affected release. Recovery checks require fresh observations on the same hosted staging installation.
+
+### Private operations
+
+- Restrict a repository to registered workers in its region. Use an operation ID to reconcile a lost queue response without issuing a second lease.
+- Export the network decisions workers reported for your organization. This report cannot detect unreported traffic.
+- Require comparable task results before accepting a Hub model suggestion. Supply the observations locally.
+
+## v13.115.0 - Recover a check and review changes before they run
+
+### Pull request verification
+
+- Keep both revisions visible while restoring Docker or a missing tool. One manual retry checks setup and both revisions before showing the local command.
+- Review example results for the base, proposed change and merge in a configured local Hub. Missing observations stay unchecked. A changed revision requires fresh evidence.
+- Preview a stricter verification rule before enforcing it. The report shows which changes would be held without changing the published check or receipt.
+- Count wrong decisions and undecided good fixes separately on labeled synthetic examples. A missing price keeps the total cost unknown.
+
+### Workspace and delivery
+
+- Inspect downstream repositories, owners and dependency clues from a waiting plan. Recheck the workspace before proceeding. The preview queues no work.
+- In a local database rehearsal, require every declared queue partition to drain and the previous reader to work before changing a schema. Unsupported providers hold a guarded migration.
+
+## v13.114.0 - Check the intended change and stop unsafe retries
+
+### Onboarding and verification
+
+- Paste a GitHub.com pull request link in the local Hub. Preview it and recheck both revisions before copying a verification command. Unsupported checks explain the runner setup.
+- Read pull request decisions from Python and TypeScript through a configured local Hub. The owner supplies a private evidence directory and a trusted root. Missing or stale proof cannot authorize a merge.
+- Give a workspace concrete customer examples. A reviewed script must produce the expected results across the final repositories, even when every individual command succeeds.
+
+### Policy and recovery
+
+- Hold direct automatic merging when a queue is required. Recheck delivery eligibility and withdraw stale approvals when branch rules or the pull request change.
+- Review team limits and retention without applying them. Offboarding can stop an affected lease even after the audit entry expires. Migration 0057 holds legacy leases whose actor cannot be recovered.
+- Reserve an operation identity for work with external effects. A lost reply requires reconciliation against a trusted local receipt before the Hub records settlement. This requires a compatible worker and a configured receipt source.
+- Keep private team practice results separate from independent evaluations. The Hub identifies owner-submitted predictions and limits each review to one use.
+
+## v13.113.0 - Promote the same signed image across Kubernetes environments
+
+### Kubernetes delivery
+
+- A Kubernetes target can require a trusted builder to sign the image digest for a specific repository, commit, target configuration and verification receipt. Use `loki deploy image sign` in trusted CI and `loki deploy image import` where the matching receipt is available.
+- Preview and promotion check the pinned image. A changed image blocks promotion. Rollback restores the earlier digest and checks which deployment is running.
+- This is opt-in with `kubernetes.image_signer`. Existing targets keep their current behavior. See the deployment guide for the required BuildKit metadata and how to introduce a separate target.
+
+## v13.112.1 - Recover safely when a deployment window closes
+
+### Recovery and reporting
+
+- When GitOps dispatch is refused after a migration but before any write, Loki attempts to reverse just that migration while it still owns the move. If the write may have reached GitOps, the migration stays on hold for reconciliation.
+- Offline organization recovery retains actions for removed runs. Cost reports keep incomplete totals visible even when individual charges have prices.
+- Verification history counts unavailable merge evidence as blocked. Onboarding respects the Docker executable selected for PR verification. Workspace discovery recognizes slash-separated event addresses.
+
+## v13.112.0 - Check readiness and follow delivery across services
+
+### Onboarding and reviews
+
+- Run `loki onboard --preflight` to check for Git, GitHub CLI and a local Docker daemon. A model is optional. Try the sample from a new Hub or run `loki tour --delivery` in disposable repositories.
+- See which examples a pull request addressed and where repository checks lacked evidence. The CLI, MCP and GitHub can correlate a decision with the revisions it examined. The reference grants no merge authority.
+- Retry an asynchronous verification with the same request ID on the same MCP connection. The Hub keeps disputes with the receipt they concern and rechecks acceptance before marking a pull request ready.
+
+### Coordination and delivery
+
+- Workspace impact can identify possible consumers of changed event channels in root AsyncAPI v3 JSON files. Review inferred links before coordinating changes.
+- Preview GitHub branch rules with `loki deliver observe BRANCH`. Newly generated verification workflows check supported merge groups against their combined revision and hold ambiguous groups. Existing callers keep their previous behavior.
+- Configure worker network destinations, service approvers and deployment windows. Check the admitted Kubernetes template before changing a recorded installation. Watch status distinguishes missing and expired reports from customer outcomes.
+
+### Operations
+
+- Preview an offline restore of a standalone organization into a separate SQLite copy. Live Hub restores and PostgreSQL imports are outside this command.
+- Compare per-order payment reports and see known spending and missing costs for merged work. Unknown charges prevent a complete cost per change.
+
+## v13.111.1 - Keep uncertain GitOps changes on hold
+
+### Deployment recovery
+
+- After a failed GitOps push with an applied migration, Loki preserves the data and refuses to accept an unconfirmed build. Check the running revision before retrying the same build or requesting rollback. Confirm recovery before accepting a rollback that can reverse a migration.
+- GitOps checks the commit before pushing and stops on conflicting or unconfirmed updates. A confirmed push still needs a separate check of the running workload.
+
+## v13.111.0 - Inspect a project and run workers independently of the Hub
+
+### Get started and plan a change
+
+- Run `loki onboard` in a checkout to inspect stack markers, test command suggestions and available tools. Add `--json` for an editor. The inspection does not run project scripts or start a model.
+- Use `loki workspace impact NAME OWNER/REPO` to preview downstream checks, dependency order and repository owners. Add `--json` for revision hints, missing checkouts and leads to review. A preview cannot authorize a change.
+
+### Verify and deliver
+
+- CLI JSON and the MCP pull request verifier explain what happened and what to do next. A failed check, missing proof, a blocked or stalled run and a changed revision need different responses. Merge authorization stays separate.
+- Automatic delivery checks branch rules and change history again after a pending merge request. A lost requirement or an unreadable decision holds the change.
+- The Kubernetes adapter refuses to take over a marked Deployment without its active record. Before confirming rollout, it compares the final pod template with the template the server accepted. Check the active record before retrying an uncertain update.
+- The Hub explains recovery using the signed move for the current target and environment. After a rollback, check the running build, data and customer flow before deciding whether recovery succeeded.
+
+### Separate workers from the Hub
+
+- Use `values-worker-only.yaml` for a new Helm release connected to an existing HTTPS Hub. Supply scoped credentials and explicit network rules. Choose long-running workers or KEDA Jobs that each attempt one queue item. Never apply the worker profile over a Hub release.
+- A scoped worker token now counts work for its own organization. The Hub owner still sees totals. Use separate worker pools and credentials for different trust boundaries.
+
+## v13.110.0 - Run a replicated Hub with a shared PostgreSQL writer
+
+### Kubernetes
+
+- Layer `values-enterprise-ha.yaml` on the enterprise Helm profile to run three Hubs behind one internal Service. Bring a PostgreSQL writer, a shared Hub token and separate queue workers. This profile does not install PostgreSQL, migrate a file store or start coding sessions in new sandboxes.
+- Multiple Hubs in the Autonomi chart request placement across nodes and zones. Rolling updates request one extra pod and keep the desired number available. A disruption budget limits voluntary evictions.
+- Both charts require a PostgreSQL URL naming a host and database when a database Secret is selected. Check existing Secrets before upgrading. A missing address or file path now prevents startup.
+
+### Recovery
+
+- Delivery pauses now reference the audit entry returned by the database, including on PostgreSQL.
+- The Hub exposes `/live` without a database query. PostgreSQL readiness checks a table and the writer state. A read-only connection or a missed probe deadline takes the Hub out of service until a later check succeeds.
+- Keep SQLite on one Hub. For a move to PostgreSQL, stop writers, back up and migrate the data, then verify the new store before directing traffic to it. Upgrade Hubs sharing a store together.
+
+## v13.109.0 - Check customer results from pull request through rollout
+
+### Try delivery locally
+
+- Run `loki tour --delivery` to follow three changes through a simulated code host, local merges, preview, staging and recovery. See why an incorrect stock count holds staging even when the service returns HTTP 200. The production step shows a plan only.
+- On an existing delivery setup, review automatic local rehearsal in the Hub or with `loki deliver rehearsal --by NAME`. This separate permission covers future eligible single changes on a reviewed local target. Live production still requires a named approval.
+
+### Verify the change
+
+- Pin a pull request to its head and the current default branch tip with `loki verify-pr owner/repo#123 --json --expect-head SHA --expect-base SHA`. Loki checks both revisions again before returning the verdict.
+- Editors can call `loki_verify_pr` on writable MCP stdio connections outside agent seats. Check one pull request at a time for the checkout's origin, wait for the result or use an experimental MCP task. This requires GitHub access and Docker. The tool cannot post or authorize a merge.
+- Pull request checks follow individual test cases across the base, change and merged code. Missing passes, new skips and inconsistent reports can block verification even when a command exits successfully. Supported Jest and Vitest package scripts get a baseline comparison.
+- For Rust projects, Loki can compare individual cases in eligible Cargo integration tests, including newly added test targets.
+- Workspace planning finds additional callers through source imports. Before retiring an interface, check the caller migrations. Local compatibility rehearsals check intermediate versions in both directions, including unchanged services.
+
+### Check customer outcomes
+
+- Review customer examples in the Hub or with `loki journeys list`. Check up to 32 consecutive integer inputs against a threshold or linear rule. Local checks repeat each input in a different order. Rerun older single-pass checks before automatic merge.
+- Use `loki deploy program` with `--monitor` to follow a local preview or staging rehearsal. The Hub shows later service health and customer results separately from installation. Optional rollback requires repeated server errors on the same changed service.
+- For delayed effects such as orders, compare signed sender and receiver reports against the expected result of each operation. Monitoring these effects leaves automatic rollback off.
+- Hosted targets can use fresh signed observations from a configured journey monitor. Kubernetes checks the active installation before a conditional update. Pipeline workflows must enforce the same ownership check to support automatic rollback. Review [deployment and upgrade requirements](docs/DEPLOYMENT.md) before changing targets.
+
+### Review and recover in the Hub
+
+- Single, group and chat merge approvals follow the reviewed receipt, commit and destination. Queued changes need a trusted worker signature and matching run history. Delivery rechecks the merged commit before each promotion.
+- The Hub and `loki deliver status` explain delivery holds. Track a repair from the original change through its queue and worker states. The fix needs its own verification and delivery.
+- Retry a partial stop from Runners without expanding its scope. Issue takeovers and resumed runs recheck ownership before stopping a worker or opening a pull request.
+- Upgrade the CLI and all Hubs sharing a store together before using the new monitoring records and stop controls.
+
 ## v13.108.0 - A new overview and workstream in Loki Hub
 
 ### See what needs you

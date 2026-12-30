@@ -2,7 +2,7 @@
 
 Generated from `SETTINGS` in `loki-ts/src/cli/registry.ts` by `bun loki-ts/scripts/gen-command-lists.ts settings`. Do not edit by hand: a test fails when this page differs from that list.
 
-These 104 are the settings Loki supports. The code reads 1240 `LOKI_` names in all; a name not on this page is either described on the page of its own feature or is internal and may change in any release. A flag or a `loki.yaml` key that sets the same thing is named in the row, and a flag wins over the variable. Other pages describe the names that only matter to one feature, next to that feature.
+These 113 are the settings Loki supports. The code reads 1256 `LOKI_` names in all; a name not on this page is either described on the page of its own feature or is internal and may change in any release. A flag or a `loki.yaml` key that sets the same thing is named in the row, and a flag wins over the variable. Other pages describe the names that only matter to one feature, next to that feature.
 
 ## Running a change
 
@@ -45,6 +45,14 @@ These 104 are the settings Loki supports. The code reads 1240 `LOKI_` names in a
 | --- | --- | --- | --- |
 | `LOKI_RECORD_PRIOR_TEST` | - | off unless the task asks for one named check | Set to 1 to record qualifying pre-existing tests for loki verify --require-prior-test. This can take extra time (docs/exit-codes.md). |
 | `LOKI_ADDRESS_RULE_FILES` | - | on: a fix that changes a rule file or a secret-named file is held | Set to 0 to let a review fix change those files (docs/git-workflow.md). |
+| `LOKI_CONTROL_EVIDENCE_HOLDS` | - | no inventory | Absolute path to the private team evidence hold inventory for retention previews. Does not delete data. |
+| `LOKI_MERGE_QUEUE_EVIDENCE_DIR` | - | no queue submission | Absolute directory for signed GitHub merge group evidence. A separate branch-specific queue permission is required. |
+| `LOKI_GITHUB_QUEUE_OBSERVE` | - | off | Set to 1 to check GitHub queue rules against a signed merge decision. A queue hold persists on restart. This does not submit or approve a merge. |
+| `LOKI_QUEUE_AUTO_RECONCILE` | - | off | Set to 1 on the local Hub to check signed payment exports at startup and every minute. Never submits a payment. |
+| `LOKI_QUEUE_RECEIPTS_DIR` | - | no provider receipts | Private absolute directory for provider receipt exports on the Hub. Keep it separate from workers. |
+| `LOKI_QUEUE_SETTLEMENT_ACCOUNT` | - | no settlement account | Account alias for signed provider settlement. Configure with the settlement public key on the Hub. |
+| `LOKI_QUEUE_SETTLEMENT_PUBLIC_KEY` | - | no settlement signer | Public verification key for the settlement exporter in lowercase hexadecimal. Never set a signing key here. |
+| `LOKI_AUDIT_OUTBOUND` | - | only the usual session summary | Set to 1 on the outer worker to include per-request proxy outcomes and host:port in the run audit log. The existing Hub ingest, audit export and configured audit sinks can receive these records. |
 | `LOKI_AUDIT_EXPECT_KID` | - | none: an archive check proves only that the archive is consistent | The key id you got from the signer, which verify.sh in an --audit archive requires (docs/audit-logging.md). --expect-kid does the same. |
 | `LOKI_AUDIT_VERIFIER` | - | an installed loki | The program verify.sh in an --audit archive runs to check it. |
 | `LOKI_ISOLATION` | `--isolation` | worktree, with Claude Code on this machine and any other agent in containers | Where a run works (worktree or checkout) and where its sessions and checks run (container or host), one or both, as worktree,container. none is checkout,host. |
@@ -110,6 +118,7 @@ These 104 are the settings Loki supports. The code reads 1240 `LOKI_` names in a
 | `LOKI_CONTROL_TOKEN` | - | the Hub makes one and keeps it in ~/.loki/control/token | The token every call to the Hub carries, and the one a Hub that is not on loopback requires. Never printed. |
 | `LOKI_ACTOR` | - | the account whose token file it is, or service:hub-token under LOKI_CONTROL_TOKEN | The name your actions in the Hub are recorded under. Set it where the Hub starts (docs/authentication.md). |
 | `LOKI_CONTROL_DB` | `--db` | ~/.loki/control/control.db | Where the Hub keeps its data: a SQLite file for one person, or postgres://user@host/database for a team, which several Hubs and runners write to at once (the password can stay in PGPASSWORD or ~/.pgpass). |
+| `LOKI_CONTROL_REQUIRE_POSTGRES` | - | 0 | Set to 1 to refuse Hub startup unless the database URL names a PostgreSQL host and database. Both Helm charts set this when using an external database. |
 | `LOKI_TENANCY` | - | on | Set to 0 to turn organisations, roles and scoped tokens off: only the owner token is then answered (docs/authentication.md). |
 | `LOKI_SLACK_CHANNELS` | - | no channel is connected | Slack channels Loki listens in and the repository each is for, as C012=acme/api,C034=acme/web (docs/runner.md). |
 | `LOKI_SLACK_APPROVERS` | - | nobody can approve from chat | Slack user ids that may approve what holds a run, separated by commas. |

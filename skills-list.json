@@ -10859,7 +10859,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-setup/SKILL.md",
       "remote_path": "skills/ce-setup/SKILL.md",
       "lines": 96,
-      "words": 1139,
+      "words": 1123,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -10954,22 +10954,9 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-polish/SKILL.md",
       "remote_path": "skills/ce-polish/SKILL.md",
       "lines": 23,
-      "words": 508,
+      "words": 527,
       "code_blocks": 0,
       "languages": []
-    },
-    {
-      "name": "ce-commit",
-      "description": "Create a git commit with a clear, value-communicating message. Use when the user asks to commit/save staged or unstaged changes with a repo-appropriate message.",
-      "path": "EveryInc--compound-engineering-plugin/skills/ce-commit/SKILL.md",
-      "remote_path": "skills/ce-commit/SKILL.md",
-      "lines": 74,
-      "words": 842,
-      "code_blocks": 3,
-      "languages": [
-        "bash",
-        "powershell"
-      ]
     },
     {
       "name": "ce-work",
@@ -10977,7 +10964,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-work/SKILL.md",
       "remote_path": "skills/ce-work/SKILL.md",
       "lines": 67,
-      "words": 1164,
+      "words": 1177,
       "code_blocks": 0,
       "languages": []
     },
@@ -10987,7 +10974,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-dogfood/SKILL.md",
       "remote_path": "skills/ce-dogfood/SKILL.md",
       "lines": 61,
-      "words": 1146,
+      "words": 1127,
       "code_blocks": 0,
       "languages": []
     },
@@ -11117,7 +11104,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-debug/SKILL.md",
       "remote_path": "skills/ce-debug/SKILL.md",
       "lines": 129,
-      "words": 3150,
+      "words": 3173,
       "code_blocks": 1,
       "languages": []
     },
@@ -11130,18 +11117,6 @@
       "words": 684,
       "code_blocks": 0,
       "languages": []
-    },
-    {
-      "name": "ce-worktree",
-      "description": "Set up isolated git worktrees \u2014 create a new branch for fresh work, or attach a worktree to an existing branch, PR, or commit. Use when starting isolated work or isolating an existing ref.",
-      "path": "EveryInc--compound-engineering-plugin/skills/ce-worktree/SKILL.md",
-      "remote_path": "skills/ce-worktree/SKILL.md",
-      "lines": 55,
-      "words": 969,
-      "code_blocks": 1,
-      "languages": [
-        "bash"
-      ]
     },
     {
       "name": "lfg",
@@ -11169,7 +11144,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-pov/SKILL.md",
       "remote_path": "skills/ce-pov/SKILL.md",
       "lines": 65,
-      "words": 1186,
+      "words": 1192,
       "code_blocks": 0,
       "languages": []
     },
@@ -147154,8 +147129,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/lark-cli-router/SKILL.md",
       "remote_path": "lark-cli-router/SKILL.md",
-      "lines": 367,
-      "words": 2848,
+      "lines": 381,
+      "words": 3007,
       "code_blocks": 6,
       "languages": [
         "bash"
@@ -147300,8 +147275,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/frontend-visual-qa/SKILL.md",
       "remote_path": "frontend-visual-qa/SKILL.md",
-      "lines": 857,
-      "words": 6600,
+      "lines": 861,
+      "words": 6629,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -147663,8 +147638,8 @@
       "description": "Transport-neutral addressing (with >=8-hex prefix expansion), Claude UDS, Codex live/queued, Antigravity discovery/inbox/hook, DSH durable inbox, Orca orchestration transport, one-command reply, kqueu",
       "path": "daymade--claude-code-skills/agent-message/references/protocol-and-discovery.md",
       "remote_path": "agent-message/references/protocol-and-discovery.md",
-      "lines": 469,
-      "words": 2949,
+      "lines": 472,
+      "words": 3018,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -148178,8 +148153,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/SKILL.md",
       "remote_path": "daymade-skill/skill-creator/SKILL.md",
-      "lines": 315,
-      "words": 2689,
+      "lines": 316,
+      "words": 2696,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -148231,8 +148206,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/fixed-command-entry.md",
       "remote_path": "daymade-skill/skill-creator/references/fixed-command-entry.md",
-      "lines": 57,
-      "words": 353,
+      "lines": 58,
+      "words": 352,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -148360,9 +148335,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/source-location-and-activation.md",
       "remote_path": "daymade-skill/skill-creator/references/source-location-and-activation.md",
-      "lines": 158,
-      "words": 1696,
-      "code_blocks": 4,
+      "lines": 167,
+      "words": 1571,
+      "code_blocks": 3,
       "languages": [
         "bash"
       ]

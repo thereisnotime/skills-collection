@@ -1,11 +1,11 @@
 // No fixture owns a runnable cancellation race across three service histories and two wire formats.
 // From a source checkout with Bun, Git and the local dependencies, run: bash tests/min/workspace.sh --cancellation
 // The script freezes local and joint checks on the base commits, then runs real code in disposable repositories.
-// Inputs, service implementations and delivery schedules are examples. No model, network, real queue, database or deployment.
+// Default SQLite queue, or --broker for isolated Redis Streams. Both use separate SQLite order and billing files. No external services.
 // The real program seal binds measured local test records, not receipts for model runs. All files and the signing key are temporary.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkEnv, runWorkspaceCheck, verifyWorkspace, workspacePolicyHold, type RunCheck } from "../../../loki-ts/src/plan/integrate.ts";
 import { workspaceOf } from "../../../loki-ts/src/plan/orders.ts";
@@ -16,6 +16,7 @@ import { verifyReceipt } from "../../../loki-ts/src/engine10/verify_cmd.ts";
 
 const tmp = realpathSync(process.argv[2]!);
 assert.equal(realpathSync(process.env.HOME!), join(tmp, "home"), "use bash tests/min/workspace.sh --cancellation");
+const redis = process.argv[3] === "--broker";
 const root = join(tmp, "cancel order");
 mkdirSync(root);
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -43,6 +44,82 @@ ${source}
   process.exit(1);
 }
 console.log("PASS ${rule}");
+`;
+
+// Pin the selected broker adapter inside the tracked assertion. Redis is opt-in
+// and uses a private, relative socket even when the temporary path is long.
+const broker = redis ? `
+const command = (...args) => {
+  const raw = args[0] === "INFO";
+  const p = Bun.spawnSync(["redis-cli", "-2", "-s", "queue.sock", raw ? "--raw" : "--json", ...args],
+    { cwd: file + ".broker", timeout: 1500 });
+  if (p.exitCode !== 0) throw Error("redis-cli failed: " + p.stderr);
+  return raw ? p.stdout.toString() : JSON.parse(p.stdout.toString());
+};
+const publish = e => command("XADD", "jobs", "*", "event", JSON.stringify(e));
+const take = () => {
+  const consumer = "worker-" + process.env.TICK;
+  // A single worker is active. Its predecessor has exited, so reclaim immediately.
+  const recovered = command("XAUTOCLAIM", "jobs", "delivery", consumer, "0", "0-0", "COUNT", "1")[1][0];
+  const entry = recovered ?? command("XREADGROUP", "GROUP", "delivery", consumer, "COUNT", "1", "STREAMS", "jobs", ">")?.[0]?.[1]?.[0];
+  if (!entry) return null;
+  const [seq, fields] = entry;
+  const attempts = command("XPENDING", "jobs", "delivery", seq, seq, "1")[0][3];
+  return { ...JSON.parse(fields[1]), seq, attempts };
+};
+const ack = seq => {
+  if (command("XACK", "jobs", "delivery", seq) !== 1) throw Error("delivery not acknowledged");
+};
+` : `
+const queue = new Database(file + ".queue");
+const publish = e => queue.query("insert into jobs(event) values(?)").run(JSON.stringify(e)).lastInsertRowid;
+const take = () => {
+  const msg = queue.query("update jobs set attempts=attempts+1 where seq=(select seq from jobs where done=0 order by seq limit 1) returning *").get();
+  return msg && { ...JSON.parse(msg.event), seq: msg.seq, attempts: msg.attempts };
+};
+const ack = seq => {
+  if (queue.query("update jobs set done=1 where seq=? and done=0").run(seq).changes !== 1) throw Error("delivery not acknowledged");
+};
+`;
+
+// A replacement process opens the durable files after the previous worker
+// commits the application effect and exits before acknowledging the message.
+const deliveryWorker = `
+import { Database } from "bun:sqlite";
+const { refund } = await import(process.env.LOKI_WS_DIR_EXAMPLE_ORDERS + "/service.mjs");
+const { consume } = await import(process.env.LOKI_WS_DIR_EXAMPLE_FULFILLMENT + "/service.mjs");
+const file = process.env.CANCELLATION_TRACE;
+${broker}
+const db = new Database(file + ".orders"), bills = new Database(file + ".billing");
+for (;;) {
+  const msg = take();
+  if (!msg) break;
+  const { id, kind, by } = msg;
+  const read = () => db.query("select *, status='ready' as ready from orders where id=?").get(id);
+  if (kind === "cancelled") {
+    const order = read();
+    if (order.status === "cancelled" && order.actor === by) refund(bills, id, by);
+  } else {
+    const claim = () => db.query("update orders set status='shipped' where id=? and status='ready'").run(id).changes === 1;
+    // The shipment is a local effect. Keep the claim and its actual send in one
+    // transaction, including an asynchronous pause between the read and claim.
+    db.exec("begin immediate");
+    try {
+      await consume({ read, claim }, { kind, id, attempt: msg.attempts }, key => {
+        if (key !== id || read().status !== "shipped") throw Error("shipment without claim");
+        db.query("update orders set ships=ships+1 where id=?").run(key);
+      });
+      db.exec("commit");
+    } catch (error) {
+      db.exec("rollback");
+      throw error;
+    }
+  }
+  db.query("insert into deliveries values(?,?,?,?)").run(String(msg.seq), id, kind, msg.attempts);
+  if (process.env.CRASH === id) process.exit(73);
+  ack(msg.seq);
+}
+db.close(); bills.close();
 `;
 
 // The entire assertion is inside the tracked shell file so the workspace pins its bytes, including the event schedule.
@@ -78,6 +155,78 @@ for (const [first, second] of [["Lee", "Dana"], ["Dana", "Lee"]]) {
   assert.deepEqual(await cancel(live, first), { status: "shipped", by: null });
   assert.deepEqual(live.events, [{ kind: "ready", id: "B", attempt: 1 }, { kind: "shipped", id: "B" }]);
 }
+const { Database } = await import("bun:sqlite");
+const file = process.env.CANCELLATION_TRACE;
+${broker}
+${redis ? 'if (command("XGROUP", "CREATE", "jobs", "delivery", "0", "MKSTREAM") !== "OK") throw Error("no consumer group");' :
+  'queue.exec("create table jobs(seq integer primary key, event text, attempts integer default 0, done integer default 0)");'}
+const db = new Database(file + ".orders"), bills = new Database(file + ".billing");
+db.exec("create table orders(id text primary key, status text, actor text, ships integer default 0); create table deliveries(seq text, id text, kind text, attempt integer)");
+bills.exec("create table orders(id text primary key, status text, actor text, refunds integer default 0)");
+const stopped = orders("A"), normal = orders("B");
+const answer = await cancel(stopped, "Lee");
+for (const store of [db, bills]) store.query("insert into orders(id,status,actor) values(?,?,?),('B','ready',null)").run("A", answer.status, answer.by);
+const run = (tick, crash = "") => {
+  const p = Bun.spawnSync([process.execPath,"--no-install","--no-env-file","-e",${JSON.stringify(deliveryWorker)}],
+    { env: { ...process.env, TICK: String(tick), CRASH: crash }, timeout: 5000 });
+  if (p.exitCode !== (crash ? 73 : 0)) throw Error("worker failed: " + p.stderr);
+};
+const effects = () => db.query("select id, status, actor, ships from orders order by id").values().map(
+  row => [...row, bills.query("select refunds from orders where id=?").get(row[0]).refunds]);
+const refunded = ["A","cancelled","Lee",0,1], shipped = ["B","shipped",null,1,0];
+const first = String(publish(stopped.events[1]));
+run(0, "A");
+assert.deepEqual(effects(), [refunded,["B","ready",null,0,0]]);
+${redis ? `
+const pendingMessage = () => {
+  const pending = command("XPENDING", "jobs", "delivery", "-", "+", "10");
+  if (pending.length !== 1 || pending[0][0] !== first || pending[0][1] !== "worker-0" || pending[0][3] !== 1)
+    throw Error("original delivery missing from pending list");
+  const stream = command("XRANGE", "jobs", "-", "+");
+  if (JSON.stringify(stream) !== JSON.stringify([[first, ["event", JSON.stringify(stopped.events[1])]]]))
+    throw Error("original cancellation missing or changed");
+  const persistence = command("INFO", "persistence");
+  if (!persistence.includes("aof_enabled:1") || !persistence.includes("aof_last_write_status:ok"))
+    throw Error("append-only persistence unavailable");
+  const id = command("INFO", "server").match(/run_id:([0-9a-f]{40})/)?.[1];
+  if (!id) throw Error("missing Redis instance ID");
+  return id;
+};
+// The refund is durable, the worker has exited and no second message exists.
+const beforeRestart = pendingMessage();
+await Bun.write(file + ".interrupt", first);
+const { existsSync } = await import("node:fs");
+const restarted = file + ".restarted";
+for (let i = 0; i < 300 && !existsSync(restarted); i++) await Bun.sleep(20);
+if (!existsSync(restarted)) throw Error("timed out waiting for broker restart");
+if (pendingMessage() === beforeRestart) throw Error("Redis instance ID unchanged");
+run(1);
+assert.deepEqual(db.query("select * from deliveries order by rowid").values(), [
+  [first,"A","cancelled",1], [first,"A","cancelled",2],
+]);
+assert.equal(command("XPENDING", "jobs", "delivery")[0], 0);
+assert.deepEqual(effects(), [refunded,["B","ready",null,0,0]]);
+` : ""}
+const second = String(publish(normal.events[0]));
+run(${redis ? 2 : 1}, "B");
+assert.deepEqual(effects(), [refunded,shipped]);
+// Publish the older ready event last, followed by separate copies of both
+// original messages. Their delivery IDs differ from the crash redeliveries.
+const late = String(publish(stopped.events[0]));
+const duplicate = String(publish(stopped.events[1]));
+const ordinary = String(publish(normal.events[0]));
+assert.equal(new Set([first, second, late, duplicate, ordinary]).size, 5);
+run(${redis ? 3 : 2});
+run(${redis ? 4 : 3}); // An empty restart must do nothing.
+assert.deepEqual(db.query("select * from deliveries order by rowid").values(), [
+  [first,"A","cancelled",1], [first,"A","cancelled",2],
+  [second,"B","ready",1], [second,"B","ready",2],
+  [late,"A","ready",1], [duplicate,"A","cancelled",1], [ordinary,"B","ready",1],
+]);
+${redis ? 'assert.equal(command("XPENDING", "jobs", "delivery")[0], 0);' :
+  'assert.equal(queue.query("select count(*) n from jobs where done=0").get().n, 0); queue.close();'}
+assert.deepEqual(effects(), [refunded,shipped]);
+db.close(); bills.close();
 `)}
 SCENARIO
 `;
@@ -101,6 +250,9 @@ SCENARIO
 
 // A synchronous claim or cancellation is the serialization point of this in-memory order. The shared event is a snapshot.
 const api = (version: "old" | "expand" | "final") => `
+export function refund(db, id, actor) {
+  ${version === "old" ? "return;" : `db.query("update orders set refunds=refunds+1 where id=? and status='cancelled' and actor=? and refunds=0").run(id, actor);`}
+}
 export function orders(id) {
   let status = "ready", by = null;
   const events = [{ kind: "ready", id, attempt: 1 }];
@@ -159,7 +311,12 @@ const db = orders("A");
 await db.cancel("Lee"); await db.cancel("Dana");
 assert.equal(db.read().by, "Lee");
 assert.equal(db.events.length, 2);
-assert.equal(db.claim(), false);`);
+assert.equal(db.claim(), false);
+const { Database } = await import("bun:sqlite"), bills = new Database(":memory:");
+bills.exec("create table orders(id text,status text,actor text,refunds integer); insert into orders values('A','cancelled','Lee',0)");
+const { refund } = await import("./service.mjs");
+refund(bills, "A", "Lee"); refund(bills, "A", "Lee");
+assert.equal(bills.query("select refunds from orders").get().refunds, 1);`);
 const retireTest = known("retire ready", `
 const { orders } = await import("./service.mjs");
 assert.equal("ready" in orders("A").read(), false);`);
@@ -194,9 +351,72 @@ const run: RunCheck = async (cwd, cmd) => {
   failure = undefined;
   const trace = join(root, "trace-" + ++checks + ".json");
   const env = { ...checkEnv(process.env), CANCELLATION_TRACE: trace };
-  const proc = Bun.spawnSync(["sh", "-c", cmd], { cwd, env, timeout: 10000 });
+  // Own the broker outside the proof process so its timeout cannot orphan a server.
+  const dir = trace + ".broker";
+  const useBroker = redis && cmd.includes("cancel.sh");
+  if (useBroker) mkdirSync(dir, { mode: 0o700 });
+  const startBroker = () => Bun.spawn(["redis-server", "--port", "0", "--unixsocket", "queue.sock",
+    "--unixsocketperm", "600", "--dir", ".", "--save", "", "--appendonly", "yes", "--appendfsync", "always",
+    "--daemonize", "no", "--pidfile", "redis.pid", "--logfile", "redis.log"],
+    { cwd: dir, env, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  const socket = join(dir, "queue.sock");
+  const ready = async (server: ReturnType<typeof startBroker>) => {
+    for (let i = 0; i < 100 && server.exitCode === null && server.signalCode === null; i++) {
+      if (existsSync(socket)) {
+        const ping = Bun.spawnSync(["redis-cli", "-s", "queue.sock", "--raw", "PING"], { cwd: dir, env, timeout: 1000 });
+        if (ping.exitCode === 0 && ping.stdout.toString().trim() === "PONG") return;
+      }
+      await Bun.sleep(20);
+    }
+    throw Error("isolated Redis unavailable");
+  };
+  const runProof = () => Bun.spawn(["sh", "-c", cmd], {
+    cwd, env, timeout: useBroker ? 30000 : 10000, stdout: "pipe", stderr: "pipe",
+  });
+  let server = useBroker ? startBroker() : null;
+  let proof: ReturnType<typeof runProof> | undefined;
+  let restarted = false;
+  let proc: { exitCode: number; stdout: string; stderr: string };
+  try {
+    if (server) await ready(server);
+    proof = runProof();
+    const output = Promise.all([proof.exited, new Response(proof.stdout).text(), new Response(proof.stderr).text()]);
+    while (server && proof.exitCode === null && proof.signalCode === null) {
+      if (!existsSync(trace + ".interrupt")) {
+        await Bun.sleep(10);
+        continue;
+      }
+      if (server.exitCode !== null || server.signalCode !== null) throw Error("broker exited before interruption");
+      server.kill("SIGKILL");
+      await server.exited;
+      if (server.signalCode !== "SIGKILL") throw Error("broker was not interrupted");
+      if (existsSync(socket)) {
+        if (!lstatSync(socket).isSocket()) throw Error("unexpected broker socket");
+        unlinkSync(socket);
+      }
+      // Keep the same private directory and AOF. Only the socket can be stale.
+      server = startBroker();
+      await ready(server);
+      writeFileSync(trace + ".restarted", "ready", { flag: "wx", mode: 0o600 });
+      restarted = true;
+      break;
+    }
+    const [exitCode, stdout, stderr] = await output;
+    if (useBroker && exitCode === 0 && !restarted) throw Error("proof skipped broker interruption");
+    if (useBroker && exitCode !== 0 && !existsSync(trace)) throw Error("broker proof failed: " + stderr);
+    proc = { exitCode, stdout, stderr };
+  } catch (error) {
+    if (useBroker) console.error(error);
+    throw error;
+  } finally {
+    for (const child of [proof, server]) {
+      if (!child) continue;
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+      await child.exited;
+    }
+  }
   if (proc.exitCode === 1) failure = JSON.parse(readFileSync(trace, "utf8"));
-  return { exitCode: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
+  return proc;
 };
 
 const original = Object.fromEntries([orders, ui, fulfillment].map(repo => [repo.id, repo.dir]));
@@ -244,7 +464,7 @@ const observe = async (apiHead: string, workerHead: string, includeExpanded = fa
     { ...ui, key: storeStep.name, head: storeHead },
     { ...fulfillment, key: ws.repos.find(r => r.id === fulfillment.id)!.name, head: workerHead },
   ];
-  const order = [".", storeStep.name, members[2]!.key, "home~contract"];
+  const order = includeExpanded ? [".", storeStep.name, members[2]!.key, "home~contract"] : [".", storeStep.name];
   const result = await verifyWorkspace(ws, members, join(root, "checks"), run, undefined, order);
   assert.equal(result.evidence.proof?.script_sha256, digest(joint));
   assert.equal(workspacePolicyHold(orders.dir, ws.config, result.evidence), null);
@@ -252,7 +472,7 @@ const observe = async (apiHead: string, workerHead: string, includeExpanded = fa
 };
 const mixed = await observe(expanded, fulfillment.base);
 assert.equal(workspaceHold(mixed), null, mixed.held);
-assert.deepEqual(mixed.observations.map(o => o.result), ["assertion", "pass", "assertion", "assertion"]);
+assert.deepEqual(mixed.observations.map(o => o.result), ["assertion", "pass", "assertion", "assertion", ...Array(5).fill("pass")]);
 console.log("  Older worker still ships ordinary orders once and honors cancellation against the expanded API.");
 
 const bug = commit(fulfillment.dir, "Reuse the saved decision when retrying delivery", { "service.mjs": worker("bug") });
@@ -262,11 +482,12 @@ const final = commit(orders.dir, "Remove ready after all consumers use status", 
 const retireStep = step(orders, beforeRetire, await test(orders.dir, "retire ready", "retire.mjs"), "contract");
 assert.equal((await test(orders.dir, "first actor")).outcome, "PASS");
 
+const workerImport = { from: badWorker.name, to: ".", kind: "package", name: "orders", path: "worker.go", line: 3 };
 const seal = async (name: string, workspace: WorkspaceEvidence, consumer: ProgramStep) => {
   const steps = [expandStep, storeStep, consumer, retireStep];
   workspace.goal_verdict = steps.every(s => s.label === "VERIFIED") ? "VERIFIED" : "NOT_PROVEN";
   const signed = sealProgramComposite({ run_id: "prog-" + digest(goal + consumer.head).slice(0, 16), goal_sha256: digest(goal), steps, workspace,
-    rollback_order: steps.map(s => s.name).reverse(), calls: [],
+    rollback_order: steps.map(s => s.name).reverse(), calls: [workerImport],
     interface_tests: [{ line: goal, needs: workspace.members.map(m => m.key), passed: workspaceHold(workspace) === null }] });
   const file = join(root, name + ".json");
   writeFileSync(file, JSON.stringify(signed));
@@ -281,7 +502,7 @@ assert.deepEqual(failure, { actual: ["A"], expected: [] });
 assert.equal((await seal("bug", broken, badWorker)).signed.verdict, "NOT_PROVEN");
 console.log("  All three local suites passed. The delayed retry shipped cancelled order A. The joint assertion held the rollout.");
 const fixed = commit(fulfillment.dir, "Require the atomic claim for every attempt", { "service.mjs": worker("fixed") });
-const goodWorker = step(fulfillment, oldWorker, await test(fulfillment.dir, "handle current format"));
+const goodWorker = step(fulfillment, oldWorker, await test(fulfillment.dir, "handle current format"), "migrate");
 // The new interface works, but an old worker can no longer ship ordinary orders on the expanded API.
 git(orders.dir, "switch", "-q", "-c", "bad-expansion", orders.base);
 const damaged = commit(orders.dir, "Break only the old ready signal", { "service.mjs": api("expand").replace('ready: status === "ready"', "ready: false") });
@@ -313,13 +534,15 @@ assert.deepEqual(walk.map(r => [r.phase, r.step]), [
   ["forward", undefined], ...order.map(n => ["forward", n]), ...[...order].reverse().map(n => ["reverse", n]),
 ]);
 assert.deepEqual(walk.map(r => [r.commits[orders.id], r.commits[ui.id], r.commits[fulfillment.id]]), [...vectors, ...vectors.slice(0, -1).reverse()]);
-assert.equal(mixed.compatibility, undefined, "no walk for an ordinary, single-phase workspace");
+assert.deepEqual(mixed.compatibility?.order, [".", storeStep.name]);
+assert.deepEqual(mixed.observations.slice(4).map(r => [r.commits[orders.id], r.commits[ui.id], r.commits[fulfillment.id]]),
+  [vectors[0], vectors[1], vectors[2], vectors[1], vectors[0]]);
 const pinned = good.members.map(m => ({ ...m, dir: original[m.id]! }));
 const never = async (): Promise<never> => { throw new Error("an invalid compatibility plan started a check"); };
 for (const badOrder of [[], order.slice(1), [...order].reverse(), [".", ".", ...order.slice(2)],
   [storeStep.name, ".", goodWorker.name, retireStep.name], [".", storeStep.name, retireStep.name, goodWorker.name]]) {
   const result = await verifyWorkspace(ws, pinned, join(root, "checks"), never, undefined, badOrder);
-  assert.match(result.evidence.held!, /complete expansion/);
+  assert.match(result.evidence.held!, /complete delivery order/);
   assert.equal(result.evidence.observations.length, 0);
 }
 for (const wrong of [{ expanded: damaged }, { base: final, head: orders.base }]) {
@@ -382,6 +605,27 @@ const checkHeld = async (name: string, change: (candidate: typeof signed) => voi
   writeFileSync(testFile, JSON.stringify(altered));
   if (altered.verdict === "VERIFIED" && (await verifyReceipt(testFile)).verdict === "VERIFIED") accepted.push(name);
 };
+await checkHeld("confirmed caller was omitted", s => { s.calls.push({ ...workerImport, from: "other" }); });
+await checkHeld("an unrelated verified change is not migration", s => { s.steps[2]!.proofs[0]!.phase = null; });
+await checkHeld("an incomplete import scan on another caller", s => {
+  s.calls.push({ ...workerImport, kind: "unresolved", from: "other", to: "", incompleteFor: ["."] });
+});
+await checkHeld("ambiguous ownership cannot be cleared by a migration", s => {
+  s.calls = [{ ...workerImport, kind: "unresolved", name: "Several providers" }];
+});
+for (const hint of [{ python: "module" as const }, { http: "literal" as const }, { incompleteFor: ["."], to: "" }]) {
+  const possible = { ...workerImport, kind: "unresolved", ...hint };
+  const candidate = sealProgramComposite({ run_id: signed.run_id, goal_sha256: signed.goal_sha256, steps: signed.steps,
+    workspace: signed.workspace, rollback_order: signed.rollback_order, calls: [possible], interface_tests: signed.interface_tests });
+  const target = join(root, "reviewed.json");
+  writeFileSync(target, JSON.stringify(candidate));
+  assert.equal(candidate.verdict, "VERIFIED");
+  assert.equal((await verifyReceipt(target)).programOutcome, "VERIFIED");
+  await checkHeld("review needs a joint check", s => {
+    s.calls = [possible];
+    s.interface_tests[0]!.needs = [storeStep.name, "."];
+  });
+}
 await checkHeld("incomplete overall goal", s => { s.workspace!.goal_verdict = "NOT_PROVEN"; });
 await checkHeld("duplicate service proof", s => {
   const [a,b] = s.steps;
@@ -448,6 +692,12 @@ const read = await signedAgain();
 assert.deepEqual([read.verdict, read.programOutcome], ["VERIFIED", "NOT_PROVEN"]);
 legacy.workspace!.observations.pop();
 assert.equal((await signedAgain()).verdict, "TAMPERED", "an old format must still require the original rows");
+legacy.workspace = structuredClone(good);
+legacy.calls.push({ ...workerImport, from: "other" });
+const omitted = await signedAgain();
+assert.deepEqual([omitted.verdict, omitted.programOutcome], ["VERIFIED", "NOT_PROVEN"]);
+legacy.steps[0]!.label = "FAILED";
+assert.equal((await signedAgain()).verdict, "TAMPERED", "the historical migration rule cannot excuse another contradiction");
 const wrongHead = structuredClone(good);
 wrongHead.observations.find(o => o.phase === "final")!.commits[fulfillment.id] = bug;
 assert(workspaceHold(wrongHead));

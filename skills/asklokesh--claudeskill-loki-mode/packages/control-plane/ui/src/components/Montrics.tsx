@@ -1,10 +1,10 @@
 // Montrics: the one page of numbers. Are we delivering, why was work not delivered, what waits on us, is cost under control.
-// The Hub counts (GET /v1/montrics, routes/montrics.ts) and this page prints what it was sent: Figure.text, Figure.note and Figure.change as they came, with no
-// arithmetic of its own. Every number is a button that sets ?open to the address of the rows it counted; the list opens beside the page (MontricsRows.tsx).
+// The Hub counts (GET /v1/montrics, routes/montrics.ts). The page prints the recorded figures and formats the team's delivery rates as percentage points.
+// A figure with rows opens the corresponding list beside the page (MontricsRows.tsx).
 // The four filters live in the address (#montrics?period=30&org=&team=&repo=&by=&open=), so a view can be linked; Share writes the dates out in full.
 // Time is UTC and the page says so. Charts are in Chart.tsx. The Needs you tile and its bars are the answer of GET /v1/needs (count and groups), the same the badge and the Needs you page read.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { downloadMontricsCsv, getMontrics, getMontricsSplit, getNeeds, GROUP_WORDS, HttpError, NEED_GROUPS, type Figure, type HeldKind, type MeasureId, type MontricsPage, type NeedsAnswer, type RunRef, type SplitRow, type WhoAmI } from "../api";
+import { downloadMontricsCsv, get, getMontrics, getMontricsSplit, getNeeds, GROUP_WORDS, HttpError, NEED_GROUPS, type DeliveryWindow, type TeamBaseline, type Figure, type HeldKind, type MeasureId, type MontricsPage, type NeedsAnswer, type RunRef, type SplitRow, type WhoAmI } from "../api";
 import { looksSay, tokensSay } from "../../../../../loki-ts/src/measures/stages";
 import { lastDays } from "../../../../../loki-ts/src/measures/types";
 import { ago } from "../lib/model";
@@ -275,8 +275,67 @@ export function oneWait(say: string, need: number | undefined, filtered: boolean
   if (need === undefined) return say;
   return say.replace(/(?:\d+ waits? on people|Nothing waits on people)/, (all) => filtered ? `${all} in this choice` : need === 0 ? "Nothing waits on people" : `${need} ${need === 1 ? "waits" : "wait"} on people`);
 }
-export function MontricsView({ page, needs, asked, q, here, onOpen, onFilter, said, share, csv, target, targetChanged }: {
-  page: MontricsPage; needs: NeedsAnswer | null | undefined; asked: Asked; q: Record<string, string>; here: Record<string, string>; onOpen: (rows: string) => void; onFilter: (k: string, v: string) => void;
+interface AcceptedCost {
+  accepted: number;
+  tries: number;
+  known_usd: number;
+  missing: number;
+  per_accepted_usd: number | null;
+  stages: { stage: string; known_usd: number; missing: number }[];
+}
+
+function AcceptedSpend({ cost }: { cost: AcceptedCost }) {
+  const usd = (n: number) => '$' + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+  if (!cost.accepted) return <p>No accepted changes in this period.</p>;
+  return <details className="lk-sm">
+    <summary>{cost.accepted} accepted {cost.accepted === 1 ? "change" : "changes"} across {cost.tries} {cost.tries === 1 ? "try" : "tries"}. {cost.per_accepted_usd === null ? "Total incomplete" : usd(cost.per_accepted_usd) + " per accepted change"}.</summary>
+    <p>Known charges {usd(cost.known_usd)} across all attempts, including failures and retries. The period applies to the merge date.</p>
+    {cost.missing > 0 && <p>Missing prices or uncertain charges ({cost.missing})</p>}
+    <ul>{cost.stages.map((s) => <li key={s.stage}>{s.stage} {s.missing && !s.known_usd ? "Unpriced" : usd(s.known_usd)}{s.missing > 0 && ` (${s.missing} unknown)`}</li>)}</ul>
+  </details>;
+}
+
+function DeliveryBaseline({ report }: { report: TeamBaseline | null }) {
+  if (!report) return <p>Team comparison unavailable. Select a single team and a period with an earlier matching window.</p>;
+  const time = (ms: number) => new Date(ms).toISOString().replace("T", " ").replace(".000Z", " UTC");
+  const minutes = (m: DeliveryWindow["delivery_minutes"]) =>
+    `${m.value === null ? "Unknown" : m.value.toFixed(1) + " min"} (${m.of} measured, ${m.missing} missing)`;
+  const rate = (r: DeliveryWindow["failures"]) =>
+    `${r.value === null ? "Unknown" : r.n + " of " + r.of} (${r.missing} missing)`;
+  const { missing } = report;
+  return <details className="lk-sect">
+    <summary className="lk-tap">Team delivery baseline</summary>
+    <p>Current repository assignments for {report.team} in {report.org}. Each window includes its start and excludes its end.</p>
+    <p>Baseline {time(report.from)} to {time(report.split)}. Current {time(report.split)} to {time(report.until)}.</p>
+    {report.partial && <p>Incomplete coverage. {missing.links} deployments lack a confirmed run link, {missing.risk} lack a risk tier and {missing.history} histories are unavailable. Removed records can also limit coverage.</p>}
+    {!report.comparisons.length && <p>No matching recorded deployments.</p>}
+    {report.comparisons.map(({ cohort, target, environment, baseline, current, delta }) => (
+      <section key={JSON.stringify([cohort.repo, target, environment, cohort.risk])}>
+        <h3>{cohort.repo} / {target} / {environment} / {cohort.risk} risk</h3>
+        <div style={{ overflowX: "auto" }}>
+          <table>
+            <thead><tr><th scope="col">Measure</th><th scope="col">Baseline</th><th scope="col">Current</th><th scope="col">Change</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Deployments</th><td>{baseline.deployments}</td><td>{current.deployments}</td><td /></tr>
+              {(["delivery_minutes", "failures", "recovery_minutes", "rework"] as const).map(key => {
+                const duration = key === "delivery_minutes" || key === "recovery_minutes";
+                const describe = (w: DeliveryWindow) => key === "delivery_minutes" || key === "recovery_minutes" ? minutes(w[key]) : rate(w[key]);
+                const value = delta?.[key];
+                const label = { delivery_minutes: "Median run to deployment", failures: "Failures", recovery_minutes: "Median verified recovery", rework: "Later repairs" }[key];
+                return <tr key={key}><th scope="row">{label}</th><td>{describe(baseline)}</td><td>{describe(current)}</td>
+                  <td>{value == null ? "Unknown" : duration ? value.toFixed(1) + " min" : (value * 100).toFixed(1) + " pp"}</td></tr>;
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    ))}
+    <p>Recovery counts confirmed payment incident restorations among failures. Later repairs require a recorded pull request outcome. Missing records or unmatched windows leave the change unknown.</p>
+  </details>;
+}
+
+export function MontricsView({ page, cost, needs, asked, q, here, onOpen, onFilter, said, share, csv, target, targetChanged }: {
+  page: MontricsPage; cost?: AcceptedCost | null; needs: NeedsAnswer | null | undefined; asked: Asked; q: Record<string, string>; here: Record<string, string>; onOpen: (rows: string) => void; onFilter: (k: string, v: string) => void;
   said: { t: string; bad: boolean } | null; share: () => void; csv: () => void; target?: TargetView | "reading" | "failed" | null; targetChanged?: () => void;
 }) {
   // the target and its baseline are of the whole organisation: a filtered figure, and one of several organisations, is not compared with them
@@ -354,6 +413,7 @@ export function MontricsView({ page, needs, asked, q, here, onOpen, onFilter, sa
       </div>
       {nothing ? null : (
         <aside className="lk-rail" aria-label="More answers">
+          {page.scope.team && page.delivery_baseline !== undefined && <DeliveryBaseline report={page.delivery_baseline} />}
           <section className="lk-sect">
             <h2>What needs a person?</h2>
             {needs === undefined ? <Loading what="Reading what waits" rows={2} /> : needBars.length ? <Bars aria="Waiting on you" onOpen={go} items={needBars} /> : <p className="lk-f2 lk-sm">{needs ? "Nothing is waiting on a person." : "This could not be read."}</p>}
@@ -365,6 +425,7 @@ export function MontricsView({ page, needs, asked, q, here, onOpen, onFilter, sa
           </section>
           <section className="lk-sect">
             <h2>Is cost under control?</h2>
+            {cost && <AcceptedSpend cost={cost} />}
             <p className="lk-f2 lk-sm">Spent by week, failed work included. Only what the models cost.</p>
             <Columns aria="Spend by week." series={[{ name: "Spent" }]} items={costItems} onOpen={onOpen} size="panel" />
           </section>
@@ -390,6 +451,7 @@ export function Montrics({ who }: { who: WhoAmI | null }) {
   const [page, setPage] = useState<MontricsPage | null>(null);
   const [err, setErr] = useState<{ status: number; message: string } | null>(null);
   const [said, setSaid] = useState<{ t: string; bad: boolean } | null>(null);
+  const [cost, setCost] = useState<{ key: string; value: AcceptedCost } | null>(null);
   const [needs, setNeeds] = useState<NeedsAnswer | null | undefined>(undefined);
   const [target, setTargetView] = useState<TargetView | "reading" | "failed" | null>("reading");
   // a person held to some repositories, and an older Hub, have no target to read
@@ -400,6 +462,10 @@ export function Montrics({ who }: { who: WhoAmI | null }) {
     const n = ++seq.current;
     await Promise.all([
       getMontrics(q).then((p) => { if (n === seq.current) { setPage(p); setErr(null); } }, (e: unknown) => { if (n === seq.current) setErr({ status: e instanceof HttpError ? e.status : 0, message: (e as Error).message }); throw e; }),
+      get<AcceptedCost>(`/v1/montrics/accepted-cost?${new URLSearchParams(q)}`).then(
+        (x) => { if (n === seq.current) setCost({ key, value: x }); },
+        () => { if (n === seq.current) setCost(null); },
+      ),
       readTarget(),
       getNeeds().then((x) => { if (n === seq.current) setNeeds(x); }, () => { if (n === seq.current) setNeeds(null); }),
     ]);
@@ -432,7 +498,7 @@ export function Montrics({ who }: { who: WhoAmI | null }) {
   const open = asked.open ? withScope(asked.open, q) : "";
   return (
     <>
-      <div className="lk-scroll" tabIndex={0} aria-label="Montrics"><MontricsView page={page} needs={needs} asked={asked} q={q} here={here} onOpen={(rows) => set({ open: rows })} onFilter={onFilter} said={said} share={share} csv={csv} target={target} targetChanged={() => void readTarget()} /></div>
+      <div className="lk-scroll" tabIndex={0} aria-label="Montrics"><MontricsView page={page} cost={cost?.key === key ? cost.value : null} needs={needs} asked={asked} q={q} here={here} onOpen={(rows) => set({ open: rows })} onFilter={onFilter} said={said} share={share} csv={csv} target={target} targetChanged={() => void readTarget()} /></div>
       {open ? <MontricsRows address={open} onClose={() => set({ open: null })} /> : null}
     </>
   );

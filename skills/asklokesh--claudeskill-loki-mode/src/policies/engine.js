@@ -705,7 +705,7 @@ function structuralErrors(parsed) {
 // listed is refused), the people who answer a held change, and the kinds of change that may merge without a reviewer. The deploy step
 // (loki-ts/src/ship) reads the block through production(). A block the engine cannot read is a structural error, so it denies every action.
 const PRODUCTION_KEYS = ['targets', 'approvers', 'merge_without_review'];
-const TARGET_KEYS = ['name', 'environments', 'provider', 'pipeline', 'kubernetes', 'gitops', 'command', 'local', 'secrets_from', 'url', 'health_path', 'database', 'read_only_checks', 'preview_writes', 'errors', 'phase_effects'];
+const TARGET_KEYS = ['name', 'approvers', 'change_windows', 'environments', 'provider', 'pipeline', 'kubernetes', 'gitops', 'command', 'local', 'secrets_from', 'url', 'health_path', 'database', 'read_only_checks', 'preview_writes', 'errors', 'phase_effects', 'journey_monitor'];
 // A provider is any lowercase name; the deploy step refuses one Loki has no adapter for and says which it has (ship/adapters/index.ts), so there is one list.
 const PROVIDER_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const SECRET_STEPS = ['deploy', 'migrations', 'tests', 'checks'];
@@ -731,8 +731,26 @@ function textMapErrors(map, allowed, needed, at) {
 
 // One deployment serves one environment: without {environment} in its address a build moved to preview would replace the one in production.
 const KUBE_NAME = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
+function signedImageTemplate(image) {
+  if (!isText(image) || !image.endsWith(':{commit}')) return false;
+  const repository = image.slice(0, -':{commit}'.length);
+  const [registry, ...path] = repository.split('/');
+  const [host, port, extra] = registry.split(':');
+  if (repository.length > 255 || !path.length || extra !== undefined) return false;
+  if (port !== undefined && (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535)) return false;
+  if (!port && host !== 'localhost' && !host.includes('.')) return false;
+  return host.split('.').every(label => label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))
+    && path.every(part => /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$/.test(part));
+}
+
 function kubernetesErrors(k, environments, at) {
   const errors = [];
+  if (k.image_signer !== undefined) {
+    if (typeof k.image_signer !== 'string' || !/^[a-f0-9]{64}$/.test(k.image_signer) || /^0{64}$/.test(k.image_signer))
+      errors.push(at + '.image_signer must be a nonzero raw Ed25519 public key in lowercase hex');
+    if (!signedImageTemplate(k.image))
+      errors.push(at + '.image must be a lowercase registry/path:{commit} when image_signer is set');
+  }
   ['namespace', 'deployment', 'container'].forEach(function (f) { if (k[f] !== undefined && !KUBE_NAME.test(String(k[f]).split('{environment}').join('x'))) errors.push(at + '.' + f + ' must be a Kubernetes name (a-z 0-9 - .), and may hold {environment}'); });
   ['context', 'image'].forEach(function (f) { if (isText(k[f]) && /^-|\s/.test(k[f])) errors.push(at + '.' + f + ' must not start with a dash or hold a space'); });
   if (isText(k.image) && k.image.indexOf('{commit}') === -1) errors.push(at + '.image must hold {commit}, so each build has an image of its own');
@@ -782,17 +800,55 @@ function secretsFromErrors(f, at) {
   return errors;
 }
 
+// Absolute UTC intervals, inclusive at start and exclusive at end.
+function utcInstant(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return NaN;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value.replace(/(\d{2})Z$/, '$1.000Z') ? time : NaN;
+}
+
+function windowOpen(target, now) {
+  return target.change_windows === undefined || target.change_windows.some(w => Date.parse(w.start) <= now && now < Date.parse(w.end));
+}
+
 function targetErrors(t, at) {
   if (!isMap(t)) return [at + ' must be a map'];
   const errors = unknownKeys(t, TARGET_KEYS, at);
   if (typeof t.name !== 'string' || !TARGET_NAME.test(t.name)) errors.push(at + '.name must be 1 to 40 of a-z 0-9 -');
   if (!Array.isArray(t.environments) || t.environments.length === 0 || !t.environments.every(function (e) { return ENVIRONMENTS.indexOf(e) !== -1; })) errors.push(at + '.environments must list one or more of ' + ENVIRONMENTS.join(', '));
   if (typeof t.provider !== 'string' || !PROVIDER_NAME.test(t.provider)) errors.push(at + '.provider must be the name of a deploy provider: lowercase letters, digits and -');
-  if (t.pipeline !== undefined) textMapErrors(t.pipeline, ['workflow', 'ref', 'repo', 'watch_s', 'poll_s'], ['workflow'], at + '.pipeline').forEach(function (e) { errors.push(e); });
+  if (t.approvers !== undefined && (!isTextList(t.approvers) || !t.approvers.length ||
+      t.approvers.some(name => name.trim() !== name) || new Set(t.approvers).size !== t.approvers.length))
+    errors.push(at + '.approvers must list distinct service owner names');
+  if (t.change_windows !== undefined && (!Array.isArray(t.change_windows) || !t.change_windows.length ||
+      !t.change_windows.every(w => isMap(w) && !unknownKeys(w, ['start', 'end'], at).length && utcInstant(w.start) < utcInstant(w.end))))
+    errors.push(at + '.change_windows must list UTC start and end instants in increasing order');
+  if (t.pipeline !== undefined) {
+    let pipeline = t.pipeline;
+    if (isMap(pipeline) && pipeline.guarded_rollback !== undefined) {
+      if (t.provider !== 'pipeline' || pipeline.guarded_rollback !== true)
+        errors.push(at + '.pipeline.guarded_rollback requires provider pipeline and the value true');
+      pipeline = { ...pipeline };
+      delete pipeline.guarded_rollback;
+    }
+    if (isMap(pipeline) && (pipeline.image !== undefined || pipeline.image_signer !== undefined)) {
+      if (t.provider !== 'pipeline' || t.database !== undefined || !signedImageTemplate(pipeline.image) ||
+          typeof pipeline.image_signer !== 'string' || !/^(?!0{64}$)[a-f0-9]{64}$/.test(pipeline.image_signer) ||
+          !isText(pipeline.repo) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(pipeline.repo) ||
+          !isText(pipeline.ref) || !/^[A-Za-z0-9][A-Za-z0-9_./-]*$/.test(pipeline.ref) ||
+          !isText(pipeline.workflow) || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*\.ya?ml$/.test(pipeline.workflow))
+        errors.push(at + '.pipeline requires an image template, signing key, repo, branch ref, workflow filename and no database for signed rollouts');
+    }
+    errors.push(...textMapErrors(pipeline, ['workflow', 'ref', 'repo', 'watch_s', 'poll_s', 'image', 'image_signer'], ['workflow'], at + '.pipeline'));
+  }
   else if (t.provider === 'pipeline') errors.push(at + '.pipeline is required: it names the workflow file of your own pipeline');
-  if (t.kubernetes !== undefined) textMapErrors(t.kubernetes, ['namespace', 'deployment', 'container', 'image', 'context', 'rollout_s'], ['namespace', 'deployment', 'image'], at + '.kubernetes').forEach(function (e) { errors.push(e); });
+  if (t.kubernetes !== undefined) textMapErrors(t.kubernetes, ['namespace', 'deployment', 'container', 'image', 'image_signer', 'context', 'rollout_s'], ['namespace', 'deployment', 'image'], at + '.kubernetes').forEach(function (e) { errors.push(e); });
   else if (t.provider === 'kubernetes') errors.push(at + '.kubernetes is required: it names the namespace, the deployment and the image (with {commit} in it)');
-  if (isMap(t.kubernetes)) kubernetesErrors(t.kubernetes, t.environments, at + '.kubernetes').forEach(function (e) { errors.push(e); });
+  if (isMap(t.kubernetes)) {
+    if (t.kubernetes.image_signer !== undefined && t.provider !== 'kubernetes')
+      errors.push(at + '.kubernetes.image_signer requires provider kubernetes');
+    errors.push(...kubernetesErrors(t.kubernetes, t.environments, at + '.kubernetes'));
+  }
   if (t.gitops !== undefined) gitopsErrors(t.gitops, t.environments, at + '.gitops').forEach(function (e) { errors.push(e); });
   else if (t.provider === 'gitops') errors.push(at + '.gitops is required: it names the repo, the path, the image (with {commit} in it) and the port');
   if (t.command !== undefined) commandErrors(t.command, at + '.command').forEach(function (e) { errors.push(e); });
@@ -804,10 +860,46 @@ function targetErrors(t, at) {
   if (t.url !== undefined) textMapErrors(t.url, ENVIRONMENTS, [], at + '.url').forEach(function (e) { errors.push(e); });
   if (isMap(t.url)) ENVIRONMENTS.forEach(function (e) { if (t.url[e] !== undefined && !/^https?:\/\/[^\s/@]+(\/[^\s]*)?$/.test(t.url[e])) errors.push(at + '.url.' + e + ' must be an http or https address with no user name in it'); });
   if (t.health_path !== undefined && !(isText(t.health_path) && t.health_path[0] === '/')) errors.push(at + '.health_path must start with /');
-  if (t.database !== undefined) textMapErrors(t.database, ['provider', 'project', 'database', 'role'], [], at + '.database').forEach(function (e) { errors.push(e); });
+  if (t.database !== undefined) {
+    const db = isMap(t.database) ? { ...t.database } : t.database;
+    if (isMap(db) && db.drain !== undefined) {
+      const d = db.drain, key = at + '.database.drain';
+      delete db.drain;
+      const identifier = v => isText(v) && /^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(v);
+      if (t.provider !== 'rehearsal' || !Array.isArray(t.environments) || t.environments.includes('production'))
+        errors.push(key + ' requires a local preview or staging rehearsal');
+      if (!isMap(d) || Object.keys(d).some(k => !['schema', 'partitions', 'table', 'column', 'compatible_schemas'].includes(k)) ||
+          !identifier(d.table) || !identifier(d.column) ||
+          /^(sqlite_|loki_queue_)/i.test(d.table) || !isText(d.schema) || !isTextList(d.partitions) ||
+          !d.partitions.length || new Set(d.partitions).size !== d.partitions.length)
+        errors.push(key + ' requires schema, unique partitions and the previous reader table and column');
+      else if (d.compatible_schemas !== undefined && (!isTextList(d.compatible_schemas) || d.compatible_schemas.length > 32 ||
+          d.compatible_schemas.some(v => v.trim() !== v || v.toLowerCase() === d.schema.trim().toLowerCase()) ||
+          new Set(d.compatible_schemas).size !== d.compatible_schemas.length))
+        errors.push(key + '.compatible_schemas must list up to 32 distinct compatible schemas excluding the retiring schema');
+    }
+    textMapErrors(db, ['provider', 'project', 'database', 'role'], [], at + '.database').forEach(function (e) { errors.push(e); });
+  }
   if (isMap(t.database) && t.database.provider !== undefined && !(typeof t.database.provider === 'string' && PROVIDER_NAME.test(t.database.provider))) errors.push(at + '.database.provider must be the name of a database provider: lowercase letters, digits and -');
   if (isMap(t.database) && t.database.provider !== undefined && (t.database.provider === 'rehearsal') !== (t.provider === 'rehearsal')) errors.push(at + '.database.provider: a rehearsal goes with a rehearsal, and a real provider with a real one');
   if (t.read_only_checks !== undefined && !isTextList(t.read_only_checks)) errors.push(at + '.read_only_checks must be a list of script paths');
+  if (t.journey_monitor !== undefined) {
+    const m = t.journey_monitor, key = at + '.journey_monitor';
+    if (t.provider === 'local' || t.provider === 'rehearsal' || !Array.isArray(t.environments) ||
+        !(t.environments.includes('staging') || t.environments.includes('production')))
+      errors.push(key + ' requires staging or production on a provider other than local or rehearsal');
+    if (!isMap(m) || Object.keys(m).length !== 4)
+      errors.push(key + ' requires exactly version, public_key, max_age_s and auto_rollback');
+    else {
+      errors.push(...unknownKeys(m, ['version', 'public_key', 'max_age_s', 'auto_rollback'], key));
+      if (m.version !== 1) errors.push(key + '.version must be 1');
+      if (typeof m.public_key !== 'string' || !/^[a-f0-9]{64}$/.test(m.public_key))
+        errors.push(key + '.public_key must be a raw Ed25519 public key in lowercase hex');
+      if (!Number.isSafeInteger(m.max_age_s) || m.max_age_s < 30 || m.max_age_s > 300)
+        errors.push(key + '.max_age_s must be a whole number from 30 to 300 seconds');
+      if (typeof m.auto_rollback !== 'boolean') errors.push(key + '.auto_rollback must be true or false');
+    }
+  }
   if (t.phase_effects !== undefined) {
     const e = t.phase_effects, key = at + '.phase_effects';
     if (t.provider !== 'rehearsal' || t.health_path !== '/health' || !isMap(t.url) ||
@@ -818,12 +910,20 @@ function targetErrors(t, at) {
     if (!isMap(e) || e.version !== 1 || !Number.isInteger(e.max_age_s) || e.max_age_s < 1 || e.max_age_s > 3600)
       errors.push(key + ' requires version 1 and max_age_s from 1 to 3600 seconds');
     else {
-      errors.push(...unknownKeys(e, ['version', 'max_age_s', 'match_operations', 'expected_operations_sha256'], key));
+      errors.push(...unknownKeys(e, ['version', 'max_age_s', 'match_operations', 'expected_operations_sha256', 'expected_outcomes_sha256', 'report_keys'], key));
       if (e.match_operations !== undefined && e.match_operations !== true)
         errors.push(key + '.match_operations must be true when present');
       if (e.expected_operations_sha256 !== undefined && (e.match_operations !== true ||
           typeof e.expected_operations_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(e.expected_operations_sha256)))
         errors.push(key + '.expected_operations_sha256 requires match_operations and a lowercase SHA-256 digest');
+      if (e.expected_outcomes_sha256 !== undefined || e.report_keys !== undefined) {
+        const hex = function (s) { return typeof s === 'string' && /^[a-f0-9]{64}$/.test(s); };
+        const keys = e.report_keys;
+        if (!hex(e.expected_operations_sha256) || !hex(e.expected_outcomes_sha256) || e.match_operations !== true)
+          errors.push(key + ' requires both expected digests and match_operations for signed outcomes');
+        if (!isMap(keys) || Object.keys(keys).length !== 2 || !hex(keys.sender) || !hex(keys.receiver) || keys.sender === keys.receiver)
+          errors.push(key + '.report_keys requires distinct sender and receiver Ed25519 public keys in lowercase hex');
+      }
     }
   }
   if (t.preview_writes !== undefined) {
@@ -1380,6 +1480,7 @@ class PolicyEngine {
     const t = list.filter(function (x) { return x.name === context.target; })[0];
     if (!t) return 'target ' + context.target + ' is not on the allow list in .loki/policies.json (allowed: ' + names + ')';
     if (t.environments.indexOf(context.environment) === -1) return 'target ' + t.name + ' is not allowed in ' + String(context.environment || 'an unnamed environment') + ' (allowed: ' + t.environments.join(', ') + ')';
+    if (!windowOpen(t, Date.now())) return 'target ' + t.name + ' is outside its change windows';
     return null;
   }
 
@@ -1731,6 +1832,14 @@ class PolicyEngine {
     return { result: result, record: record };
   }
 
+  // Keep pending requirements approvable without spending an existing approval.
+  preflightDeploy(context) {
+    if (this.hasLoadErrors()) throw new Error('the deployment policy could not be read');
+    const { result, record } = this.decide('pre_deployment', context);
+    if (record && record.named) this.recordDecision(record);
+    return { ...result, record };
+  }
+
   /**
    * The valid approval for a decision id, or null. The signature is the only
    * thing trusted: the signed body itself carries the approver, the time, the
@@ -1799,7 +1908,10 @@ class PolicyEngine {
     list.forEach(function (a) {
       if (!a || !a.signature || typeof a.signature.sig !== 'string') throw new Error('the approval to mark is unknown');
       const line = JSON.stringify({ v: 1, sig: a.signature.sig, kid: a.signature.kid, decision_id: a.decision_id, approval_at: a.at, at: new Date().toISOString(), project_dir: dir }) + '\n';
-      withLock(store + '.lock', function () { fs.appendFileSync(store, line, { mode: 0o600 }); });
+      withLock(store + '.lock', function () {
+        if (readUsedSignatures().has(a.signature.sig)) throw new Error('the approval was already used');
+        fs.appendFileSync(store, line, { mode: 0o600 });
+      });
       try { fs.appendFileSync(approvalsPath(dir), JSON.stringify({ v: 1, used: a.decision_id, approval_at: a.at, at: new Date().toISOString() }) + '\n'); } catch (_) { /* the copy is a convenience */ }
     });
     return true;
@@ -2168,4 +2280,4 @@ PolicyEngine.policyRoot = policyRoot;
 // Exports
 // -------------------------------------------------------------------
 
-module.exports = { PolicyEngine, parseSimpleYaml, allowedActions, canonicalJson, repoFromRemote, policyLogPath, approvalsPath, runChangeIdForCommit };
+module.exports = { windowOpen, PolicyEngine, parseSimpleYaml, allowedActions, canonicalJson, repoFromRemote, policyLogPath, approvalsPath, runChangeIdForCommit };

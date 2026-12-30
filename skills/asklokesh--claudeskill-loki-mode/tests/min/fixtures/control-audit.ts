@@ -6,7 +6,7 @@
 // organisation clause, and csvCell without the leading-character rule; audit_stream.ts marks moved before the send (a failed batch is lost), arrived read by
 // "ts" (a late run is passed by), a claim that does not move next_at (two Hubs send twice), record() without redactSecrets.
 import { createHmac } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 const ROOT = process.argv[2]!, T = process.argv[3]!, CP = join(ROOT, "packages/control-plane/src");
@@ -27,6 +27,142 @@ const ev = (run: string, seq: number, type: string, ts: string, data: Record<str
 const ship = (t: App, run: string, repo: string, at: string, more: Record<string, unknown> = {}, src = "s") => call(t, "POST", "/v1/ingest", { body: { source: src, run_id: run, events: [ev(run, 0, "run.started", at, { origin_repo: repo, provider: "claude", model: "haiku", actor: "mia", ...RR.startFacts({ GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "schedule", ANTHROPIC_API_KEY: "x" }, "claude", false), started_by: "cli", ...more }), ev(run, 1, "policy.decided", at, { action: "deploy", decision: "deny", subject: run, reason: "=cmd, needs approval", change_id: run }), ev(run, 2, "run.completed", at, { verdict: "PARTIAL", cost_usd: 1.25 })] } });
 const orgs = (t: App) => { ten.createOrg(t.db, { id: "acme" }); ten.addProjectRepos(t.db, { orgId: "acme", repos: ["acme/api"] }); ten.createUser(t.db, { id: "ada" }); ten.setMembership(t.db, { orgId: "acme", userId: "ada", role: "admin" }); return ten.createToken(t.db, { orgId: "acme", name: "ada", userId: "ada" }).token as string; };
 
+const lines = (s: string) => s.trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+await leg("network decisions stay scoped to the run and export only the destination origin", async () => {
+  const t = mk(), db = t.db.$client, tok = orgs(t);
+  const at = "2026-12-01T00:00:00.000Z";
+  try {
+    const send = (run: string, repo: string, decisions: Record<string, unknown>[]) => call(t, "POST", "/v1/ingest", {
+      body: { source: "s", run_id: run, events: [ev(run, 0, "run.started", at, { origin_repo: repo }),
+        ...decisions.map((d, i) => ev(run, i + 1, "network.decided", at, d))] },
+    });
+    const secret = "private-marker";
+    const decisions = [
+      { decision: "allow", destination: "https://user:password@api.example.test:8443/x?secret=" + secret, body: secret },
+      { decision: "deny", destination: "https://blocked.example.test/path#" + secret, headers: { authorization: secret } },
+    ];
+    eq((await send("r1", "acme/api", decisions)).status, 200, "observations accepted");
+    eq((await send("r1", "acme/api", decisions)).status, 200, "duplicate delivery accepted");
+    eq((await send("r2", "other/test", [{ decision: "allow", destination: "https://other.example.test" }])).status, 200, "another organisation");
+    const scoped = lines((await call(t, "GET", "/v1/audit/export", { tok })).text).filter(r => r.type === "network");
+    eq(scoped.map(r => [r.id, r.org, r.target, r.result]), [
+      ["s/r1/1", "acme", "https://api.example.test:8443", "allowed"],
+      ["s/r1/2", "acme", "https://blocked.example.test", "blocked"],
+    ], "the two scoped decisions survive replay exactly once");
+    ok(!/private-marker|user:|password|authorization|other\.example|\/path|\/x\?|secret=/.test(JSON.stringify(scoped)), "no URL credentials, query, headers or body");
+    ok(scoped.every(r => r.detail === null && r.actor === null), "no request details or supplied actor claims");
+    const { recordSession } = await import(join(ROOT, "loki-ts/src/util/outside_log.ts"));
+    const seat = { runId: "r3", sessionId: "one", stage: "implement", provider: "claude", role: "builder",
+      agentId: "r3/one", forPerson: "mia", repoDir: join(t.dir, "repo"), runDir: null, cwd: t.dir, box: "container" };
+    const end = { exit: "ok", commands: [], denied: [], requests: [
+      { ts: at, host: "API.example.test", port: 443, method: "CONNECT", allowed: true, bytes: 32 },
+      { ts: at, host: "blocked.example.test", port: 8443, method: "GET", allowed: false, bytes: 0, why: secret },
+      { ts: at, host: "user:password@bad.example.test/a?" + secret, port: 443, method: "GET", allowed: false, bytes: 0 },
+    ] };
+    const reported: Record<string, unknown>[] = [];
+    const collect = (type: string, data: Record<string, unknown>) => { if (type === "network.decided") reported.push(data); };
+    const home = process.env.HOME, enabled = process.env.LOKI_AUDIT_OUTBOUND;
+    try {
+      process.env.HOME = t.dir;
+      delete process.env.LOKI_AUDIT_OUTBOUND;
+      recordSession({ ...seat, runId: "default" }, end, collect);
+      process.env.LOKI_AUDIT_OUTBOUND = "1";
+      recordSession({ ...seat, box: "process", runId: "process" }, end, collect);
+      eq(reported, [], "no observations without worker opt-in and proxy");
+      recordSession(seat, end, collect);
+    } finally {
+      if (home === undefined) delete process.env.HOME; else process.env.HOME = home;
+      if (enabled === undefined) delete process.env.LOKI_AUDIT_OUTBOUND; else process.env.LOKI_AUDIT_OUTBOUND = enabled;
+    }
+    eq(reported, [
+      { decision: "allow", authority: "api.example.test:443" },
+      { decision: "deny", authority: "blocked.example.test:8443" },
+      { decision: "deny", authority: null },
+    ], "worker reports only decision and validated host:port");
+    eq((await send("r3", "acme/api", reported)).status, 200, "worker observations accepted");
+
+    const check = (rows: any[]) => {
+      const net = rows.filter(r => r.type === "network");
+      eq(net.map(r => [r.id, r.org, r.target, r.result]), [
+        ["s/r1/1", "acme", "https://api.example.test:8443", "allowed"],
+        ["s/r1/2", "acme", "https://blocked.example.test", "blocked"],
+        ["s/r3/1", "acme", "api.example.test:443", "allowed"],
+        ["s/r3/2", "acme", "blocked.example.test:8443", "blocked"],
+        ["s/r3/3", "acme", null, "blocked"],
+      ], "scoped decisions");
+      ok(!/private-marker|password|authorization|other.example/.test(JSON.stringify(net)), "no raw request data");
+    };
+    check(lines((await call(t, "GET", "/v1/audit/export", { tok })).text));
+    const { setRetention } = await import(join(CP, "db/prune.ts"));
+    setRetention(db, "acme", { events: 7, runs: 30 }, "owner");
+    const report = lines([...exp.outboundLines(db, "acme")].join(""));
+    eq(report[0].retention_days, { runs: 30, events: 7 }, "retention");
+    ok(report[0].blind_spots.length > 0, "coverage limitations");
+    check(report);
+    stream.putSink(db, "network", { url: "https://example.test", org: "acme", since: "2026-01-01" });
+    const got: unknown[] = [];
+    await stream.streamTick(db, { now: new Date(Date.now() + 60_000), send: async (_sink: unknown, records: unknown[]) => { got.push(...records); } });
+    check(got);
+    if (!process.env.LOKI_TEST_PG) {
+      const { auditExport } = await import(join(ROOT, "loki-ts/src/commands/control.ts"));
+      let text = "";
+      const before = db.query("select total_changes() n").get();
+      eq(await auditExport(["export", "--outbound", "--db", t.file, "--org", "acme"], {}, (s: string) => { text += s; }), 0, "CLI");
+      check(lines(text));
+      eq(db.query("select total_changes() n").get(), before, "read only");
+    }
+  } finally { t.close(); }
+});
+
+if (!process.env.LOKI_TEST_PG) await leg("local outbound comparison preserves scoped counts and never treats missing evidence as agreement", async () => {
+  const t = mk();
+  try {
+    orgs(t);
+    const { auditExport } = await import(join(ROOT, "loki-ts/src/commands/control.ts"));
+    const scope = { org: "acme", since: "2025-01-01T00:00:00.000Z", until: "2025-01-02T00:00:00.000Z" };
+    const ts = scope.since, run = "order", source = "s";
+    const allowed = { source, run, ts, decision: "allow", authority: "api.example.test:443" };
+    const denied = { ...allowed, decision: "deny", authority: "blocked.example.test:8443" };
+    const ingested = await call(t, "POST", "/v1/ingest", { body: { source, run_id: run, events: [
+      ev(run, 0, "run.started", ts, { origin_repo: "acme/api" }),
+      ev(run, 1, "network.decided", ts, { decision: "allow", destination: "https://user:password@api.example.test/path?private-marker" }),
+      ev(run, 2, "network.decided", ts, { decision: "deny", authority: denied.authority }),
+      ev(run, 3, "network.decided", scope.until, { decision: "allow", authority: "excluded.example.test:443" }),
+    ] } });
+    eq(ingested.status, 200, "worker input");
+    const log = join(t.dir, "network.json"), policy = join(t.dir, "allowlist.json");
+    const args = ["export", "--outbound", "--db", t.file, "--org", scope.org, "--since", scope.since, "--until", scope.until,
+      "--network-log", log, "--allowlist", policy];
+    const compare = async (records: unknown[], authorities = [allowed.authority], org = scope.org) => {
+      writeFileSync(log, JSON.stringify({ ...scope, org, records }));
+      writeFileSync(policy, JSON.stringify({ ...scope, authorities }));
+      let text = "";
+      const code = await auditExport(args, { LOKI_CONTROL_URL: "https://unused.invalid" }, (line: string) => { text += line; });
+      ok(!/private-marker|password|other.example|excluded.example/.test(text), "no secrets or out-of-scope targets");
+      return { code, rows: text ? lines(text) : [] };
+    };
+    const match = await compare([allowed, denied]);
+    eq([match.code, match.rows.length, match.rows[0]?.outcome, match.rows[0]?.allowed_outside_list], [0, 3, "counts_match", 0], "deny outside list is expected");
+    eq(match.rows.slice(1).map(r => [r.run, r.authority, r.listed, r.worker, r.operator]), [
+      ["s/order", allowed.authority, true, { allowed: 1, blocked: 0 }, { allowed: 1, blocked: 0 }],
+      ["s/order", denied.authority, false, { allowed: 0, blocked: 1 }, { allowed: 0, blocked: 1 }],
+    ], "both independent records match the original run and decisions");
+    const swapped = await compare([{ ...allowed, decision: "deny" }, { ...denied, decision: "allow" }]);
+    eq([swapped.code, swapped.rows[0]?.mismatched, swapped.rows[0]?.allowed_outside_list], [1, 2, 1], "equal totals cannot hide switched decisions");
+    const policyGap = await compare([allowed, denied], []);
+    eq([policyGap.code, policyGap.rows[0]?.allowed_outside_list], [1, 1], "matching logs can violate policy");
+    const duplicate = await compare([allowed, denied, denied]);
+    eq([duplicate.code, duplicate.rows[0]?.mismatched], [1, 1], "multiplicity");
+    const mixed = await compare([allowed, denied, { ...allowed, run: "missing", authority: "other.example:443" },
+      { ...allowed, ts: scope.until }, { ...allowed, body: "private-marker" }]);
+    eq([mixed.code, mixed.rows[0]?.unscoped_operator, mixed.rows[0]?.unknown_operator], [1, 1, 2], "unscoped or malformed records");
+    const empty = await compare([]);
+    eq([empty.code, empty.rows[0]?.incomplete], [1, true], "missing network log evidence");
+    eq((await compare([allowed], [], "another")).rows, [], "wrong scope never exported");
+    eq(await auditExport(args.slice(0, -2), {}, () => {}), 2, "requires both inputs");
+  } finally { t.close(); }
+});
+
 await leg("a run records whether a person at a terminal, a job or CI started it, what set it off, and the kind of login, never a value", () => {
   const f = (env: Record<string, string>, tty = false, provider = "claude") => { const x = RR.startFacts(env, provider, tty); return [x.session, x.trigger, x.login_kind]; };
   eq([f({}, true), f({}), f({ GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request" }, true), f({ CI: "1" }), f({ LOKI_STARTED_BY: "hub:ana" }), f({ LOKI_STARTED_BY: "queue:q-1", CI: "true" })],
@@ -38,7 +174,7 @@ await leg("a run records whether a person at a terminal, a job or CI started it,
 await leg("the export holds runs with who or what started them, actions and policy decisions, oldest first, as lines and as a table with one header", async () => {
   const t = mk(), ada = orgs(t); await ship(t, "r1", "acme/api", "2026-12-01T00:00:00.000Z"); await ship(t, "r2", "ana/own", "2026-12-03T00:00:00.000Z", { login_kind: "made-up", session: 7 }); await call(t, "POST", "/v1/runs/s/r1/answer", { body: { answer: "x" } });
   recordAction(t.db.$client, { kind: "made.up", target: "x", result: "ok", detail: `a token sk-ant-api03-${"A".repeat(40)} in a note` });
-  const lines = (s: string) => s.trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>), all = await call(t, "GET", "/v1/audit/export"), rows = lines(all.text);
+  const all = await call(t, "GET", "/v1/audit/export"), rows = lines(all.text);
   eq([all.status, all.type, rows.slice(0, 6).map((r) => r.action)], [200, "application/x-ndjson; charset=utf-8", ["run.start", "run.end", "deploy", "run.start", "run.end", "deploy"]], "by time");
   eq(Object.fromEntries(["type", "org", "id", "actor", "started_by", "session", "trigger", "login_kind", "repo"].map((k) => [k, rows[0]![k]])), { type: "run", org: "acme", id: "s/r1", actor: "mia", started_by: "cli", session: "ci", trigger: "github:schedule", login_kind: "api_key", repo: "acme/api" }, "a run");
   eq([rows[1]!.result, rows[1]!.cost_usd, rows[2]!.result, rows[2]!.target, rows[3]!.login_kind, rows[3]!.session], ["NOT_PROVEN", 1.25, "deny", "r1", null, null], "its end, the decision, and values nobody defined left out");

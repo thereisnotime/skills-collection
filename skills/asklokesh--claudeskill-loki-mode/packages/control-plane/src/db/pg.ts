@@ -17,6 +17,7 @@ import type { PgAnswer } from "./pg_worker.ts";
 
 const WRITER_LOCK = 7_061_993; // any fixed number: every Loki Hub on one database uses this one
 const ANSWER_MS = 120_000;
+const READY_MS = 2_000; // below the Hub's Kubernetes probe timeout, even when reconnecting
 
 /** The store's name for a person: host and database, never the user or the password. */
 export function pgLabel(url: string): string {
@@ -48,7 +49,12 @@ export function toPg(sql: string): string {
   let out = sql.replace(/\bcase when json_valid\(([^()\s]+)\) then \1 end\b/gi, "$1") // SQLite's guard against a damaged cell: loki_json is that guard here
     .replace(/\bcast\(round\(([^()]+)\)\s+as\s+integer\)/gi, "cast(round(($1)::numeric) as bigint)") // half away from zero, as SQLite rounds
     .replace(/json_extract\(\s*([^,()]+?)\s*,\s*'\$\.([a-z_]+(?:\.[a-z_]+)*)'\s*\)/gi, (_, col: string, path: string) => (path.includes(".") ? `(loki_json(${col})#>>'{${path.split(".").join(",")}}')` : `(loki_json(${col})->>'${path}')`))
-    .replace(/\bjson_set\(\s*([^,()]+?)\s*,\s*'\$\.([a-z_]+)'\s*,\s*\?\s*\)/gi, "jsonb_set(loki_json($1)::jsonb, '{$2}', to_jsonb((?)::text))::text"); // the value is text at every caller
+    .replace(/\bjson_set\(\s*([^,()]+?)((?:\s*,\s*'\$\.[a-z_]+'\s*,\s*\?)+)\s*\)/gi, (_, col: string, pairs: string) => {
+      // SQLite applies these text updates in order, including multiple paths in one call.
+      let value = `loki_json(${col})::jsonb`;
+      for (const [, key] of pairs.matchAll(/\$\.([a-z_]+)/gi)) value = `jsonb_set(${value}, '{${key}}', to_jsonb((?)::text))`;
+      return value + "::text";
+    });
   out = searchToPg(out).replace(/\bselect\s+value\s+from\s+json_each\(\s*\?\s*\)/gi, "select value from json_array_elements_text((?)::json) as value");
   out = out.replace(/\bon conflict \(([^)]*)\)/gi, (_, cols: string) => `on conflict (${cols.replace(/"[a-z_]+"\."/g, '"')})`); // the table is not named there
   out = outsideQuotes(out, (code) => code
@@ -57,6 +63,9 @@ export function toPg(sql: string): string {
     .replace(/\bis\s+\?/gi, "is not distinct from ?")
     .replace(/\blike\b/gi, "ilike") // SQLite's like ignores case
     .replace(/\bdesc\b/gi, "desc nulls last") // SQLite sorts null first, Postgres last
+    // Queue priority is NOT NULL. Match the existing queue_items_pick index's
+    // DESC order and let Postgres sort ties by rowid within each prefix.
+    .replace(/\border by priority desc nulls last, created_at, rowid\b/gi, "order by priority desc, created_at, rowid")
     .replace(/\basc\b/gi, "asc nulls first")
     .replace(/\bas\s+integer\)/gi, "as bigint)")
     .replace(/\bjulianday\(/gi, "to_timestamptz_loki(")
@@ -135,9 +144,10 @@ export class PgStatement {
 
 export class PgDatabase {
   readonly filename: string;
+  private readonly expectedDatabase: string | null;
   private readonly signal = new Int32Array(new SharedArrayBuffer(4));
-  private readonly port: MessagePort;
-  private readonly worker: Worker;
+  private readonly connect: () => { port: MessagePort; worker: Worker };
+  private active: ReturnType<PgDatabase["connect"]> | null = null;
   private depth = 0;
   private closed = false;
   private asked = 0;
@@ -145,30 +155,55 @@ export class PgDatabase {
   /** Connects, or throws one sentence that names the host and database and never the password. */
   constructor(url: string, o: { readonly?: boolean } = {}) {
     this.filename = pgLabel(url);
-    const { port1, port2 } = new MessageChannel();
-    this.port = port1;
+    try {
+      const path = new URL(url).pathname.slice(1);
+      this.expectedDatabase = path ? decodeURIComponent(path) : null;
+    } catch {
+      throw new Error(`the database at ${this.filename} did not open: invalid database address`);
+    }
     const setup = [...PG_SETUP(), ...(o.readonly ? ["set default_transaction_read_only = on"] : [])];
-    this.worker = new Worker(workerFile(), { workerData: { signal: this.signal.buffer, port: port2, url, setup }, transferList: [port2] });
-    this.worker.unref();
+    this.connect = () => {
+      const { port1, port2 } = new MessageChannel();
+      const worker = new Worker(workerFile(), { workerData: { signal: this.signal.buffer, port: port2, url, setup }, transferList: [port2] });
+      const lost = () => { if (this.active?.worker === worker) this.disconnect(); };
+      worker.on("error", lost);
+      worker.on("exit", lost);
+      worker.unref();
+      return { port: port1, worker };
+    };
     try { this.raw("select 1", []); } catch (e) {
       this.close();
       throw new Error(`the database at ${this.filename} did not open: ${(e as Error).message.split("\n")[0]}`);
     }
   }
-  private raw(sql: string, args: unknown[]): { rows: unknown[][]; names: string[]; n: number } {
+  private raw(sql: string, args: unknown[], timeout = ANSWER_MS): { rows: unknown[][]; names: string[]; n: number } {
     if (this.closed) throw new Error(`the database at ${this.filename} is closed`); // as a closed file says: its thread is gone, and waiting for it held the whole process
-    const id = ++this.asked, until = Date.now() + ANSWER_MS;
-    this.port.postMessage({ id, sql, args: args.map((x) => (x === undefined ? null : x)), inTx: this.depth > 0 });
+    if (this.depth && !this.active) throw new Error("Database session lost inside a transaction.");
+    const id = ++this.asked, until = performance.now() + timeout;
+    const { port } = this.active ??= this.connect();
+    port.postMessage({ id, sql, args: args.map((x) => (x === undefined ? null : x)), inTx: this.depth > 0 });
     for (;;) {
       const seen = Atomics.load(this.signal, 0);
-      const got = receiveMessageOnPort(this.port) as { message: PgAnswer } | undefined;
+      const left = until - performance.now();
+      if (left <= 0) {
+        // A late answer can carry a write or an open transaction. Never
+        // reuse the channel or let the next request queue behind it.
+        this.disconnect();
+        throw new Error(`the database at ${this.filename} gave no answer in ${timeout / 1000} s`);
+      }
+      const got = receiveMessageOnPort(port) as { message: PgAnswer } | undefined;
       if (!got) {
-        if (Date.now() >= until) throw new Error(`the database at ${this.filename} gave no answer in ${ANSWER_MS / 1000} s`);
-        Atomics.wait(this.signal, 0, seen, 1000);
+        Atomics.wait(this.signal, 0, seen, Math.min(1000, left));
         continue;
       }
-      if (got.message.id !== id) continue; // the late answer to a question given up on
-      if ("error" in got.message) throw Object.assign(new Error(got.message.error), { code: got.message.code, statement: sql });
+      if (got.message.id !== id) {
+        this.disconnect();
+        throw new Error("Unexpected reply from the database session.");
+      }
+      if ("error" in got.message) {
+        if (got.message.lost) this.disconnect();
+        throw Object.assign(new Error(got.message.error), { code: got.message.code, statement: sql });
+      }
       return got.message;
     }
   }
@@ -180,15 +215,27 @@ export class PgDatabase {
   transaction<A extends unknown[], T>(f: (...a: A) => T): ((...a: A) => T) & Record<"deferred" | "immediate" | "exclusive", (...a: A) => T> {
     const run = (...a: A): T => {
       const inner = this.depth > 0, point = `loki_${this.depth}`;
-      this.raw(inner ? `savepoint ${point}` : "begin", []);
+      // A lost BEGIN reply may leave a transaction open on the old session.
+      try { this.raw(inner ? `savepoint ${point}` : "begin", []); }
+      catch (e) { this.disconnect(); throw e; }
       this.depth++;
       try {
         if (!inner) this.raw(`select pg_advisory_xact_lock(${WRITER_LOCK})`, []);
         const out = f(...a);
-        this.raw(inner ? `release savepoint ${point}` : "commit", []);
+        if (inner) this.raw(`release savepoint ${point}`, []);
+        else {
+          try { this.raw("commit", []); }
+          catch (cause) {
+            this.disconnect();
+            throw Object.assign(new Error("Commit outcome unknown. Reconcile before retrying.", { cause }), { code: "commit_unknown" });
+          }
+        }
         return out;
       } catch (e) {
-        try { this.raw(inner ? `rollback to savepoint ${point}` : "rollback", []); } catch { /* the connection is gone, and with it the transaction */ }
+        if (this.active) {
+          try { this.raw(inner ? `rollback to savepoint ${point}` : "rollback", []); }
+          catch { this.disconnect(); }
+        }
         throw e;
       } finally { this.depth--; }
     };
@@ -208,7 +255,29 @@ export class PgDatabase {
       if (last === 0) for (const s of once) this.raw(s, []);
     })();
   }
-  close(): void { this.closed = true; this.port.close(); void this.worker.terminate(); }
+  /** Probe the actual session, including a table read. A demoted primary may still answer select 1.
+   * Drop a stalled or read-only session so the next request resolves the writer endpoint again. */
+  ready(queue = false): boolean {
+    if (this.closed || this.depth) return false;
+    try {
+      const sql = `select current_setting('transaction_read_only') = 'off' and not pg_is_in_recovery()
+        and ($1::text is null or current_database()::text = $1::text)
+        and has_table_privilege('sources', 'INSERT') and has_table_privilege('sources', 'UPDATE')
+        ${queue ? "and has_table_privilege('queue_items', 'INSERT') and has_table_privilege('queue_items', 'UPDATE')" : ""},
+        exists(select 1 from sources)`;
+      if (this.raw(sql, [this.expectedDatabase], READY_MS).rows[0]?.[0] === 1) return true;
+    } catch { /* readiness exposes no database details */ }
+    this.disconnect();
+    return false;
+  }
+  private disconnect(): void {
+    const session = this.active;
+    this.active = null;
+    if (!session) return;
+    session.port.close();
+    void session.worker.terminate().catch(() => { /* the worker may already have exited */ });
+  }
+  close(): void { this.closed = true; this.disconnect(); }
 }
 
 /** Copies every row of a store into an empty one (`loki control copy`: a person's file becomes a team's database). All or nothing: one transaction.

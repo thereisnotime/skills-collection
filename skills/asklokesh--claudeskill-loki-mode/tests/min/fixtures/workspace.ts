@@ -1,6 +1,7 @@
 // Workspaces in TypeScript (loki-ts/src/workspace): inferred ordering, the clone of a member with no checkout, the deploy of a finished workspace goal
 // (loki-ts/src/ship/front.ts), the workspace check on the final trees, the status of an older version's run, the infer output, the loki.yaml keys, the CLI.
 // Driven by tests/min/workspace.sh (it makes the repos and the fake gh). Prints PASS: / FAIL: / INFO: lines.
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -44,6 +45,37 @@ const load = (c: object): any => { const l = ws.loadWorkspaces(c); return l.work
 }
 
 const w3 = load(cfg(["api", "web", "docs"]));
+
+{
+  const { resourceImpact } = await W("select.ts");
+  const table = { kind: "table", environment: "prod", name: "orders" };
+  const queue = { ...table, kind: "infrastructure" };
+  const use = { ...table, role: "uses", path: "storage.json", line: 3 };
+  const own = { ...use, role: "owns" };
+  const members = { repos: ["api", "web", "docs", "stage"].map(repo) };
+  const declarations = new Map([
+    ["acme/api", [own, { ...use, ...queue }]],
+    ["acme/web", [use, use]],
+    ["acme/docs", [use, { ...own, ...queue }]],
+    ["acme/stage", [{ ...use, environment: "staging" }]],
+    ["outside/shop", [own]],
+  ]);
+  const impact = (change = table) => resourceImpact(members, change, declarations);
+  const prod = impact(), stage = impact({ ...table, environment: "staging" }), infra = impact(queue);
+  chk("orders finds two distinct production consumers with citations", prod.owner?.repo === "acme/api" &&
+    prod.consumers.map((c: any) => c.repo).join() === "acme/web,acme/docs" && prod.consumers[0].line === 3, prod);
+  chk("staging orders has no declared owner", stage.ownership === "missing" && stage.owner === null &&
+    stage.consumers.length === 1 && stage.consumers[0].repo === "acme/stage", stage);
+  chk("infrastructure references stay separate", infra.owner?.repo === "acme/docs" &&
+    infra.consumers.length === 1 && infra.consumers[0].repo === "acme/api", infra);
+  declarations.set("acme/stage", [own]);
+  chk("conflicting owners remain unresolved", impact().ownership === "ambiguous" && impact().owner === null);
+  declarations.set("acme/stage", [{ ...own, environment: "" }]);
+  declarations.delete("acme/docs");
+  const partial = impact();
+  chk("missing declarations and unqualified evidence prevent a unique owner", partial.owner === null &&
+    partial.incomplete.join() === "acme/docs,acme/stage", partial);
+}
 
 // Workspace names are bound to their full identity and real folders. Two different APIs must stay different through the plan and the final check.
 {
@@ -118,11 +150,19 @@ const w3 = load(cfg(["api", "web", "docs"]));
   const members = ["shop/checkout", "prices/api", "discount/api"].map((id, i) => {
     const dir = join(root, ["store", "price list", "offers"][i]!);
     mkdirSync(dir, { recursive: true }); g(dir, "init", "-q", "-b", "main");
-    const script = [
+    const total = [
       'set -eu', 'unit=$(sh "$LOKI_WS_DIR_PRICES_API/amount.sh")', 'off=$(sh "$LOKI_WS_DIR_DISCOUNT_API/amount.sh")',
       'total=$((unit*2-off))',
+    ];
+    const script = [...total,
       'if [ "$total" = 1850 ]; then echo "PASS two items cost 1850"; else echo "FAIL two items cost 1850"; exit 1; fi',
     ].join("\n");
+    if (!i) {
+      writeFileSync(join(dir, "floor.sh"), [...total,
+        'if [ "$total" -ge 1700 ]; then echo "PASS total is at least 1700"; else echo "FAIL total is at least 1700"; exit 1; fi',
+      ].join("\n"));
+      g(dir, "add", "floor.sh");
+    }
     writeFileSync(join(dir, "amount.sh"), i === 0 ? script : `echo ${i === 1 ? 900 : 100}\n`);
     g(dir, "add", "amount.sh"); g(dir, "commit", "-qm", "old behavior");
     const base = g(dir, "rev-parse", "HEAD");
@@ -144,6 +184,52 @@ const w3 = load(cfg(["api", "web", "docs"]));
   const good = await integ.verifyWorkspace(def, members, work, execute);
   chk("the same checkout assertion fails on base, passes together and fails independently without either service", good.check?.exitCode === 0 && good.evidence.observations.map((r: any) => r.result).join() === "assertion,pass,assertion,assertion,pass", good);
   const seal = await import(join(ROOT, "loki-ts/src/util/composite_seal.ts"));
+  // No expansion or retirement. Both orders finish at 1850, but discount first would charge 1650.
+  const compatibility = { script: "floor.sh", assertion: "total is at least 1700" };
+  const checked = { ...def, config: { ...def.config, integration: { ...def.config.integration, compatibility } } };
+  const order = [price!.key, discount!.key], reversed = [...order].reverse();
+  const joint = await integ.verifyWorkspace(checked, members, work, execute, undefined, order);
+  const evidence = joint.evidence, original = good.evidence.observations.length;
+  const path = evidence.observations.slice(original);
+  chk("ordinary compatibility keeps the original proof and tests every rollout and rollback state",
+    joint.check?.exitCode === 0 && !seal.workspaceHold(evidence) && !integ.workspacePolicyHold(store!.dir, checked.config, evidence) &&
+    evidence.compatibility?.order.join() === order.join() &&
+    JSON.stringify(evidence.observations.slice(0, original)) === JSON.stringify(good.evidence.observations) &&
+    JSON.stringify(path.map((r: any) => [r.phase, r.step, r.commits[price!.id], r.commits[discount!.id], r.result])) === JSON.stringify([
+      ["forward", null, price!.base, discount!.base, "pass"],
+      ["forward", price!.key, price!.head, discount!.base, "pass"],
+      ["forward", discount!.key, price!.head, discount!.head, "pass"],
+      ["reverse", discount!.key, price!.head, discount!.base, "pass"],
+      ["reverse", price!.key, price!.base, discount!.base, "pass"],
+    ]), joint);
+  const unsafe = await integ.verifyWorkspace(checked, members, work, execute, undefined, reversed);
+  const mixed = unsafe.evidence.observations.at(-1);
+  chk("a passing checkout cannot hide a broken intermediate price when discounts land first",
+    unsafe.check?.exitCode === 1 && unsafe.evidence.held?.includes("compatibility") &&
+    unsafe.evidence.observations[1]?.result === "pass" && mixed?.phase === "forward" && mixed.step === discount!.key &&
+    mixed.commits[price!.id] === price!.base && mixed.commits[discount!.id] === discount!.head && mixed.exit === 1 &&
+    mixed.output_sha256 === createHash("sha256").update(JSON.stringify(["FAIL total is at least 1700\n", ""])).digest("hex"), unsafe);
+  const dependent = { ...checked, config: { ...checked.config, repos: checked.config.repos.map(m =>
+    m.repo === discount!.id ? { ...m, after: [price!.id] } : m) } };
+  for (const [why, sequence] of [["absent", []], ["incomplete", order.slice(1)], ["duplicate", [price!.key, price!.key]],
+    ["including unchanged home", [".", ...order]], ["against dependencies", reversed]] as const) {
+    const held = await integ.verifyWorkspace(dependent, members, work, execute, undefined, sequence);
+    chk("ordinary compatibility rejects an invalid order before running checks (" + why + ")",
+      held.check?.exitCode === 1 && held.evidence.observations.length === 0 && !!held.evidence.held, held);
+  }
+  chk("a configured compatibility check cannot be omitted on an ordinary change",
+    !!integ.workspacePolicyHold(store!.dir, checked.config, good.evidence));
+  const edited = { ...evidence, compatibility: { ...evidence.compatibility, script_sha256: "0".repeat(64) } };
+  chk("the compatibility script digest must match the tracked file on an ordinary change",
+    !!integ.workspacePolicyHold(store!.dir, checked.config, edited));
+  const incomplete = { ...evidence, observations: evidence.observations.slice(0, -1) };
+  chk("a missing rollback check holds an ordinary delivery", !!seal.workspaceHold(incomplete));
+  const reordered = { ...evidence, compatibility: { ...evidence.compatibility, order: reversed } };
+  chk("the same passing observations cannot justify a different rollout order", !!seal.workspaceHold(reordered));
+  const altered = structuredClone(evidence);
+  const reverse = altered.observations.find((r: any) => r.phase === "reverse");
+  if (reverse) reverse.commits[discount!.id] = discount!.head;
+  chk("a rollback check on the wrong service version is held", !!reverse && !!seal.workspaceHold(altered));
   const implicit = structuredClone(def);
   delete (implicit.config.integration.proof as { essential?: string[] }).essential;
   const required = await integ.verifyWorkspace(implicit, members, work, execute);
@@ -168,6 +254,10 @@ const w3 = load(cfg(["api", "web", "docs"]));
   const own = await execute(discount!.dir, 'test "$(sh amount.sh)" -gt 0');
   const bad = await integ.verifyWorkspace(def, wrong, work, execute);
   chk("a locally passing but wrong discount is held after the joint assertion fails", !own.exitCode && bad.check?.exitCode !== 0 && bad.evidence.observations[1]?.exit === 1, bad);
+  const stillWrong = await integ.verifyWorkspace(checked, wrong, work, execute, undefined, order);
+  chk("a compatible total of 1875 cannot replace the original checkout goal of 1850",
+    stillWrong.check?.exitCode === 1 && stillWrong.evidence.observations[1]?.phase === "final" &&
+    stillWrong.evidence.observations[1]?.exit === 1, stillWrong);
   for (const [why, result] of [
     ["a setup error", { exitCode: 1, stderr: "module missing" }],
     ["a false green on the base", { exitCode: 0, stdout: "PASS two items cost 1850" }],
@@ -277,6 +367,134 @@ const cwd = join(T, "cliwd"); mkdirSync(cwd); process.chdir(cwd);
   chk("LOKI_WORKSPACES=0 disables the command with exit 2", off.rc === 2 && off.out.includes("disabled"), off);
 }
 const git = (dir: string, ...a: string[]): string => { const r = Bun.spawnSync(["git", "-C", dir, ...a]); if (r.exitCode !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`); return r.stdout.toString().trim(); };
+// Two independent services and a downstream client resume from the persisted goal.
+{
+  const rg = await import(join(ROOT, "loki-ts/src/plan/record.ts"));
+  const dir = (name: string) => join(T, "restart-" + name), head = (name: string) => git(dir(name), "rev-parse", "HEAD");
+  const goal = "resume services", names = ["api", "docs", "web"];
+  for (const name of names) {
+    mkdirSync(dir(name)); git(dir(name), "init", "-q", "-b", "main");
+    git(dir(name), "commit", "--allow-empty", "-qm", name);
+  }
+  let p = rg.openProgram(dir("api"), goal);
+  p.rec.workspace = { name: "shop", revision: "a".repeat(64), members: {}, home: "api" };
+  p.rec.calls = [{ from: "web", to: "api", kind: "call", name: "quote" }];
+  const w = rg.addProgramWave(p, names.map(id => ({ id, title: id, slice: id, depends_on: id === "web" ? ["api"] : [] })));
+  for (const id of names) {
+    Object.assign(w.parts[id], { repo: id, commands: [{ cmd: id, cwd: "." }] });
+    rg.startPart(p, id, { run_id: id, worktree: dir(id) });
+    if (id !== "web") rg.finishPart(dir(id), p, id, { run_id: id, verdict: "VERIFIED", rc: 0, head_sha: head(id), receipt: id }, "HEAD");
+  }
+  const calls: string[] = [];
+  const check = (red = "") => integ.checkOrders(p.rec, (x: any) => dir(x.repo), {
+    install: async () => {}, runCheck: async (_: string, cmd: string) => { calls.push(cmd); return { exitCode: cmd === red ? 1 : 0 }; },
+  }, (x: any) => rg.checkInputs(p.rec, x, head));
+  await check();
+  rg.writeProgram(p.path, p.rec);
+  p = rg.readProgram(dir("api"), goal);
+  const recover = () => rg.recoverProgram(dir("api"), p, "HEAD", (x: any) => ({ repoDir: dir(x.repo), target: "HEAD" }));
+  const recovered = recover();
+  chk("restart keeps both parallel results and the unfinished client run", recovered.done.join() === "api,docs" && recovered.inFlight[0]?.run_id === "web");
+  rg.finishPart(dir("web"), p, "web", { run_id: "web", verdict: "VERIFIED", rc: 0, head_sha: head("web"), receipt: "web" }, "HEAD");
+  await check();
+  chk("restart checks only the newly finished service", calls.join() === "api,docs,web", calls);
+  calls.length = 0;
+  writeFileSync(join(dir("api"), "change"), "new");
+  git(dir("api"), "add", "change"); git(dir("api"), "commit", "-qm", "changed contract");
+  const failed = await check("web");
+  chk("a changed dependency rechecks only itself and its consumer and blocks integration on failure",
+    calls.join() === "api,web" && failed.failed.has(p.rec.waves[0].parts.web), calls);
+  calls.length = 0;
+  await check(); await check();
+  chk("retry reuses passing branches exactly once", calls.join() === "web", calls);
+  calls.length = 0;
+  p.rec.calls[0].name = "quote-v2";
+  await check();
+  chk("a revised call rechecks only its consumer", calls.join() === "web", calls);
+  calls.length = 0;
+  p.rec.waves[0].parts.api.commands[0].cmd = "new-api";
+  await check();
+  chk("a revised check rechecks its downstream result", calls.join() === "new-api,web", calls);
+  calls.length = 0;
+  p.rec.waves[0].parts.web.lines = rg.addAcceptance(p, 1, [{ text: "quote today" }]);
+  await check();
+  calls.length = 0;
+  p.rec.acceptance[0].text = "quote tomorrow";
+  await check();
+  chk("revised goal words invalidate only the responsible service", calls.join() === "web", calls);
+  p.rec.waves[0].parts.api.result.head_sha = "0".repeat(40);
+  const lost = recover();
+  chk("a lost dependency removes the consumer from completed work", lost.lost.join() === "api,web" && lost.done.join() === "docs", lost);
+}
+// Impact is a read-only downstream preview, even when the configured order lists consumers first.
+{
+  const billing = join(T, "impact-billing");
+  mkdirSync(billing);
+  git(billing, "init", "-q", "-b", "main");
+  writeFileSync(join(billing, "CODEOWNERS"), "* @acme/billing\n");
+  git(billing, "add", "CODEOWNERS"); git(billing, "commit", "-qm", "billing owners");
+  const downstream = { repo: "acme/billing", path: billing, after: ["acme/web", "acme/api"] };
+  const entries = [downstream, repo("web"), repo("docs"), repo("api"), repo("missing")];
+  const run = (seed: string, repos: any[] = entries) => capture(() => cli.runWorkspaceCli(["impact", "shop", seed, "--json"], { shop: { repos } }));
+  const first = await run("acme/api"), report = JSON.parse(first.out);
+  chk("impact follows inferred and explicit consumers once, in dependency order", first.rc === 0 && report.advisory &&
+    report.affected.map((x: any) => x.repo + x.step).join() === "acme/api1,acme/web2,acme/billing3" &&
+    report.affected[1].reasons[0].basis === "manifest dependency" && report.affected[2].reasons.length === 2, report);
+  chk("impact names owners and reports missing checkouts without cloning", report.affected[2].owners[0].owner === "@acme/billing" &&
+    report.affected[2].head === git(billing, "rev-parse", "HEAD") && report.unconfirmed.includes("acme/missing") && !existsSync(repo("missing").path));
+  chk("impact excludes upstream services and unrelated members", JSON.parse((await run("acme/billing")).out).affected.length === 1);
+  writeFileSync(join(billing, "CODEOWNERS"), "* @acme/changed\n");
+  const dirty = JSON.parse((await run("acme/billing")).out);
+  chk("impact cannot pin a dirty checkout", dirty.unconfirmed.includes("acme/billing") && dirty.affected[0].head === null);
+  const cycle = await run("acme/api", [{ ...repo("api"), after: ["acme/web"] }, repo("web")]);
+  chk("impact refuses an inferred cycle and an unknown starting repository", cycle.rc === 1 && JSON.parse(cycle.out).error.includes("cycle") && (await run("acme/unknown")).rc === 2);
+}
+// AsyncAPI declarations are review leads only, including a sender's previous topic.
+{
+  const { symlinkSync, unlinkSync } = await import("node:fs");
+  const file = "asyncapi.json";
+  const contract = (action: string, address: string, ref = "#/channels/orders") => JSON.stringify({
+    asyncapi: "3.0.0", info: { title: "Orders", version: "1" }, channels: { orders: { address } },
+    operations: { cancellation: { action, channel: { $ref: ref } } },
+  });
+  const save = (dir: string, text: string) => {
+    writeFileSync(join(dir, file), text);
+    git(dir, "add", file); git(dir, "commit", "-qm", "contract");
+    return git(dir, "rev-parse", "HEAD").slice(0, 12);
+  };
+  const repos = ["checkout", "billing", "shipping", "other"].map(name => ({ repo: "shop/" + name, path: join(T, "event-" + name) }));
+  for (const e of repos) { mkdirSync(e.path); git(e.path, "init", "-q", "-b", "main"); }
+  const impact = async (seed: string) => JSON.parse((await capture(() => cli.runWorkspaceCli(["impact", "shop", seed, "--json"], { shop: { repos } }))).out);
+  save(repos[0]!.path, contract("send", "orders/created"));
+  save(repos[1]!.path, contract("receive", "orders/created"));
+  chk("slash-separated channel addresses include the receiver in review", (await impact("shop/checkout")).review.some((s: string) =>
+    s.includes("Event orders/created:") && s.includes("shop/billing@")));
+  const prior = save(repos[0]!.path, contract("send", "cancel.v1"));
+  for (const e of repos.slice(1, 3)) save(e.path, contract("receive", "cancel.v1"));
+  const other = repos[3]!.path;
+  save(other, contract("send", "cancel.v10"));
+  const inspect = () => { const o = lines(); cli.infer("shop", { shop: { repos } }, o.say); return o.text(); };
+  const current = await impact("shop/checkout");
+  chk("exact event addresses show both receivers without adding an execution step", current.affected.length === 1 && current.review.some((s: string) =>
+    s.includes("shop/billing@") && s.includes("shop/shipping@") && s.includes("asyncapi.json#/operations/cancellation") && !s.includes("shop/other@")), current);
+  chk("an unrelated topic has no impact on these receivers", !(await impact("shop/other")).review.length);
+  save(other, contract("send", "cancel.v1"));
+  const ambiguous = inspect();
+  chk("multiple senders stay advisory", ambiguous.includes("ambiguous senders") && !ambiguous.includes("after: [shop/"), ambiguous);
+  save(other, contract("send", "cancel.v1", "https://example.invalid/not-read.json"));
+  save(repos[0]!.path, contract("send", "cancel.v2"));
+  const renamed = inspect();
+  chk("a sender rename cites the old commit and leaves unmatched receivers visible", renamed.includes("shop/checkout@" + prior) &&
+    renamed.includes("now sends cancel.v2") && renamed.includes("no matching sender found") && !renamed.includes("example.invalid"), renamed);
+  const dirty = join(repos[0]!.path, file);
+  writeFileSync(dirty, contract("send", "cancel.v3"));
+  chk("a dirty sender is never attributed", !inspect().includes("shop/checkout@"));
+  save(other, contract("send", "cancel.v1").replace('"action":', '"action":"receive","action":'));
+  chk("a duplicate JSON key cannot supply a sender", !inspect().includes("shop/other@"));
+  unlinkSync(join(other, file)); symlinkSync(join(repos[1]!.path, file), join(other, file));
+  git(other, "add", file); git(other, "commit", "-qm", "linked contract");
+  chk("event discovery skips linked files", !inspect().includes("shop/other@"));
+}
 // A prior client setting is evidence to ask about a consumer. It never changes the ordering.
 {
   const { symlinkSync, unlinkSync } = await import("node:fs");
@@ -398,7 +616,6 @@ const git = (dir: string, ...a: string[]): string => { const r = Bun.spawnSync([
   const proof = { candidates: [{ id: "test.ts", reading: "old-test", author: "old", before: "assertion", standin: "not needed", after: "pass", statement: null, rests_on: null, kept_lines_ran: null }] };
   const composite = p.path.replace(/\.json$/, ".composite/composite.json");
   mkdirSync(join(composite, "..", "receipts"), { recursive: true });
-  const { createHash } = await import("node:crypto");
   const step = (name: string, head: string): object => {
     const part = name === "." ? "root" : "child", receipt = `receipts/${part}.json`, data = JSON.stringify({ verdict: "VERIFIED", head_sha: head, proof });
     writeFileSync(join(composite, "..", receipt), data);

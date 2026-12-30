@@ -563,9 +563,9 @@ res("enterprise: NetworkPolicy admits only this namespace and limits egress to D
 res("enterprise: Control Plane runs non-root with a read-only root filesystem and writable /tmp and /home/loki",
     [m for m, ok in (("readOnlyRoot", "readOnlyRootFilesystem: true" in dep), ("runAsNonRoot", "runAsNonRoot: true" in dep), ("drop ALL", "- ALL" in dep),
                      ("/tmp", "mountPath: /tmp" in dep), ("/home/loki", "mountPath: /home/loki\n" in dep)) if not ok])
-res("enterprise: resources and probes on /ready and /health",
+res("enterprise: resources and probes on /ready and /live",
     [m for m, ok in (("limits", "limits:" in dep), ("requests", "requests:" in dep), ("ready", re.search(r"readinessProbe:\n\s+httpGet:\n\s+path: /ready", dep)),
-                     ("health", re.search(r"livenessProbe:\n\s+httpGet:\n\s+path: /health", dep))) if not ok])
+                     ("live", re.search(r"livenessProbe:\n\s+httpGet:\n\s+path: /live", dep))) if not ok])
 tmpvol = re.search(r"- name: writable-0\n\s+emptyDir:\n\s+sizeLimit: \d+Gi\n", dep)
 res("enterprise: the /tmp emptyDir has a sizeLimit", [] if tmpvol and "mountPath: /tmp" in dep else ["no sizeLimit"])
 res("enterprise: no Kubernetes API token in the Control Plane pod and no Role",
@@ -620,7 +620,14 @@ ALLOW
     t="$(helm template rel "$H" --set persistence.controlDb.enabled=false --set persistence.auditLogs.enabled=false --set controlplane.replicas=2 2>&1)"; rc=$?
     if [ "$rc" -ne 0 ] && case "$t" in *"single writer"*) true ;; *) false ;; esac; then ok "persistence off and no audit volume with replicas=2 still refuses to render"; else bad "replicas=2 with persistence and the audit volume off rendered (rc=$rc)"; fi
     t="$(bash "$ROOT/deploy/helm/exercise.sh" --render 2>&1)"; rc=$?
-    if [ "$rc" -eq 0 ] && [ "$(grep -c '^PASS  render: ' <<< "$t")" = 2 ]; then ok "chart: two Hubs need the database Secret, and the manifest holds its name and no address"; else bad "exercise --render rc $rc: $(head -c 200 <<< "$t")"; fi
+    if [ "$rc" -eq 0 ] && [ "$(grep -c '^PASS  render: ' <<< "$t")" = 3 ]; then ok "chart: replicated Hub and PostgreSQL writer settings render"; else bad "exercise --render rc $rc: $(head -c 400 <<< "$t")"; fi
+    ha=("${E[@]}" -f "$H/values-enterprise-ha.yaml" --set controlplane.database.existingSecret=hub-db)
+    for setting in controlplane.replicas=1 controlplane.database.existingSecret=loki-control worker.enabled=true controlplane.tenancy=false \
+        'controlplane.extraEnv[0].name=LOKI_CONTROL_REQUIRE_POSTGRES' 'controlplane.extraEnv[0].name=LOKI_QUEUE' security.networkPolicy.egress=null; do
+        if helm template rel "$H" "${ha[@]}" --set "$setting" >/dev/null 2>&1; then bad "enterprise HA accepted $setting"; else ok "enterprise HA refused $setting"; fi
+    done
+    t="$(helm template rel "$H" --set controlplane.replicas=2 --set controlplane.database.existingSecret=hub-db --set worker.enabled=false 2>&1)"
+    [ "$(grep -c '^kind: PodDisruptionBudget$' <<< "$t")" = 1 ] && ok "multiple Hubs get a disruption budget without workers" || bad "missing or extra Hub budget"
     # Plant: drop (?i) or \s* from the config.controlDb test of autonomi.controlplane.preflight (the Hub trims the address and reads it in any case).
     r=""
     for u in postgres://u:DBPLANTED@h/d ' postgres://u:DBPLANTED@h/d' PostgreSQL://u:DBPLANTED@h/d; do
@@ -719,6 +726,11 @@ PY
     has "Hub chart: tenancy=true sets LOKI_TENANCY=1" "$t" $'- name: LOKI_TENANCY\n              value: "1"'
     t="$(helm template rel "$HC" --set controlToken.existingSecret=hub-token --set replicas=2 2>&1)"; rc=$?
     t2="$(helm template rel "$HC" --set controlToken.existingSecret=hub-token --set replicas=2 --set database.existingSecret=hub-db 2>&1)"
+    has "Hub chart: require PostgreSQL at runtime" "$t2" $'name: LOKI_CONTROL_REQUIRE_POSTGRES\n              value: "1"'
+    for setting in 'extraEnv[0].name=LOKI_CONTROL_DB' 'secretKeys[0]=LOKI_CONTROL_REQUIRE_POSTGRES'; do
+        t3="$(helm template rel "$HC" --set controlToken.existingSecret=hub-token --set "$setting" 2>&1)"; rc3=$?
+        [ "$rc3" -ne 0 ] && grep -q 'Hub manages its store' <<< "$t3" && ok "Hub refused $setting" || bad "Hub accepted or misreported $setting"
+    done
     [ "$rc" -ne 0 ] && grep -q "needs a Postgres store" <<< "$t" && grep -q "type: RollingUpdate" <<< "$t2" && grep -q "name: hub-db" <<< "$t2" && ! grep -qE "/data/control.db|claimName" <<< "$t2" \
         && ok "Hub chart: two replicas need the Postgres store, which comes from a Secret, and mount no claim that one node holds" || bad "Hub chart: replicas=2 without a database rc $rc: $(head -c 200 <<< "$t")"
 else
@@ -1008,6 +1020,35 @@ for (const [air, base] of [["true", ""], ["true", "https://gw.site.test/"], ["",
 await readTracker("linear:TEAM", globalThis.fetch, { LINEAR_API_KEY: "k", LOKI_LINEAR_URL: "https://linear.site.test/graphql" }).catch(() => {});
 console.log(tried.join(" "));' 2>&1)"
     [ "$mc" = "| gw.site.test | api.anthropic.com | linear.site.test" ] && ok "a site's own model and Linear addresses are the ones asked, and the model check asks nobody outside under LOKI_AIRGAP=true" || bad "own addresses: $mc"
+    if mc_check="$(cd "$ROOT/loki-ts" && HOME="$T/home" LOKI_AIRGAP=true LOKI_MODEL_CATALOG="$T/doctor-catalog.json" bun --no-install --no-env-file -e '
+import assert from "node:assert/strict";
+globalThis.fetch = async () => { throw new Error("unexpected fetch"); };
+const { checkModelCapabilities, parseModelCapabilities } = await import("./src/commands/doctor.ts");
+const env = { LOKI_MODEL_CATALOG: process.env.LOKI_MODEL_CATALOG, ANTHROPIC_API_KEY: "stub-only" };
+const catalog = models => Bun.write(env.LOKI_MODEL_CATALOG, JSON.stringify({ providers: { claude: { models } } }));
+const check = retrieve => checkModelCapabilities(env, retrieve);
+const match = { effort: ["low"], thinking: ["adaptive"] };
+await catalog(["a", "b"].map(id => ({ id, effort: { levels: ["low"] }, thinking: { types: ["adaptive"] } })));
+const offline = await check(async id => { if (id === "a") throw new Error("offline"); return null; });
+assert.equal(offline.status, "warn");
+assert.match(offline.detail, /Compared 0 of 2 models.*unavailable for 2/);
+const partial = await check(async id => id === "a" ? match : null);
+assert.equal(partial.status, "warn");
+assert.match(partial.detail, /Compared 1 of 2 models.*unavailable for 1/);
+const mixed = await check(async id => id === "a" ? { ...match, effort: ["high"] } : null);
+assert.equal(mixed.status, "warn");
+assert.match(mixed.detail, /unavailable for 1.*mismatch on 1/);
+assert.deepEqual(mixed.mismatches.map(m => m.id), ["a"]);
+assert.equal((await check(async () => match)).status, "pass");
+assert.equal(parseModelCapabilities({ capabilities: {} }), null);
+assert.deepEqual(parseModelCapabilities({ capabilities: { effort: { supported: false }, thinking: { supported: false } } }), { effort: [], thinking: [] });
+await catalog([]);
+assert.equal((await check(async () => match)).status, "warn");
+' 2>&1)"; then
+        ok "doctor reports missing and partial model comparisons, retains mismatches and passes only complete matches"
+    else
+        bad "doctor model comparisons: $mc_check"
+    fi
     [ "$fs" = 'false true false
 false true false
 tried=

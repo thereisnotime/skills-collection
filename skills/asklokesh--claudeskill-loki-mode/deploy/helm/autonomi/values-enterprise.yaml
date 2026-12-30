@@ -11,17 +11,18 @@
 #     --set secrets.existingSecret=loki-control
 #
 # WHAT THIS IS, PLAINLY
-#   - Version 1 bound: ONE SQLite Control Plane per organisation, persistence
+#   - Default: one SQLite Control Plane per organisation, persistence
 #     on. SQLite is single-writer: the store is one file on one volume, written
 #     by one process. controlplane.replicas is therefore 1 and the rollout
 #     strategy is Recreate (the old pod stops before the new one mounts the
-#     volume). A render with replicas above 1 fails with a message.
+#     volume). Multiple replicas require an external PostgreSQL writer.
 #   - That guard is at render time only. `kubectl scale --replicas=2` (or an
 #     autoscaler) is not prevented by the chart. The runtime guard is the
 #     volume's access mode, ReadWriteOncePod (below), where the cluster supports
 #     it; with ReadWriteOnce two pods on the same node can still mount the store.
 #     The store has no lock of its own that spans machines.
-#   - Not built: a server database, high availability, OIDC sign-in, SCIM.
+#   - For a separate replicated Hub installation use values-enterprise-ha.yaml
+#     on top of this profile. It does not provision or migrate the database.
 #   - This profile has been rendered and linted (helm lint, helm template, the
 #     legs in tests/min/docker-and-zip-sources.sh). It has NOT been installed on
 #     a real cluster. The read-only root filesystem is derived from the paths
@@ -97,9 +98,8 @@ controlplane:
       cpu: "1"
       memory: 1Gi
 
-  # The real health routes of the Control Plane (packages/control-plane/src/server/app.ts):
-  # /ready runs `select 1` against the store and answers 503 when it cannot;
-  # /health answers while the process is up. Both are outside /v1, so no token.
+  # /ready checks the configured store, including writer readiness on Postgres.
+  # /live checks the process without querying the store. Neither needs a token.
   probes:
     readiness:
       path: /ready
@@ -109,7 +109,7 @@ controlplane:
       timeoutSeconds: 5
       failureThreshold: 3
     liveness:
-      path: /health
+      path: /live
       port: ""
       initialDelaySeconds: 15
       periodSeconds: 20

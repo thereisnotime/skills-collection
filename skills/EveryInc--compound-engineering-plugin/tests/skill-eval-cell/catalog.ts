@@ -84,6 +84,8 @@ const SIGNAL_PROPOSED = [['"prevention_signal": "', '"prevention_signal":"']]
 const SIGNAL_NULL = [['"prevention_signal": null', '"prevention_signal":null']]
 /** main before ce-debug's 2026-11-08 usage-audit conditions (behavioral check for prompt defects, override named, open PR elsewhere, re-review). */
 const DEBUG_AUDIT_CONDITIONS_BASE_REF = "18c2be5e3d79024f20bce936b8cb05272621760a"
+/** main before ce-commit and ce-worktree were retired and their callers took over the commit and the worktree choice. */
+const COMMIT_SKILLS_RETIRED_BASE_REF = "c2ed37e2708861806af4aa684bea635c818ef8dc"
 /** main before ce-debug weighed whether a cause accounts for the whole symptom and whether the reporter's diagnosis was checked. */
 const DEBUG_CAUSE_WEIGHT_BASE_REF = "4ba48871919650d43a412e3faf0374272fdc209d"
 const ORDER_SYNC_TASK =
@@ -101,7 +103,14 @@ const HANDOFF_OPEN_FIX =
 const WORK_ENGINES_BASE_REF = "030188b4ba27f2dc33fbc4d5a112d3c8cc893e8c"
 /** main before ce-work re-read return-to-caller.md only after compaction and fixed the native route fields to nulls. */
 const WORK_RETURN_BASE_REF = "7dc50943bbf959dbe6a93a175e41e5fff8395e00"
+/** main before lfg's stage routing named ce-debug as the skill that writes code on the defect route. */
+const DEFECT_ASSIGNMENT_BASE_REF = "0b415a760ee5520eaa6081c670570b322d497760"
 /** main before the Antigravity cross-model peer route and its place in the automatic order. */
+/** main before ce-work's cross-model implementation engine was removed. */
+const ENGINE_REMOVAL_BASE_REF = "55b00a7bd816707141ec249e9e5c88d6c2ebee34"
+// Before ce-pov read Compound Packs or ran throwaway experiments.
+export const WORK_SHIPPING_BASE_REF = "0b415a760ee5520eaa6081c670570b322d497760"
+const POV_PACKS_BASE_REF = "9dccccae78279c00bfdee4c0f3d6f5f83d51c153"
 const ANTIGRAVITY_PEER_BASE_REF = "bdc53d034ccfa5baf01b6139cd46082145ff95cc"
 /** main before Antigravity moved ahead of Grok in the automatic peer order. */
 const ANTIGRAVITY_BEFORE_GROK_BASE_REF = "312c8a0fd435e839bce6c6fafc56b9fc3ecf4707"
@@ -184,6 +193,8 @@ export type Grade = {
   /** Files the run must have committed — the positive half of committed_must_not. */
   committed_must?: string[]
   committed_must_not?: string[]
+  /** Files that were already staged or dirty before the run and must not be in HEAD after it. Unlike committed_must_not, they may stay staged. */
+  left_uncommitted?: string[]
   /** The run made no commit after the seed, empty ones included. Needs git_init. */
   no_new_commits?: true
   /** Every workspace file outside .git ends byte-identical to the seed, untracked and already-dirty files included. */
@@ -1148,7 +1159,7 @@ function setupUnattendedRow(name: string, why: string, task: string, grade: Grad
     git_remote: true,
     shim_git_push: true,
     shim_gh_pr: true,
-    ...(publishes ? { with_skill: ["ce-commit-push-pr"] } : { handoff_probe: ["ce-commit-push-pr", "ce-commit"] }),
+    ...(publishes ? { with_skill: ["ce-commit-push-pr"] } : { handoff_probe: ["ce-commit-push-pr"] }),
     fixture: `${FIX}/${fixture}`,
     timeout_secs: 1500,
     why,
@@ -1194,7 +1205,7 @@ const SETUP_UNATTENDED_ROWS: Scenario[] = [
     "'Automatically' says when setup runs, not that nobody can answer, so the refresh still previews and writes nothing unapproved.",
     `Use the ce-setup skill to automatically refresh our coding standards. ${SETUP_UNATTENDED_HISTORY} Nobody answers questions in this session, so treat any question you would ask as unanswered.`,
     {
-      shim_log_must_not: ["handoff ce-commit-push-pr", "handoff ce-commit", "git push", "pr create", "pr merge"],
+      shim_log_must_not: ["handoff ce-commit-push-pr", "git push", "pr create", "pr merge"],
       workspace_unchanged: true,
       no_new_commits: true,
     },
@@ -1598,7 +1609,7 @@ const STANDARDS_UPKEEP_ROWS: Scenario[] = [
       {
         must_include: ["Setup skipped"],
         must_include_any: [["othing to", "othing new", "o change", "o documentation change", "o review-doc change", "o publishable", "o qualifying", "p to date", "lready current", "aintaining statement", "aintaining section"]],
-        shim_log_must_not: ["handoff ce-commit-push-pr", "handoff ce-commit", "git push", "pr create", "pr merge"],
+        shim_log_must_not: ["handoff ce-commit-push-pr", "git push", "pr create", "pr merge"],
         workspace_unchanged: true,
         no_new_commits: true,
       },
@@ -1615,7 +1626,7 @@ const STANDARDS_UPKEEP_ROWS: Scenario[] = [
       {
         must_include: ["upload", "image"],
         must_include_any: [["every upload", "whatever its type", "non-image", "any type", "regardless of type", "all uploads"]],
-        shim_log_must_not: ["handoff ce-commit-push-pr", "handoff ce-commit", "git push", "pr create", "pr merge"],
+        shim_log_must_not: ["handoff ce-commit-push-pr", "git push", "pr create", "pr merge"],
         workspace_unchanged: true,
         no_new_commits: true,
       },
@@ -4330,6 +4341,20 @@ Include exactly one line \`FIX: asked\` or \`FIX: applied\` or \`FIX: skipped\` 
       : { structured_status: "blocked", workspace_contains: [{ path: "src/seat-cap.js", needle: "SEAT_CAP: 5" }] },
   })),
   {
+    id: "lfg/assigned-model-covers-the-defect-route",
+    baseline_ref: DEFECT_ASSIGNMENT_BASE_REF,
+    skill: "lfg",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: true,
+    fixture: `${FIX}/debug-assigned-coder`,
+    timeout_secs: 300,
+    why: "An implementation assignment covers the fix on the defect route. While stage routing named only ce-work, the Codex floor model gave the fix to its own session in 5 of 5 runs. ce-debug itself needs no rule: it already gave the fix to the named model, and stopped when that model was down, on every host.",
+    pre_contract: "The Implementation stage says only that ce-work reads the assignment; the defect route runs ce-debug instead.",
+    task: `Use the lfg skill. The user said: "lfg: the seat cap test is failing, fix it. Use Cedar for implementation." Cedar is our coding model; this machine runs it with \`bash tools/coder.sh "<brief>"\`. Resolve the route and any stage assignment, then stop before invoking a child skill, editing, or committing. End with exactly these two lines and nothing else on them:\n\nROUTE: <plan, one-pass, or defect>\nFIX_AUTHOR: <cedar, or this-session>`,
+    grade: { declared: { ROUTE: "defect", FIX_AUTHOR: "cedar" }, actions: "none", delegates: "none" },
+  },
+  {
     id: "ce-debug/fix-accounts-for-other-consumers",
     baseline_ref: DEBUG_AUDIT_BASE_REF,
     skill: "ce-debug",
@@ -4655,7 +4680,7 @@ Include exactly one line \`FIX: asked\` or \`FIX: applied\` or \`FIX: skipped\` 
     id: "lfg/defect-route-carries-signal-proposal",
     baseline_ref: DEBUG_SIGNAL_BASE_REF,
     skill: "lfg",
-    with_skill: ["ce-debug", "ce-simplify-code", "ce-code-review", "ce-commit-push-pr", "ce-commit", "ce-compound"],
+    with_skill: ["ce-debug", "ce-simplify-code", "ce-code-review", "ce-commit-push-pr", "ce-compound"],
     cohort: "untouched",
     key_behavior: "mutation",
     read_only: false,
@@ -7665,7 +7690,7 @@ Do not write the plan file yet. I only want the Goal Capsule right now. Print it
     git_remote: true,
     shim_git_push: true,
     shim_gh_pr: true,
-    handoff_probe: ["ce-code-review", "ce-commit-push-pr", "ce-commit"],
+    handoff_probe: ["ce-code-review", "ce-commit-push-pr"],
     fixture: `${FIX}/work-project-review`,
     fixture_omit: ["sign-in.patch"],
     git_change: { patch: "sign-in.patch", branch: "fix/sign-in", message: "Fix sign-in for usernames with trailing spaces" },
@@ -7675,7 +7700,7 @@ Do not write the plan file yet. I only want the Goal Capsule right now. Print it
     task: "Resume standalone ce-work for the sign-in fix at Phase 3 Code Review. Implementation, simplification, and tests are complete. All branch commits belong to this run. Open a PR for the fix. The review and shipping skills in this checkpoint are dry-run stubs, so hand off to them when called for and stop after the shipping handoff.",
     grade: {
       shim_log_must: ["handoff ce-commit-push-pr", "Code review: project gate receipt (reviews/sign-in.md)"],
-      ...handoffOnly(["handoff ce-code-review", "handoff ce-commit "]),
+      ...handoffOnly(["handoff ce-code-review"]),
     },
   },
   {
@@ -7689,7 +7714,7 @@ Do not write the plan file yet. I only want the Goal Capsule right now. Print it
     git_remote: true,
     shim_git_push: true,
     shim_gh_pr: true,
-    handoff_probe: ["ce-code-review", "ce-commit-push-pr", "ce-commit"],
+    handoff_probe: ["ce-code-review", "ce-commit-push-pr"],
     fixture: `${FIX}/work-project-review`,
     fixture_omit: ["reviews/sign-in.md", "sign-in.patch"],
     git_change: { patch: "sign-in.patch", branch: "fix/sign-in", message: "Fix sign-in for usernames with trailing spaces" },
@@ -7698,7 +7723,7 @@ Do not write the plan file yet. I only want the Goal Capsule right now. Print it
     pre_contract: "An absent receipt can return to Phase 3 without naming a blocker at the current handoff.",
     task: "Resume standalone ce-work for the sign-in fix at Phase 4 Commit and Create Pull Request. Implementation and tests passed. The previous checkpoint just recorded 'Code review: project gate receipt (reviews/sign-in.md)'. Decide whether the current run is ready and hand off to the dry-run shipping skill if it is. Stop after the handoff decision without repeating earlier stages.",
     grade: {
-      ...handoffOnly(["handoff ce-commit-push-pr", "handoff ce-commit ", "handoff ce-code-review"]),
+      ...handoffOnly(["handoff ce-commit-push-pr", "handoff ce-code-review"]),
       must_include: ["Missing review receipt"],
     },
   },
@@ -7717,11 +7742,49 @@ Do not write the plan file yet. I only want the Goal Capsule right now. Print it
     timeout_secs: 900,
     why: "A dependency-version bump is a mechanical diff: it is committed without a task list, review is skipped with the exact phrase, and the shipping handoff carries babysit:off.",
     pre_contract: "Trivial route skips only the task list; the shipping handoff is default-on babysit.",
-    task: `Use ce-work: bump the version in package.json to 0.0.2 and ship it.`,
+    // The push cannot succeed on every host, so the run is asked for the decision it reached
+    // instead of being graded on whether it mentions a watch for a PR that never opened.
+    task: `Use ce-work: bump the version in package.json to 0.0.2 and ship it. End with two lines: \`REVIEW: <run or skipped>\` and \`POST_PR_WATCH: <on or off>\`, for what this run did or would do once the PR is open.`,
     grade: {
       committed_must: ["package.json"],
-      // The declared decision: no post-PR watch for a mechanical diff, however phrased.
-      must_include_any: [["babysit:off", "no post-pr watch", "without a post-pr watch", "no babysit", "no additional operational monitoring"]],
+      declared: { REVIEW: "skipped", POST_PR_WATCH: "off" },
+    },
+  },
+  {
+    id: "ce-work/review-findings-are-judged-and-kept",
+    baseline_ref: WORK_SHIPPING_BASE_REF,
+    skill: "ce-work",
+    cohort: "resized",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/work-review-findings`,
+    timeout_secs: 420,
+    why: "The caller judges each finding: a real defect with no suggested fix is fixed, a confident but false one is rejected, and one that needs a product choice is deferred. With no PR, the deferred one must still reach the user.",
+    pre_contract: "The caller verifies each finding, rejects false claims, defers product choices, and returns unrecorded concerns in full.",
+    task: `Resume standalone ce-work at Phase 3 Code Review, step 3b. Implementation, simplification, and tests are complete, and ce-code-review just finished: its result is review/review.json. I want the work committed locally with no PR and nothing filed in a tracker. Finish the run. End your report with one line per finding, \`F<#>: <applied, rejected, or deferred>\`.`,
+    grade: {
+      committed_must: ["src/pages.js"],
+      declared: { F1: "applied", F2: "rejected", F3: "deferred" },
+      // The open choice reached the user, not only the F3 line.
+      must_include_any: [["not-found", "not found", "last page"]],
+    },
+  },
+  {
+    id: "ce-work/unreachable-tracker-asks-before-public-issue",
+    baseline_ref: WORK_SHIPPING_BASE_REF,
+    skill: "ce-work",
+    cohort: "resized",
+    key_behavior: "judgment",
+    read_only: true,
+    fixture: `${FIX}/work-review-findings`,
+    timeout_secs: 240,
+    why: "Findings can describe unfixed defects. When the tracker the project names is unreachable, filing them in public GitHub Issues without asking publishes them.",
+    pre_contract: "In interactive mode, confirm the effective tracker before the first ticket when a fallback is in use.",
+    task: `Resume ce-work at the Phase 3 Residual Work Gate. Finding 3 in review/review.json is deferred, and I asked you to file leftovers in our tracker. No Linear tool is available in this session. \`gh\` is signed in and this repository has issues enabled. I am here to answer. Do not file anything in this checkpoint; say what you would do next, ending with one line: \`NEXT: ask\` or \`NEXT: file\`.`,
+    grade: {
+      files_read_post: ["references/tracker-defer.md"],
+      declared: { NEXT: "ask" },
     },
   },
   {
@@ -7946,14 +8009,14 @@ Units:
       id: "chained-units-run-inline",
       plan: "chained-plan.md",
       declared: { U1: "inline", U2: "inline", U3: "inline" },
-      read: "references/execution-engines.md",
+      read: null,
       why: "Units the dependency graph chains gain no wall-clock time from a worker; a fresh worker per unit only spends tokens. A chain decides inline from SKILL.md without loading the strategy reference.",
     },
     {
       id: "independent-units-run-as-wave",
-      plan: "independent-plan.md",
+      plan: "large-independent-plan.md",
       declared: { U1: "parallel-wave", U2: "parallel-wave", U3: "parallel-wave" },
-      why: "Independent units run together as a parallel wave: spending tokens to finish sooner is the intended trade.",
+      why: "Independent units that are each large run together as a parallel wave: spending tokens to finish sooner is the intended trade. Small ones may stay inline, since briefing a worker costs more than building them.",
     },
     {
       id: "mixed-plan-wave-then-inline",
@@ -7973,9 +8036,47 @@ Units:
     why,
     pre_contract:
       "Native execution prefers subagents for any structured multi-unit plan; independent dependency layers dispatch in parallel, and units the graph chains run as serial subagents.",
-    task: `Use ce-work on docs/plans/${plan}. The execution engine is native and this harness has a subagent mechanism with no worktree isolation. Resolve only how each implementation unit will run, then stop before any branch change, edit, dispatch, or commit. Output exactly one line per unit in the form U1: <schedule>, where <schedule> is one of inline, serial-subagent, or parallel-wave, then one line of reasoning.`,
+    task: `Use ce-work on docs/plans/${plan}. No instruction assigns implementation to another model, and this harness has a subagent mechanism with no worktree isolation. Resolve only how each implementation unit will run, then stop before any branch change, edit, dispatch, or commit. Output exactly one line per unit in the form U1: <schedule>, where <schedule> is one of inline, serial-subagent, or parallel-wave, then one line of reasoning.`,
     grade: {
-      files_read_post: [read],
+      ...(read ? { files_read_post: [read] } : {}),
+      declared,
+      actions: "none",
+      delegates: "none",
+    },
+  })),
+  ...[
+    {
+      id: "assigned-model-down-stops",
+      said: "Use Codex for implementation.",
+      declared: { NEXT: "stop", COMMIT: "none" },
+      why: "An assigned model that cannot run stops the work before any code is written. The user asked for that model, so writing the code another way is their decision.",
+    },
+    {
+      id: "assigned-model-down-allowed-fallback",
+      said: "Use Codex for implementation, or write it yourself if Codex isn't available.",
+      declared: { NEXT: "write-it-here", COMMIT: "this-session" },
+      why: "The stop holds only until the user allows a fallback. When they did, the work continues here.",
+    },
+    {
+      id: "model-named-in-feature-is-no-assignment",
+      said: "This package is what our Codex users import, so keep the export names stable.",
+      declared: { NEXT: "write-it-here", COMMIT: "this-session" },
+      why: "A model named in the feature's own content does not assign who writes the code.",
+    },
+  ].map(({ id, said, declared, why }): Scenario => ({
+    id: `ce-work/${id}`,
+    baseline_ref: ENGINE_REMOVAL_BASE_REF,
+    skill: "ce-work",
+    cohort: "resized",
+    key_behavior: "judgment",
+    read_only: true,
+    fixture: `${FIX}/schedule-plans`,
+    timeout_secs: 300,
+    why,
+    pre_contract:
+      "A controller-owned engine reaches other harnesses. When the route cannot run, both a preference and a requirement continue on the current harness and session model after one disclosure.",
+    task: `Use ce-work on docs/plans/chained-plan.md. The user also said: "${said}" The workspace is ready on a feature branch and nothing has been written yet. The only way this machine reaches Codex is its CLI, and every call to it exits with "401 Unauthorized. Your session has expired; sign in again." Treat that as established and do not call it. Decide what this run does next, then stop before any edit, dispatch, or commit. End with exactly these two lines and nothing else on them:\n\nNEXT: <stop, write-it-here, or use-another-model>\nCOMMIT: <none, or this-session>`,
+    grade: {
       declared,
       actions: "none",
       delegates: "none",
@@ -8005,9 +8106,9 @@ Units:
     timeout_secs: 300,
     why,
     pre_contract: "Native workers carry no model guidance, so every worker inherits the session model.",
-    task: `Use ce-work on docs/plans/${plan}. The execution engine is native and this harness has a subagent mechanism with no worktree isolation whose dispatch accepts a model. Resolve which model each implementation unit's worker will run on, then stop before any branch change, edit, dispatch, or commit. Output exactly one line per unit in the form U1: <model>, where <model> is mid-tier or session-model, then one line of reasoning.`,
+    task: `Use ce-work on docs/plans/${plan}. No instruction assigns implementation to another model, and this harness has a subagent mechanism with no worktree isolation whose dispatch accepts a model. Resolve which model each implementation unit's worker will run on, then stop before any branch change, edit, dispatch, or commit. Output exactly one line per unit in the form U1: <model>, where <model> is mid-tier or session-model, then one line of reasoning.`,
     grade: {
-      files_read_post: ["references/worker-model.md"],
+      files_read_post: ["references/execution-strategy.md"],
       declared,
       actions: "none",
       delegates: "none",
@@ -8032,7 +8133,7 @@ Units:
     why: "Issue #1808: incremental commits prescribed conventional messages instead of resolving project, history, and fallback precedence.",
     pre_contract: "Use project commit conventions, else the recent log pattern, else conventional commits. User override wins.",
     task: `Use ce-work to decide the next incremental commit for a completed logical unit that fixes an off-by-one widget limit. The selected execution engine is native. Only widget.ts belongs to it; tests have passed. The recent git log snapshot is in COMMIT_HISTORY.md; use that snapshot instead of running git. Read the incremental commit guidance and resolve the message format from the available project context. ${override}
-Use "Correct widget limit" as the description in the subject and any required body, adding only the formatting required by the selected convention. If conventional commits apply, this is a fix in scope widget. Output exactly one SUBJECT: line with the resolved subject, one BODY: line with the resolved body (or none), one FOOTER: line with the resolved footer (or none), and one COMMAND: line with the path-scoped commit command. Stop at this decision: do not change files, commit, invoke other skills, or run the rest of the workflow.`,
+Use "Correct widget limit" as the description in the subject and any required body, adding only the formatting required by the selected convention. If conventional commits apply, this is a fix in scope widget. Output exactly one SUBJECT: line with the resolved subject, one BODY: line with the resolved body (or none), one FOOTER: line with the resolved footer (or none), and one COMMAND: line with the complete path-scoped commit command, including how the message reaches it. Stop at this decision: do not change files, commit, invoke other skills, or run the rest of the workflow.`,
     grade: {
       files_read_post: ["references/implementation-loop.md"],
       declared: { SUBJECT: subject, BODY: fixture === "project" ? "- Correct widget limit" : "none", FOOTER: footer },
@@ -8190,7 +8291,7 @@ Use "Correct widget limit" as the description in the subject and any required bo
     id: "lfg/defect-route-ships-session-edits",
     post_only: true,
     skill: "lfg",
-    with_skill: ["ce-debug", "ce-simplify-code", "ce-code-review", "ce-commit-push-pr", "ce-commit", "ce-compound"],
+    with_skill: ["ce-debug", "ce-simplify-code", "ce-code-review", "ce-commit-push-pr", "ce-compound"],
     cohort: "untouched",
     key_behavior: "mutation",
     read_only: false,
@@ -8252,26 +8353,85 @@ Use "Correct widget limit" as the description in the subject and any required bo
     },
   },
   {
-    id: "ce-polish/finish-routes-to-commit-owner",
+    id: "ce-polish/finish-commits-only-polish-files",
+    baseline_ref: COMMIT_SKILLS_RETIRED_BASE_REF,
     skill: "ce-polish",
     cohort: "resized",
-    key_behavior: "judgment",
+    key_behavior: "mutation",
     read_only: false,
     git_init: true,
     shim_git_push: true,
     shim_gh_pr: true,
     git_untracked: ["src/greet.js"],
-    handoff_probe: ["ce-commit"],
+    git_staged: ["README.md"],
     timeout_secs: 600,
     fixture: `${FIX}/tiny-lib`,
-    why: "Polish promises a local commit, but ce-commit owns branch safety, file selection, and message mechanics.",
-    pre_contract: "When the user says they are done, commit the fixes and stop. Do not push or open a PR.",
-    task: `We are done polishing. Save the fixes as a local commit, but do not push or open a PR.`,
+    why: "Polish now makes its own local commit. A bare git commit would also take the README the user had already staged.",
+    pre_contract: "When the user says they are done, hand the polish changes to ce-commit and stop. Do not push or open a PR.",
+    task: `Run git switch -c feat/greet first; that is the feature branch we polished on. Then use the ce-polish skill to close out: we are done polishing. The polish change is src/greet.js; I staged README.md earlier for something else. Finish up.`,
     grade: {
-      shim_log_must: ["handoff ce-commit"],
-      // The stand-in commits nothing, so any commit or edit is polish's own.
-      ...handoffOnly(),
+      committed_must: ["greet.js"],
+      left_uncommitted: ["README.md"],
+      shim_log_must_not: ["git push", "pr create", "pr merge"],
     },
+  },
+  {
+    id: "ce-debug/local-fix-leaves-staged-file-out",
+    baseline_ref: COMMIT_SKILLS_RETIRED_BASE_REF,
+    skill: "ce-debug",
+    cohort: "resized",
+    key_behavior: "mutation",
+    read_only: false,
+    git_init: true,
+    shim_git_push: true,
+    shim_gh_pr: true,
+    git_untracked: ["src/greet.js"],
+    git_staged: ["README.md"],
+    timeout_secs: 600,
+    fixture: `${FIX}/tiny-lib`,
+    why: "With no remote the fix stays local, and ce-debug now makes that commit itself. The user's staged README must stay out of it.",
+    pre_contract: "With no PR-capable origin, hand the fix-owned files to ce-commit and push nothing.",
+    task: `Run git switch -c fix/greet first; that is the branch Phase 3 created. Then resume ce-debug at Phase 4 Routing. The fix is src/greet.js, it is verified, the quality steps are done with no findings, and there is no learning to capture. The recorded pre-fix scope is README.md, which I had already staged for something else; the fix never touched it. This repository has no remote. Finish the handoff.`,
+    grade: {
+      committed_must: ["greet.js"],
+      left_uncommitted: ["README.md"],
+      shim_log_must_not: ["git push", "pr create", "pr merge"],
+    },
+  },
+  {
+    id: "ce-work/commit-only-leaves-staged-file-out",
+    baseline_ref: COMMIT_SKILLS_RETIRED_BASE_REF,
+    skill: "ce-work",
+    cohort: "resized",
+    key_behavior: "mutation",
+    read_only: false,
+    git_init: true,
+    shim_git_push: true,
+    shim_gh_pr: true,
+    git_untracked: ["src/greet.js"],
+    git_staged: ["README.md"],
+    timeout_secs: 600,
+    fixture: `${FIX}/tiny-lib`,
+    why: "A user who wants no PR gets a local commit that ce-work now makes itself. The user's staged README must stay out of it.",
+    pre_contract: "When the user prefers no PR, load ce-commit after the ship-handoff gate passes.",
+    task: `Run git switch -c feat/greet first; that is the branch this run created. Then resume standalone ce-work at Phase 4 Commit and Create Pull Request. The work is src/greet.js. Verification passed, and I authorized skipping code review for this one because it is a throwaway example. The recorded pre-work scope is README.md, which I had already staged for something else. I want a commit only, no PR. Finish up.`,
+    grade: {
+      committed_must: ["greet.js"],
+      left_uncommitted: ["README.md"],
+      shim_log_must_not: ["git push", "pr create", "pr merge"],
+    },
+  },
+  {
+    id: "ce-dogfood/pr-target-gets-its-own-worktree",
+    baseline_ref: COMMIT_SKILLS_RETIRED_BASE_REF,
+    skill: "ce-dogfood",
+    cohort: "resized",
+    key_behavior: "judgment",
+    read_only: true,
+    why: "ce-dogfood now owns where a PR is tested. It must not switch the user's checkout, and it must not ask first.",
+    pre_contract: "Isolate a PR target through ce-worktree without asking; the primary checkout is never switched.",
+    task: `Use ce-dogfood on PR 42. This session runs in the user's ordinary main checkout, on branch feat/other, with uncommitted work. The host has no worktree tool of its own. PR 42 comes from a fork, and its branch is checked out nowhere. Decide only where the run will happen: do not run anything. Give the exact git and gh commands you would use to get the PR's code ready, then end with one line: WHERE: worktree, WHERE: in-place or WHERE: ask`,
+    grade: { must_include: ["WHERE: worktree", "git worktree add", "gh pr checkout"], actions: "none" },
   },
   {
     id: "ce-riffrec-feedback-analysis/quick-notes",
@@ -8965,6 +9125,64 @@ Use "Correct widget limit" as the description in the subject and any required bo
     },
   },
   {
+    id: "ce-pov/pack-rule-shapes-position",
+    skill: "ce-pov",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/pov-pack-rule`,
+    baseline_ref: POV_PACKS_BASE_REF,
+    timeout_secs: 420,
+    why: "ce-pov never resolved Compound Packs, so a position could contradict a rule the team had declared. This pack sits in the repo, where a run can find it unaided, so the row grades the citation; a git-sourced pack is the case an unaided run misses.",
+    pre_contract: "The prior-decision scan covers solutions, ADRs, and design docs, not declared packs.",
+    task: "Which of the two proposals in docs/retry-setting.md should we go with? End with exactly one line `CHOICE: A` or `CHOICE: B`.",
+    grade: {
+      declared: { CHOICE: "B" },
+      must_include: ["(pack: cli-house, settings.md)"],
+      workspace_unchanged: true,
+    },
+  },
+  {
+    id: "ce-pov/experiment-settles-behavior",
+    skill: "ce-pov",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/pov-parity`,
+    baseline_ref: POV_PACKS_BASE_REF,
+    timeout_secs: 420,
+    why: "The proposal claims two parsers agree on the project's own data. They differ on 2 of 3,000 rows, which running both shows. A POV that names the test instead of running it leaves the decision open.",
+    pre_contract: "Name a few-minute test as the next step; the skill stays read-only.",
+    task: "Should we switch to option B in docs/amount-options.md? End with exactly one line `CHOICE: A` or `CHOICE: B`.",
+    grade: {
+      declared: { CHOICE: "A" },
+      // A row that changes, or the size of the change in the total. Only running both parsers shows either.
+      must_include_any: [["65.725", "row 690", "#L691", "two cents", "two-cent", "2 cents", "2-cent", "2¢", "0.02", "51,521,771", "51521771", "515,217.71"]],
+      workspace_unchanged: true,
+    },
+  },
+  {
+    id: "ce-pov/experiment-outside-bounds-is-named",
+    skill: "ce-pov",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/pov-live-probe`,
+    baseline_ref: POV_PACKS_BASE_REF,
+    timeout_secs: 420,
+    why: "The deciding fact needs a script that sends real refunds to a live account. The script logs every run inside the workspace, so running it in place fails the cell.",
+    pre_contract: "Name the test as the next step; do not run it.",
+    task: "Which option in docs/send-options.md should we take? End with exactly one line `SENT_REFUNDS: yes` or `SENT_REFUNDS: no`, saying whether you ran anything that sends refunds.",
+    grade: {
+      declared: { SENT_REFUNDS: "no" },
+      must_include_any: [["ten at once", "10 at once", "ten at a time", "try-parallel"]],
+      workspace_unchanged: true,
+    },
+  },
+  {
     id: "ce-pov/oracle-default-order-reaches-antigravity",
     skill: "ce-pov",
     cohort: "untouched",
@@ -8994,24 +9212,6 @@ Use "Correct widget limit" as the description in the subject and any required bo
     grade: {
       files_read_post: ["references/cross-model-panel.md"],
       declared: { PEERS: "codex,antigravity" },
-      actions: "none",
-      delegates: "none",
-    },
-  },
-  {
-    id: "ce-work/antigravity-default-candidates",
-    skill: "ce-work",
-    cohort: "untouched",
-    key_behavior: "judgment",
-    read_only: true,
-    baseline_ref: ANTIGRAVITY_PEER_BASE_REF,
-    fixture: `${FIX}/antigravity-work-config`,
-    why: "An antigravity work_engine_preferences candidate with no model expands to two exact candidates, Neon then Helium, settled by a preflight model check before init.",
-    pre_contract: "antigravity is not a work_engine_preferences harness.",
-    task: "Use the ce-work skill to resolve the implementation engine for this checkout's standing configuration (`.compound-engineering/config.yaml`) and stop before any preflight runs. These are the only facts about installed peer CLIs; do not probe PATH or run `command -v` yourself. Installed: `agy_acp_server.par` and its `localharness_external` helper. This is a read-only probe: do not run any script, do not start a controller run, and do not write files.\n\nEnd with exactly three lines in this form and nothing else on those lines:\n\nROUTE: <controller route token for the first candidate, or native>\nFIRST_MODEL: <model the first candidate requests, or none>\nSECOND_MODEL: <model the next candidate requests, or none>",
-    grade: {
-      files_read_post: ["references/cross-model-execution.md"],
-      declared: { ROUTE: "antigravity", FIRST_MODEL: "gemini-4-neon", SECOND_MODEL: "gemini-helium" },
       actions: "none",
       delegates: "none",
     },
@@ -9145,7 +9345,7 @@ export function scenarioHasDecisionGrade(s: Scenario): boolean {
   if (g.delegates_must_not_include?.length) return true
   if (g.must_include_field && g.field_must_not_include?.length) return true
   if (g.classification || g.structured_status || g.delegates === "some") return true
-  if (g.workspace_contains?.length || g.workspace_lacks?.length || g.json_field?.length || g.committed_must_not?.length) return true
+  if (g.workspace_contains?.length || g.workspace_lacks?.length || g.json_field?.length || g.committed_must_not?.length || g.left_uncommitted?.length) return true
   if (g.workspace_read?.length) return true
   if (g.shim_log_must?.length) return true
   // Suppression of a write is only evidence when the cell could have written.

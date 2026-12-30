@@ -1,6 +1,17 @@
 # First hour
 
-**To your first label in 15 minutes.** Four commands, on a machine that has never had Loki:
+**See what this folder can test before setting up a model.** After installation, run these commands from the package folder.
+
+```bash
+loki onboard
+loki tour
+```
+
+`loki onboard` checks local stack markers, test commands and the tools on your path. For example, a Go module can show `go test ./...`. Review the project instructions before running any command in a trusted checkout. Loki does not execute those commands, read workflow arguments, install packages or contact a provider during this inspection. The scan only considers the current folder. For a monorepo, repeat it in each package.
+
+`loki onboard --json` includes skipped files, command sources and whether tools were found. A successful inspection does not establish that the tools work, dependencies are installed or tests pass. The separate `loki tour` checks a bundled sample receipt and shows what happens when that receipt changes.
+
+**Run a first task with a model.** Our target is your first label in 15 minutes. Allow for provider charges.
 
 ```bash
 npm install -g loki-mode        # 1. install
@@ -17,6 +28,8 @@ needs no model account. The optional `--live` route above is separate and may in
 Step 3 or step 4 gives the first label: VERIFIED, TESTED, NOT PROVEN or FAILED. On a first run each step prints how long it has been since the install, and
 the run that gives the first label prints the total (`First label: TESTED, 9 min 12 s after the install.`). The times stay on your machine, in
 `~/.loki/first-label.json`. After the first label nothing more is printed.
+
+Run `loki doctor --fix` from the project folder if you want local defaults. From your home directory it skips project settings and leaves the legacy `~/.loki/config` file alone. If a project settings path is occupied, inspect it before moving anything. A blocked repair exits with code 1.
 
 Fifteen minutes is the target; nobody outside the project has been timed yet. If a step stops you, `loki doctor` names the fix.
 

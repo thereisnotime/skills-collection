@@ -100,7 +100,7 @@ const requiredMembers = (proof: NonNullable<WsConfig["integration"]>["proof"], m
   proof?.essential ?? members.filter((m) => m.base !== m.head).map((m) => m.id);
 
 /** Only the same regular, tracked file in every recorded home revision may supply the check. */
-function pinnedScript(home: string, member: WorkspaceMember, script: string): string | null {
+export function pinnedScript(home: string, member: Pick<WorkspaceMember, "base" | "head" | "expanded">, script: string): string | null {
   let hash: string | undefined;
   for (const commit of new Set([member.base, member.head, ...(member.expanded ? [member.expanded] : [])])) {
     const tracked = safeGitSpawn(home, ["ls-tree", "-z", commit, "--", ":(literal)" + script], { encoding: "utf8" });
@@ -120,12 +120,12 @@ export function workspacePolicyHold(home: string, config: WsConfig, w: Workspace
   if (w.command_sha256 !== (command ? sha(command) : undefined)) return "the signed workspace command differs from the configured check";
   const first = w.members.find((m) => m.key === ".");
   if (!first) return "the signed workspace proof has no home repository";
-  if (w.members.some((m) => m.expanded)) {
+  if (compatibility || w.compatibility || w.members.some((m) => m.expanded)) {
     const binding = w.compatibility;
     if (!proof || !compatibility || !binding || workspaceCheckError(compatibility) || compatibility.script === proof.script ||
         sha(compatibility.script) !== binding.path_sha256 || compatibility.assertion !== binding.assertion ||
         pinnedScript(home, first, compatibility.script) !== binding.script_sha256)
-      return "the phased workspace needs fresh checks with its configured compatibility script";
+      return "the workspace needs fresh checks with its configured compatibility script";
   }
   if (!proof) return w.proof ? "the signed workspace proof is no longer configured" : null;
   const required = requiredMembers(proof, w.members);
@@ -142,6 +142,7 @@ export async function verifyWorkspace(
   members: (WorkspaceMember & { dir: string })[], root: string, run: RunCheck,
   prepare: (dir: string, source: string) => Promise<void> = async () => {},
   order: readonly string[] = [],
+  examples?: R.ProgramRecord["examples"],
 ): Promise<{ evidence: WorkspaceEvidence; check: CommandRun | null }> {
   const { command, proof } = ws.config.integration ?? {};
   // With no exclusion list, every changed service has to matter to the outcome.
@@ -159,21 +160,24 @@ export async function verifyWorkspace(
   if (!home || home.key !== "." || home !== members[0] || members.length !== ws.config.repos?.length || ws.config.repos.some((e) => !members.some((m) => m.id === e.repo))) return held("the supplied trees do not match the whole workspace");
   const malformed = workspaceMembersHold(evidence);
   if (malformed) return held(malformed);
+  if (examples && (!examples.approved_sha256 || !examples.script_sha256 || command !== "sh examples.sh" ||
+      pinnedScript(home.dir, home, "examples.sh") !== examples.script_sha256))
+    return held("the reviewed customer example script changed");
   const phased = members.some((m) => m.expanded);
-  const compatibility = phased ? ws.config.integration?.compatibility : undefined;
-  const path = phased ? compatibilityPath(members, order) : null;
-  if (phased) {
-    if (!compatibility || !proof) return held("a phased change needs integration.proof and integration.compatibility in the workspace");
-    if (!path) return held("the phased workspace needs a complete expansion, migration and retirement order");
+  const compatibility = ws.config.integration?.compatibility;
+  const path = compatibility ? compatibilityPath(members, order) : null;
+  if (phased || compatibility) {
+    if (!compatibility || !proof) return held("a compatibility check needs integration.proof and integration.compatibility in the workspace");
+    if (!path) return held("the workspace needs a complete delivery order for the compatibility checks");
     if (workspaceCheckError(compatibility) || workspaceCheckError(proof) || compatibility.script === proof.script)
-      return held("the phased workspace needs separate valid outcome and compatibility checks");
+      return held("the workspace needs separate valid outcome and compatibility checks");
     const at = (id: string) => order.indexOf(members.find((m) => m.id === id)?.key ?? "");
     if (ws.config.repos.some((m) => at(m.repo) >= 0 && m.after?.some((n) => at(n) > at(m.repo))))
       return held("the compatibility order differs from the configured workspace dependencies");
     for (const m of members) if (m.base !== m.head) {
       const chain = [m.base, ...(m.expanded ? [m.expanded] : []), m.head];
       if (chain.slice(1).some((tip, i) => safeGitSpawn(m.dir, ["merge-base", "--is-ancestor", chain[i]!, tip]).status !== 0))
-        return held(`the phased commits for ${m.id} do not follow their declared history`);
+        return held(`the workspace commits for ${m.id} do not follow their declared history`);
     }
     const hash = pinnedScript(home.dir, home, compatibility.script);
     if (!hash) return held("the compatibility script must be a fixed, tracked file at every home revision");
@@ -213,10 +217,19 @@ export async function verifyWorkspace(
       }
       for (const m of members) await prepare(dirs[m.id]!, m.dir);
       if (!unchanged() || (test && scriptAt(first, test.script) !== hash)) throw new Error("setup changed a tracked workspace input");
+      if (examples && phase === "command" && scriptAt(first, "examples.sh") !== examples.script_sha256)
+        throw new Error("the workspace proof script differs from the reviewed customer check");
       const r = await runWorkspaceCheck({ repos: ws.config.repos, integration: { command: cmd } }, dirs, run);
       if (!r) throw new Error("the workspace check did not start");
       const red = phase === "base" || phase === "without", marker = test && `${red ? "FAIL" : "PASS"} ${test.assertion}`;
-      const ok = !r.silent && r.exitCode === (red ? 1 : 0) && (phase === "command" || (!!test && r.marker === marker)) && unchanged();
+      // Compare the complete stdout and empty stderr of the existing operator command.
+      // No scenario or expected result becomes a command, argument or environment value.
+      if (examples && phase === "command") {
+        const rows = JSON.stringify(examples.checks.map(c => [c.scenario, c.expected]));
+        if (!["", "\n", "\r\n"].some(end => r.output_sha256 === sha(JSON.stringify([rows + end, ""]))))
+          evidence.held = "the final workspace output did not match the reviewed customer examples";
+      }
+      const ok = !evidence.held && !r.silent && r.exitCode === (red ? 1 : 0) && (phase === "command" || (!!test && r.marker === marker)) && unchanged();
       evidence.observations.push({ phase, ...(without ? { without } : {}), ...(transition?.step ? { step: transition.step } : {}), commits, exit: r.exitCode,
         output_sha256: r.output_sha256 ?? sha(r.tail), result: ok ? red ? "assertion" : "pass" : "unknown" });
       return ok;
@@ -235,7 +248,7 @@ export async function verifyWorkspace(
       if (!await observe("final")) return held("the candidate did not pass the named assertion on the final commits");
       for (const id of essential) if (!await observe("without", id)) return held(`the assertion did not reproduce without ${id}`);
     }
-    if (command && !await observe("command")) return held("the final workspace command failed or modified a tracked input");
+    if (command && !await observe("command")) return held(evidence.held ?? "the final workspace command failed or modified a tracked input");
     for (const r of path ?? []) if (!await observe(r.phase, undefined, r)) {
       const where = r.step ? `after ${r.phase === "reverse" ? "undoing " : ""}${co.stepWords(r.step, ws.home)}` : "at the starting revisions";
       return held(`the workspace compatibility assertion failed ${where}`);
@@ -278,13 +291,46 @@ export async function judgeFault(o: { judgeDir: string; repoDir: string; order: 
 
 // ---------- the closing check ----------
 export interface CloseDeps { reprove: (repoDir: string, runDir: string) => Promise<ProofRerun | null>; runCheck: RunCheck; install: (tree: string) => Promise<void> }
+/** Run stale order checks before workspace integration. Keep every failure for the closing receipt. */
+export async function checkOrders(rec: R.ProgramRecord, treeOf: (x: R.ProgramPart) => string,
+  d: Pick<CloseDeps, "install" | "runCheck">, inputs?: (x: R.ProgramPart) => string | null) {
+  const failed = new Map<R.ProgramPart, string>();
+  // #967: every landed order's own commands, each in the folder it was recorded in, on the final tree. An order last checked on this very tree is not run again.
+  const commands: { order: string; cmd: string; cwd: string; exit: number }[] = [];
+  const ran = new Map<string, CommandRun>(), installed = new Set<string>();
+  for (const x of rec.waves.flatMap((w) => Object.values(w.parts))) {
+    if (x.closing || x.state !== "done" || !x.commands?.length) continue;
+    const td = treeOf(x), keyInputs = inputs?.(x);
+    let at = "";
+    try { at = safeGit(td, ["rev-parse", "HEAD^{tree}"]).trim(); } catch { /* cannot reuse */ }
+    if (at && x.checked_on === at && (!rec.workspace || (keyInputs && keyInputs === x.checked_inputs))) continue;
+    if (!installed.has(td)) { installed.add(td); await d.install(td); }
+    let red: CommandRun | null = null;
+    for (const c of x.commands) {
+      const key = JSON.stringify([td, c.cwd, c.argv ?? c.cmd, c.refused]), r = ran.get(key) ?? await runCommand(td, c, d.runCheck);
+      ran.set(key, r);
+      commands.push({ order: x.id, cmd: c.cmd, cwd: c.cwd, ...(c.argv ? { argv: c.argv } : {}), exit: r.silent && !r.exitCode ? 1 : r.exitCode });
+      if ((r.silent || r.exitCode !== 0) && !red) red = r;
+    }
+    if (!red) {
+      x.checked_on = at || null;
+      if (rec.workspace) x.checked_inputs = keyInputs ?? null;
+      continue;
+    }
+    x.checked_on = null;
+    x.checked_inputs = null;
+    const why = `${redLine(red)} on the final tree`;
+    failed.set(x, why);
+  }
+  return { commands, failed };
+}
 const relPath = (repoDir: string, p: string): string => { const r = relative(repoDir, p); return r.startsWith("..") ? p : r; };
 /** B5, the closing check: on the one final tree (the integration worktree at the program tip, the target base already merged in), Loki re-runs the kept
  *  proof script of every part that proved a goal line (engine10/proof_rerun.ts rerunProof) and reads that line's item. A line stays proven only when its item
  *  has a passing check and no failing one there, and is then bound to that tree; any other line reopens. No session runs. The result is written beside the
  *  record (<record>.close-<n>.json) and is the closing part's receipt; it reads VERIFIED only when every goal line that is not dropped is green. */
 export async function closeOnFinal(repoDir: string, treeDir: string, p: R.Program, n: number, d: CloseDeps,
-  multi?: { treeOf: (x: R.ProgramPart) => string; nameOf: (x: R.ProgramPart) => string; trees: Record<string, string> }, wsRun?: CommandRun | null): Promise<R.RecordWave> {
+  multi?: { treeOf: (x: R.ProgramPart) => string; nameOf: (x: R.ProgramPart) => string; trees: Record<string, string> }, wsRun?: CommandRun | null, checked?: Awaited<ReturnType<typeof checkOrders>>): Promise<R.RecordWave> {
   // Fleet lane 10: with several repositories each line is re-proved on the final tree of the repository its proving part changed; a line that needs
   // several repositories (needs) only in a workspace that holds each of their final trees side by side, under its checkout folder name, with the proving
   // part's repository as the working folder. A repository the line needs that has no final tree here leaves it open: proven in one is not proven.
@@ -323,23 +369,8 @@ export async function closeOnFinal(repoDir: string, treeDir: string, p: R.Progra
   }
   for (const m of made) { try { safeGit(m.from, ["worktree", "remove", "--force", m.wt]); } catch { /* removed with its folder below */ } }
   for (const r of spans) rmSync(r, { recursive: true, force: true });
-  // #967: every landed order's own commands, each in the folder it was recorded in, on the final tree. An order last checked on this very tree is not run again.
-  const commands: { order: string; cmd: string; cwd: string; exit: number }[] = [];
-  const ran = new Map<string, CommandRun>(), installed = new Set<string>();
-  for (const x of p.rec.waves.flatMap((w) => Object.values(w.parts))) {
-    if (x.closing || x.state !== "done" || !x.commands?.length) continue;
-    const td = multi ? multi.treeOf(x) : treeDir, at = sha(td, "HEAD^{tree}");
-    if (at && x.checked_on === at) continue;
-    if (!installed.has(td)) { installed.add(td); await d.install(td); }
-    let red: CommandRun | null = null;
-    for (const c of x.commands) {
-      const key = JSON.stringify([td, c.cwd, c.argv ?? c.cmd, c.refused]), r = ran.get(key) ?? await runCommand(td, c, d.runCheck);
-      ran.set(key, r);
-      commands.push({ order: x.id, cmd: c.cmd, cwd: c.cwd, ...(c.argv ? { argv: c.argv } : {}), exit: r.silent && !r.exitCode ? 1 : r.exitCode });
-      if ((r.silent || r.exitCode !== 0) && !red) red = r;
-    }
-    if (!red) { x.checked_on = at || null; continue; }
-    const why = `${redLine(red)} on the final tree`;
+  const { commands, failed } = checked ?? await checkOrders(p.rec, x => multi ? multi.treeOf(x) : treeDir, d);
+  for (const [x, why] of failed) {
     x.note = why;
     for (const l of p.rec.acceptance) if (l.state === "proven" && l.proven_by?.part === x.id) Object.assign(l, { state: "open", proven_by: null, proven_on: null, ...(multi ? { proven_across: null } : {}) });
     for (const row of rows) if (row["part"] === x.id) Object.assign(row, { green: false, why });

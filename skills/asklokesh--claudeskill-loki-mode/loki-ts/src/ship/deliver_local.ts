@@ -1,34 +1,38 @@
 // The real parts of the delivery line: the code host, the deploy targets, the app and the record on this machine. New file: no module holds the real deps
 // of the line, as wide/local_deps.ts does for wide. ship/deliver.ts decides what happens; nothing here decides, it asks or does one thing.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, createPublicKey, verify } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { basename, isAbsolute, join } from "node:path";
 import { endLeftClones, followUpPass, stopPass, type FollowState } from "../commands/issues_watch.ts";
 import { applyUndo } from "../commands/undo_apply.ts";
 import { readEvents } from "../engine10/events.ts";
-import { STATUS_NAME, answeredFor, customerHold, deliverLine, deliverOff, deliverSay, deliverState, historyHold, mergeAnswer, takeBackAlone, trustedApp, type DeliverState, type HeadChecks } from "./merge_policy.ts";
+import { STATUS_NAME, RECEIPT_CHANGED, answeredFor, customerHold, deliverLine, deliverOff, deliverSay, deliverState, lastSwitch, historyHold, mergeAnswer, originalQueueGrant, queueAuthority, queueGrant, takeBackAlone, trustedApp, type DeliverState, type HeadChecks } from "./merge_policy.ts";
 import { STAND_IN_APP_ID, type StandInForge } from "../integrations/git_plain.ts";
 import { codeHost } from "../integrations/code_hosts.ts";
-import { unsupported, type AdapterResult, type SourceControlAdapter } from "../integrations/adapter.ts";
+import { unsupported, type AdapterResult, type GitHubQueueState, type SourceControlAdapter } from "../integrations/adapter.ts";
 import { appendDeliveryEvent, originRepo } from "../integrations/delivery.ts";
 import { sendShip } from "../trace/send.ts";
 import { appProbe, stopApp } from "../util/app_probe.ts";
 import { mergeState } from "../util/base_guard.ts";
 import { runCost } from "../util/child_ledger.ts";
+import { signDeployRecord, signedRecordProblem } from "../util/receipt_signer.ts";
 import { isLokiPrBranch } from "../util/pr_lessons.ts";
 import { cleanQuoted, redactSecrets } from "../util/redact.ts";
 import { rawHostId } from "../util/outbox.ts";
-import { deliveredHeadOf, outcomeRows, prRefOf } from "../util/receipt_record.ts";
-import { createExclusive, ensureSub, holderLive, listRuns, recordDir, repoId, withGate } from "../util/repo_record.ts";
+import type { MergeTarget } from "../util/sealed_head.ts";
+import { outcomeRows, prRefOf } from "../util/receipt_record.ts";
+import { createExclusive, ensureSub, holderLive, listRuns, recordDir, repoId, withGate, writeAtomic } from "../util/repo_record.ts";
 import { processStartTime, runOwnerAlive } from "../util/run_pid.ts";
 import { safeGit } from "../util/safe_git.ts";
+import { declaredNames } from "../util/check_result.ts";
 import { liveUrl } from "./after_deploy.ts";
-import { NEEDS, actAt, atSetup, goesBackTo, linesFor, moveTo, placeOf, rehearsalMatches, rollBack, verifiedReceipt, yesLine, yesTo, type Place } from "./environments.ts";
-import { productionPolicy, type TargetSpec } from "./targets.ts";
-import { liveBefore, readShipJournal, shipFile, shipRecordDir, standings, type Environment, type Standing } from "./ledger.ts";
-import { AUTO_OVER, BY_PERSON, JOURNEYS_EVERY, approvedArm, automaticArms, automaticRequests, deliveryJournal, UNREADABLE_DELIVERIES, ended, endUnknown, liveFails, mayBeArmed, mayKey, newRecord, notAllBack, programMergeTurn, type ProgramActIds, type ProgramPull, readRecords, rehearsalOnly, stateSay, step, undoOf, writeRecord, type DeliverDeps, type DeliverStep, type DeliverStateName, type DeliveryRecord, type JourneysAsked, type LiveFail } from "./deliver.ts";
-import { NONE_CONFIRMED, checkBuildJourneys, checkJourneys, checkPromotionExamples, journeysAnswer, journeysState, livedOn, passedIn, type JourneyResult } from "./journeys.ts";
+import { canObserveOwner, providerMatches, workerScope, type WorkerReceipt, NEEDS, actAt, atSetup, goesBackTo, linesFor, moveTo, placeOf, targetMonitor, rehearsalMatches, rollBack, mergeEvidence, verifiedReceipt, yesLine, yesTo, type Place } from "./environments.ts";
+import { judgeOff } from "../features/opus_consult.ts";
+import { productionPolicy, distinctRehearsals, type TargetSpec } from "./targets.ts";
+import { appendShip, liveBefore, newShipId, privateReport, queueHold, queueJournal, type QueueRequest, readShipJournal, shipFile, shipRecordDir, standings, type Environment, type Standing } from "./ledger.ts";
+import { AUTO_OVER, AUTO_REHEARSAL, BY_PERSON, JOURNEYS_EVERY, approvedArm, deliveryReview, type DeliveryHold, automaticArms, automaticRequests, deliveryJournal, UNREADABLE_DELIVERIES, ended, endUnknown, liveFails, mayBeArmed, mayKey, needsCancellation, pendingGitHubQueue, withdrawQueue, newRecord, notAllBack, placedOn, programMergeTurn, type ProgramActIds, type ProgramPull, readRecords, rehearsalOnly, stateSay, step, undoOf, writeRecord, type DeliverDeps, type DeliverStep, type DeliverStateName, type DeliveryRecord, type JourneysAsked, type LiveLook, type LiveFail } from "./deliver.ts";
+import { OWNER_CHANGED, NONE_CONFIRMED, checkBuildJourneys, checkJourneys, checkPromotionExamples, journeysAnswer, journeysState, readJourneyReport, livedOn, passedIn, type JourneyResult } from "./journeys.ts";
 
 const no = (reason: string, unsure = false): { ok: false; reason: string; retryable: boolean; unsure?: true } => ({ ok: false, reason, retryable: true, ...(unsure ? { unsure: true as const } : {}) });
 /** Refused for good: asking again changes nothing. */
@@ -110,18 +114,58 @@ export async function withAppAt<T>(repoDir: string, commit: string, env: NodeJS.
   }
 }
 
+/** The switch has to precede the signed request. Turning it on again cannot retroactively approve a staged build.
+ * A second staging deployment, even of the same SHA, or a prior production attempt requires a fresh review. */
+export function rehearsalGrant(p: Place, r: DeliveryRecord, target: string, commit: string) {
+  const state = deliverState(p.repoDir, p.env), t = p.policy.targets.find(x => x.name === target);
+  if (!state.auto_rehearse || !state.by || state.targets.length !== 1 || state.targets[0] !== target ||
+      !p.policy.approvers.some(x => x.name === state.auto_rehearse?.by) || !distinctRehearsals(t) || !judgeOff(p.env) ||
+      p.merged || p.phaseBuild || p.phasedPreview || r.state !== "waiting_for_yes" || r.merge_commit !== commit ||
+      !r.receipt_pin || !r.customer_pin || r.repo !== repoId(p.repoDir).key || !isDeepStrictEqual(r.targets, [target])) return null;
+  // This opt-in covers one change. An earlier merge can still need its own review even when its
+  // files are in this build. Read the other records again at reservation and before installation.
+  const records = readRecords(p.recordDir);
+  if (records.unreadable || records.some(other => {
+    const sha = other.merge_commit;
+    if (other.change === r.change || ended(other) || !sha || !other.targets.includes(target) ||
+        other.done.includes(`deploy_production:${target}:${sha}`)) return false;
+    // Unknown ancestry cannot authorize a move. Keep the policy check local even if a commit is missing.
+    const base = /^[a-f0-9]{40,64}$/.test(sha) ? tryGit(p.repoDir, "merge-base", commit, sha) : null;
+    return !base || base === sha;
+  })) return null;
+  const on = lastSwitch(p.lines), arm = automaticRequests(p.lines).get(r.change);
+  if (!on?.trusted || on.id !== state.auto_rehearse.switch_id || !arm || !approvedArm(arm, r)) return null;
+  const decision = p.lines.find(l => l.id === state.auto_rehearse?.decision_id);
+  if (!decision?.trusted || p.lines.indexOf(decision) <= p.lines.indexOf(on)) return null;
+  const since = p.lines.slice(p.lines.indexOf(decision) + 1);
+  const request = since.findLast(l => l.kind === "deliver" && l.data["act"] === "arm_request" && l.data["change"] === r.change);
+  if (!request || !approvedArm(request, r, "arm_request") || since.indexOf(arm) <= since.indexOf(request)) return null;
+  const stage = thereIn(p, t, "staging");
+  if (!stage?.healthy || !stage.rehearsal || !stage.verified || stage.state !== "live" || stage.commit !== commit ||
+      !rehearsalMatches(p, { target, environment: "staging" }, stage)) return null;
+  const moved = since.slice(since.indexOf(arm) + 1).filter(l => l.target === target && l.commit === commit && l.kind === "deploy");
+  const staging = moved.filter(l => l.environment === "staging");
+  if (moved.some(l => l.environment === "production") || staging.length !== 2 ||
+      staging.some(l => !l.trusted || l.id !== stage.deploy || l.data["program_move"] || l.data["target_sha256"] !== yesTo(t).setup) ||
+      staging[0]?.data["end"] !== "started" || staging[1]?.data["end"] !== "accepted") return null;
+  return { switch_id: on.id, decision_id: decision.id, authorized_by: state.auto_rehearse.by, request: request.id, arm: arm.id, change: r.change,
+    receipt_pin: r.receipt_pin, customer_pin: r.customer_pin, staging: stage.deploy };
+}
+
 /** Only a configured rehearsal can receive extra customer examples. Recheck its signed deployment across every read. */
-function rehearsalGuard(p: Place, t: TargetSpec, environment: Environment, there: Standing | undefined, url: string) {
+function deploymentGuard(p: Place, t: TargetSpec, environment: Environment, there: Standing | undefined, url: string) {
   const setup = yesTo(t).setup;
   return (): boolean => {
-    if (t.provider !== "rehearsal" || t.url?.[environment] !== url || !there?.deploy || !there.commit || !there.rehearsal) return false;
+    if (!there?.deploy || !there.commit || there.state !== "live" || !there.healthy ||
+        (t.provider === "rehearsal" ? !there.rehearsal || t.url?.[environment] !== url : there.rehearsal)) return false;
     const journal = readShipJournal(p.recordDir);
     if (!journal.complete) return false;
     const latest = { ...p, lines: journal.lines, policy: productionPolicy(p.repoDir) };
     const spec = latest.policy.targets.find(x => x.name === t.name);
     if (!spec || yesTo(spec).setup !== setup) return false;
     const now = thereIn(latest, spec, environment);
-    return now?.deploy === there.deploy && now.commit === there.commit &&
+    return now?.deploy === there.deploy && now.commit === there.commit && now.state === "live" && now.healthy &&
+      liveUrl(spec, environment, now.url) === url &&
       rehearsalMatches(latest, { target: t.name, environment }, now);
   };
 }
@@ -131,35 +175,65 @@ export function targetJourneys(p: Place, t: TargetSpec, environment: Environment
   const url = liveUrl(t, environment, there?.url ?? null);
   if (!url) return null;
   const setup = yesTo(t).setup, rehearsal = t.provider === "rehearsal";
-  const matches = rehearsalGuard(p, t, environment, there, url);
-  const currentRehearsal = () => matches() && (!observations || deliverState(p.repoDir, p.env).targets.includes(t.name));
+  const matches = deploymentGuard(p, t, environment, there, url);
+  const currentDeployment = () => matches() && (!observations || deliverState(p.repoDir, p.env).targets.includes(t.name));
   // A manual check can display the result, but cannot add a destination to automatic rollback history.
-  return checkJourneys(p.repoDir, { at: "live", url, target: t.name, environment, setup, rehearsal, currentRehearsal,
-    observations, deploy: there?.deploy, build: observations ? there?.commit : null }, p.env);
+  return checkJourneys(p.repoDir, { at: "live", url, target: t.name, environment, setup, rehearsal, currentDeployment,
+    ...(t.journey_monitor ? { monitor: targetMonitor(p, t, environment) } : {}),
+    ...(canObserveOwner(t) ? { confirmOwner: async () => !!there?.commit && currentDeployment() &&
+      await providerMatches(p, t, environment, there.commit, there.provider_id ?? there.deploy, there) && currentDeployment() } : {}),
+    observations: observations ?? new Map(), deploy: there?.deploy, build: observations ? there?.commit : null }, p.env);
+}
+
+// An old single-pass failure cannot form a rollback pair with a repeated observation.
+const OBSERVATION_SCHEMA = "loki.journey-observation/3";
+
+function checksOf(repoDir: string, env: NodeJS.ProcessEnv, journeys = journeysState(repoDir, env).journeys): string {
+  const rows = journeys.map(j => [j.id, j.confirmation, j.state, j.counts]);
+  return createHash("sha256").update(JSON.stringify(rows)).digest("hex");
 }
 
 /** Runs the journeys on what is live in each target. A check that could not tell is never read as a failure, and a failure never as cannot tell. A failure counts
  *  only for a journey that passed on a commit the live build holds: one of a feature that is still on its way takes nothing back.
  *  first: asked before a production deploy, so an empty place and a feature that is not there yet do not hold it. */
-async function journeysLive(repoDir: string, env: NodeJS.ProcessEnv, first = false): Promise<AdapterResult<JourneysAsked>> {
+async function journeysLive(repoDir: string, env: NodeJS.ProcessEnv, first = false, watching: readonly string[] = []): Promise<AdapterResult<JourneysAsked>> {
   const p = placeOf(repoDir, env);
-  const targets = deliverState(repoDir, env).targets.flatMap((n) => p.policy.targets.find((t) => t.name === n) ?? []);
+  const names = deliverState(repoDir, env).targets;
+  const targets = names.flatMap((n) => p.policy.targets.find((t) => t.name === n) ?? []);
+  if (targets.length !== names.length) return no("A delivery target changed. Check the installed builds again.", true);
   if (!targets.length) return no("no target of delivery is in the policy file", true);
+  if (watching.some(name => !targets.some(t => t.name === name && t.environments.includes("production"))))
+    return no("The rollout targets changed. Review the installed builds before continuing.", true);
   const failing: string[] = [], fails: LiveFail[] = [];
-  const looked_at = new Date().toISOString();
+  let looked_at = new Date().toISOString();
+  const reports = new Map<string, string>();
+  const valid = new Array<() => boolean>();
+  const checks = checksOf(repoDir, env);
+  const deployments: NonNullable<JourneysAsked["deployments"]> = [];
   let unsure: string | null = null;
-  for (const t of targets) {
+  const installations = targets.map(t => {
     const where: Environment = t.environments.includes("production") ? "production" : "staging";
-    const there = thereIn(p, t, where);
-    if (first && where === "production" && (there === undefined || there.state === "empty")) continue; // the first build of this target: a person's yes decides
+    return { t, where, there: thereIn(p, t, where) };
+  });
+  for (const { t, where, there } of installations) {
+    const pending = first && !watching.includes(t.name);
+    if (pending && where === "production" && (there === undefined || there.state === "empty")) continue; // the first build of this target: a person's yes decides
     const observations = new Map<string, JourneyResult>();
     const answer = await targetJourneys(p, t, where, observations);
     if (!answer) {
       unsure = `${t.name} has no live address`;
       continue;
     }
+    if (answer.reasons.includes(OWNER_CHANGED)) return no(OWNER_CHANGED, true);
+    if (t.journey_monitor) {
+      if (!answer.report) return no(answer.reasons[0] ?? "The independent observation is unavailable.", true);
+      reports.set(t.name, answer.report.sha256);
+      const monitor = targetMonitor(p, t, where);
+      valid.push(() => !!monitor && readJourneyReport(repoDir, monitor, env)?.pin.sha256 === answer.report!.sha256);
+    }
     const build = there?.commit ?? null;
     const site = { target: t.name, environment: where, setup: yesTo(t).setup, rehearsal: t.provider === "rehearsal" };
+    if (build && there?.deploy) deployments.push({ target: t.name, environment: where, setup: site.setup, build, deploy: there.deploy });
     if (answer.reasons.length === 1 && answer.reasons[0] === NONE_CONFIRMED) {
       unsure = `No journey counts here, so Loki cannot tell whether ${t.name} works. Confirm one with: loki journeys confirm ID --by NAME`;
       continue;
@@ -171,20 +245,48 @@ async function journeysLive(repoDir: string, env: NodeJS.ProcessEnv, first = fal
     const failed = counting.filter((j) => j.confirmation && observations.get(j.confirmation)?.ok === false);
     const bad = failed.filter((j) => passedIn(repoDir, j.id, inBuild, env, site));
     const early = failed.filter((j) => !bad.includes(j));
+    if (bad.length && (answer.reasons.length > failed.length || early.length))
+      unsure = "Some live journeys could not be attributed to this deployment.";
     if (bad.length) {
+      if (!fails.length && answer.report) looked_at = answer.report.observed_at;
       const fail = blamable(repoDir, env, p, t, where, build!, bad.map((j) => j.id), new Set(bad.filter((j) => observations.get(j.confirmation!)?.dropped).map((j) => j.id)));
       // Reusing a commit or journey name after its deployment or checks changed starts a new pair of observations.
       if (there?.deploy) fail.scope = createHash("sha256").update(JSON.stringify([
-        yesTo(t).setup, there.deploy, counting.map((j) => [j.id, j.confirmation, !!j.coverage]),
+        OBSERVATION_SCHEMA, yesTo(t).setup, there.deploy, counting.map((j) => [j.id, j.confirmation, !!j.coverage,
+          observations.get(j.confirmation!)?.mismatch ?? null]),
       ])).digest("hex");
       fails.push(fail);
     }
     if (bad.length) failing.push(`On ${t.name}, where build ${build!.slice(0, 12)} is live, this fails: ${bad.map((j) => j.words.replace(/[.\s]+$/, "")).join("; ")}.`); // not the words of the script: they change, and the sentence is posted
-    else if (early.length && !first) unsure = `${early[0]!.words}: fails on ${t.name}, and it never passed on a build that is there, so Loki cannot tell whether something broke`;
+    else if (early.length && !pending) unsure = `${early[0]!.words}: fails on ${t.name}, and it never passed on a build that is there, so Loki cannot tell whether something broke`;
     else if (answer.reasons.length > early.length) unsure = answer.reasons.find((x) => x !== NONE_CONFIRMED && !early.some((j) => x.startsWith(`${j.words}: fails`))) ?? `the journeys on ${t.name} could not all be told`;
   }
-  if (failing.length) return yes({ may: false, reasons: failing, fails, looked_at });
-  return unsure ? no(unsure, true) : yes({ may: true, reasons: [] });
+  // A later sibling's probes can outlive an earlier installation. Recheck external
+  // owners before the final synchronous comparison, including targets without reports.
+  if (installations.length > 1) for (const { t, where, there } of installations) {
+    if (there?.commit && canObserveOwner(t) &&
+        !await providerMatches(p, t, where, there.commit, there.provider_id ?? there.deploy, there)) return no(OWNER_CHANGED, true);
+  }
+  const journal = readShipJournal(p.recordDir);
+  const latest = { ...p, policy: productionPolicy(repoDir), lines: journal.lines };
+  if (!journal.complete || !isDeepStrictEqual(deliverState(repoDir, env).targets, names) || !valid.every(check => check()) ||
+      installations.some(({ t, where, there }) => {
+        const spec = latest.policy.targets.find(x => x.name === t.name);
+        return !spec || yesTo(spec).setup !== yesTo(t).setup || !isDeepStrictEqual(thereIn(latest, spec, where), there);
+      }))
+    return no("The customer observation changed during the watch.", true);
+  if (checksOf(repoDir, env) !== checks) return no("The confirmed journeys changed during observation. Check again.", true);
+  if (failing.length) {
+    for (const fail of fails) if (fail.scope)
+      fail.scope = createHash("sha256").update(JSON.stringify([fail.scope, checks, deployments])).digest("hex");
+    if (targets.some(t => t.journey_monitor?.auto_rollback === false))
+      unsure = "The target policy requires a person to review this regression.";
+    for (const d of deployments) if (reports.has(d.target)) d.report_sha256 = reports.get(d.target)!;
+    return yes({ may: false, reasons: unsure ? [...failing, unsure] : failing, fails: unsure ? [] : fails, looked_at, checks, deployments });
+  }
+  if (unsure) return no(unsure, true);
+  for (const d of deployments) if (reports.has(d.target)) d.report_sha256 = reports.get(d.target)!;
+  return yes({ may: true, reasons: [], ...(reports.size || watching.length ? { deployments } : {}) });
 }
 
 /** Which failing journeys a live build can be blamed for: the build before it is known, is its first parent (so nothing else arrived with it), the journey passed
@@ -222,6 +324,8 @@ export async function takeBackBuild(repoDir: string, env: NodeJS.ProcessEnv, a: 
   const m = await rollBack(p, { target: a.target, environment: a.environment, by: a.by, reason: a.reason, ...(a.deliveryOn ? { deliveryOn: a.deliveryOn } : {}) });
   const say = [...m.refused, ...m.say].join("; ");
   if (m.ok) return yes({ say });
+  // A held or unconfirmed rollback must not advance to the revert and repair steps.
+  if (a.deliveryOn) return no(say, !!m.id || !!m.unsure);
   if (m.refused.length) return / is moving a build to /.test(say) ? no(say) : never(say);
   return m.unsure ? no(say, true) : never(say);
 }
@@ -325,27 +429,27 @@ export function addressCost(record: string, root: string, before: ReadonlySet<st
 const ARM_OVER = "by_person_over";
 const UNCHECKED = "This pull request has commits that Loki did not check, so it is not merged by this press. Look at them, or let Loki run on it again.";
 /** The changes a person armed and nobody took back, each with the commit the yes was for. */
-export function personArms(record: string): Map<string, string> {
-  const out = new Map<string, string>();
+function pendingArms(record: string) {
+  const out = new Map<string, { head: string; target?: MergeTarget }>();
   for (const l of deliveryJournal(record).lines) {
     const change = l.data["change"], head = l.data["head"];
     if (l.kind !== "deliver" || !l.trusted || typeof change !== "string" || (l.data["about"] !== BY_PERSON && l.data["about"] !== ARM_OVER)) continue;
-    if (l.data["act"] === "arm" && typeof head === "string") out.set(change, head);
-    else out.delete(change);
+    if (l.data["act"] === "arm" && typeof head === "string") {
+      const branch = l.data["base"], sha = l.data["target_sha"];
+      out.set(change, { head, ...(typeof branch === "string" && typeof sha === "string" ? { target: { branch, sha } } : {}) });
+    } else out.delete(change);
   }
   return out;
 }
 
-/** Whether `head` is the commit of the run's own sealed tests on top of the commit it sealed (LOKI_COMMIT_WALL): the rule the Hub's yes to merge uses. */
-async function sealedChild(run: { path: string; run_id: string }, sealed: string, head: string): Promise<boolean> {
-  if (!run.path) return false;
-  const { headCovered, sealedHeadOf } = await import("../util/sealed_head.ts");
-  const own = sealedHeadOf(run.path, run.run_id, null);
-  return !("error" in own) && own.head === sealed && headCovered(run.path, run.run_id, own, head);
+export function personArms(record: string): Map<string, string> {
+  return new Map([...pendingArms(record)].map(([change, arm]) => [change, arm.head]));
 }
 
+const TARGET_CHANGED = "The pull request target changed or could not be confirmed. Verify the change against the current branch before merging.";
+
 /** What Loki's own record says of this pull request: why nothing is armed, or whether Loki checked this very commit. It reads a verdict and writes none. */
-async function checkedByLoki(repoDir: string, change: string, head: string, env: NodeJS.ProcessEnv): Promise<{ refuse: string } | { checked: boolean }> {
+async function checkedByLoki(repoDir: string, change: string, head: string, env: NodeJS.ProcessEnv): Promise<{ refuse: string } | { checked: false } | { checked: true; target: MergeTarget }> {
   const unreadable = (why: string) => ({ refuse: `Loki's record of this repository could not be read (${why}), so nothing was armed.` });
   try {
     const rec = await outcomeRows(repoDir, env);
@@ -369,17 +473,23 @@ async function checkedByLoki(repoDir: string, change: string, head: string, env:
     if (!run) return { checked: false };
     if (!run.end) return { refuse: "Loki is still working on this pull request, so nothing was armed." };
     if (run.end.verdict !== "VERIFIED") return { refuse: `Loki's last run on this pull request ended ${run.end.verdict ?? "with no verdict"}, not VERIFIED, so nothing was armed. Merge it on the code host yourself if you have checked it.` };
-    const sealed = deliveredHeadOf(rec.dir, run);
-    if (sealed === null) return { refuse: "The commit Loki checked could not be read on this machine, so nothing was armed." };
-    if (sealed !== head && !(await sealedChild(run.start, sealed, head))) return { refuse: `Loki checked commit ${sealed.slice(0, 7)}; the pull request is now at ${head.slice(0, 7)}. Run it again, or merge it on the code host yourself.` };
-    return { checked: true };
+    const { sealedHeadIn, headCovered } = await import("../util/sealed_head.ts");
+    const idOfRun = run.start.run_id;
+    if (!run.end.copy && !run.start.path) return unreadable("missing run location");
+    if (run.end.copy && run.end.copy !== `runs/${idOfRun}`) return unreadable("unexpected run location");
+    const runs = run.end.copy ? join(rec.dir, "runs") : join(run.start.path, ".loki", "runs");
+    const sealed = sealedHeadIn(runs, idOfRun, null);
+    if ("error" in sealed) return unreadable(sealed.error);
+    if (!(await headCovered(run.end.copy ? repoDir : run.start.path, idOfRun, sealed, head, run.start.path))) return { refuse: `Loki checked commit ${sealed.head.slice(0, 7)}. The pull request is now at ${head.slice(0, 7)}. Run it again, or merge it on the code host yourself.` };
+    if (!sealed.target) return { refuse: TARGET_CHANGED };
+    return { checked: true, target: sealed.target };
   } catch (e) {
     return unreadable(said(e));
   }
 }
 
 /** The code host is asked to merge this one change at this one commit when the branch's rules pass. Delivery need not be on; Loki never merges itself. */
-export async function armByPerson(repoDir: string, change: string, head: string, by: string, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: boolean; say: string }> {
+export async function armByPerson(repoDir: string, change: string, head: string, by: string, env: NodeJS.ProcessEnv = process.env, expected?: MergeTarget): Promise<{ ok: boolean; say: string }> {
   const refused = (say: string) => ({ ok: false, say });
   const record = shipRecordDir(repoDir, env);
   if (readRecords(record).unreadable) return refused(UNREADABLE_DELIVERIES);
@@ -399,12 +509,25 @@ export async function armByPerson(repoDir: string, change: string, head: string,
   if ("refuse" in loki) return refused(loki.refuse);
   const checks = await headChecks(repoDir, change, env); // a branch with no rules merges at once, so a red check is asked for here too; a host that does not answer is left to its rules
   if (checks.ok && checks.value.red.length) return refused(`A check is red: ${checks.value.red[0]!.split(/[\r\n]/)[0]}. Do not merge yet.`);
-  const unchecked = loki.checked ? "" : " Loki did not build or check this pull request.";
+  const target = loki.checked ? loki.target : expected;
+  if (target) {
+    if ((expected && (target.sha !== expected.sha || target.branch !== expected.branch)) ||
+        seen.value.base !== target.branch || originOf(repoDir) !== pinnedOrigin ||
+        currentBase(repoDir, target.branch) !== target.sha) return refused(TARGET_CHANGED);
+    // The pull request may have been retargeted while checks and the fetch ran.
+    const latest = await host.mergeState(ask);
+    if (!latest.ok || latest.value.state !== "open" || latest.value.draft || latest.value.head !== head ||
+        latest.value.base !== target.branch || originOf(repoDir) !== pinnedOrigin) return refused(TARGET_CHANGED);
+  }
+  if (existsSync(stopMarkerPath(env))) return refused("Stop everything is in force. Nothing was armed.");
+  const unchecked = target ? "" : " Loki did not build or check this pull request.";
   if (readRecords(record).unreadable) return refused(UNREADABLE_DELIVERIES);
-  const had = personArms(record).has(change); // a second press the host refuses does not end the first
+  const had = pendingArms(record).get(change);
+  if (had && (had.head !== head || had.target?.branch !== target?.branch || had.target?.sha !== target?.sha))
+    return refused("A different merge request is still pending. Take that request back before approving another version.");
   const over = (): void => deliverLine(repoDir, "Loki", { act: "disarm", change, head, about: ARM_OVER }, env);
   // written before the host is asked: when this process dies, or the answer is cut off, Stop everything and a later push still find the merge
-  deliverLine(repoDir, by, { act: "arm", change, head, about: BY_PERSON }, env);
+  deliverLine(repoDir, by, { act: "arm", change, head, about: BY_PERSON, ...(target ? { base: target.branch, target_sha: target.sha } : {}) }, env);
   const got = await host.armMerge({ ...ask, head });
   if (!got.ok && "unsure" in got && got.unsure) return refused(got.reason);
   if (!got.ok || !got.value.armed) {
@@ -419,7 +542,14 @@ export async function armByPerson(repoDir: string, change: string, head: string,
   const now = await host.mergeState(ask);
   if (now.ok && now.value.state === "merged") {
     over();
+    if (target && (now.value.base !== target.branch || now.value.head !== head))
+      return refused("The host reports a merge, but its head or branch differs from the request. Inspect the merged change on the host.");
     return { ok: true, say: `Change ${change} is merged at ${head.slice(0, 12)}: no rule of the branch was left to wait for.${unchecked}` };
+  }
+  if (target && (!now.ok || now.value.state !== "open" || now.value.head !== head || now.value.base !== target.branch ||
+      now.value.draft || currentBase(repoDir, target.branch) !== target.sha)) {
+    const back = await disarmByPerson(repoDir, change, "Loki", env);
+    return refused(`${TARGET_CHANGED} ${back.say}`);
   }
   const watched = deliverState(repoDir, env).on && readRecords(record).some((r) => r.change === change && !ended(r));
   return { ok: true, say: `The code host merges change ${change} at ${head.slice(0, 12)} when the rules of the branch pass. ${watched ? "If delivery sees a later push before then, it takes this back." : "A later push is checked by the rules of the branch, not by Loki."}${unchecked}` };
@@ -465,7 +595,7 @@ export async function headChecks(repoDir: string, change: string, env: NodeJS.Pr
   if (!seen.ok) return seen;
   const { state, red, running } = seen.value;
   const unnamed = "its name was not read"; // a host that gives no names
-  return yes({ red: red ?? (state === "red" ? [unnamed] : []), running: running ?? (state === "pending" ? [unnamed] : []) });
+  return yes({ red: red?.length ? red : state === "red" ? [unnamed] : [], running: running?.length ? running : state === "pending" ? [unnamed] : [] });
 }
 
 /** Loki's own statuses on the commit: no failed check to answer. The merge answer (headChecks) leaves out only the first, so a receipt that is not VERIFIED still stops a merge. */
@@ -482,17 +612,162 @@ async function localRules(ask: { repoDir: string; env: NodeJS.ProcessEnv; pinned
   if (r.repo !== repoId(repoDir).key) return blocked("The repository differs from the one reviewed. A person reviews this change.");
   if (typeof host.branchRules !== "function") return unsupported((host.title ?? host.system) + " cannot read branch rules.");
   const b = await host.branchRules({ ...ask, branch: r.base });
-  if (!b.ok) return blocked("The host's branch rules could not be confirmed. A person reviews this change.");
+  if (!b.ok) return blocked("The repository maintainer must check access to the branch rules and review this pull request on the host.");
   if (b.value.branch !== r.base || !b.value.pull_request) return blocked(`No pull request rule was confirmed for ${r.base}.`);
+  if (b.value.required_reviews !== 0 || b.value.review_gate)
+    return blocked("A required reviewer must approve the current revision on the host. Follow the branch rules before merging.");
+  const grant = queueGrant(repoDir, r.category, env);
+  if (grant && (grant.branch !== r.base || host.system !== "github" || host.standIn ||
+      !host.queueState || !host.queueVerified || !host.enqueuePullRequest || b.value.merge_queue !== true || !env.LOKI_MERGE_QUEUE_EVIDENCE_DIR ||
+      !isAbsolute(env.LOKI_MERGE_QUEUE_EVIDENCE_DIR) || !b.value.required_statuses.includes("Loki verify")))
+    return blocked("Queue-only permission needs the signed branch, combined verification and an independent receipt source.");
+  if (b.value.merge_queue && !grant)
+    return blocked("A merge queue rule blocked direct approval. A repository maintainer must review the current pull request and combined revision on the host.");
+  if (b.value.unexamined_rules || (host.system === "github" &&
+      (b.value.merge_queue !== Boolean(grant) || b.value.review_gate !== false || b.value.unexamined_rules !== false)))
+    return blocked("A repository maintainer must review the unconfirmed branch rules on the host before merging.");
   if (!b.value.required_statuses.includes(STATUS_NAME)) return blocked(`The rule of ${r.base} does not require the status "${STATUS_NAME}".`);
-  if (!b.value.strict_statuses?.includes(STATUS_NAME)) return blocked(`The rule for "${STATUS_NAME}" must require an up-to-date branch on ${r.base}.`);
+  if (!grant && !b.value.strict_statuses?.includes(STATUS_NAME)) return blocked(`The rule for "${STATUS_NAME}" must require an up-to-date branch on ${r.base}.`);
   const app = trustedApp(repoDir, r.category, env);
   if (!app) return blocked("No trusted GitHub App ID is signed for this kind of change. A person reviews and merges it.");
   // GitHub's commit status context is case-insensitive. A differently cased second source counts too.
   const pins = b.value.status_sources?.filter((s) => s.context.toLowerCase() === STATUS_NAME.toLowerCase());
   if (!pins?.length || pins.some((s) => s.integration_id !== app)) return blocked(`Every rule for "${STATUS_NAME}" must require GitHub App ${app}. A person reviews this change.`);
   if ("done" in r && r.done.includes(mayKey(r)) && r.status_app_id !== app) return blocked("The previous status was not approved for this GitHub App. A person reviews this change.");
+  if (grant) {
+    const sources = b.value.status_sources?.filter(s => s.context.toLowerCase() === "loki verify");
+    if (!sources?.length || sources.some(s => s.context !== "Loki verify" || s.integration_id !== grant.check_app_id))
+      return blocked(`Every Loki verify requirement must name App ${grant.check_app_id}.`);
+  }
+  if (grant) return yes({ requires_status: true, auto_merge: true, say: "Only the signed queue submission path is eligible." });
   return yes({ requires_status: true, auto_merge: b.value.auto_merge, say: b.value.auto_merge ? `${r.base} merges when its required statuses pass.` : "Auto-merge is off for this repository." });
+}
+
+const lookBody = (record: string, r: DeliveryRecord, { signature, ...look }: LiveLook) =>
+  ({ schema: OBSERVATION_SCHEMA, record, change: r.change, look, signature });
+
+/** Rollback and the repair brief use the same signed pair, build and confirmed check definitions. */
+export function confirmedFailure(repoDir: string, env: NodeJS.ProcessEnv, r: DeliveryRecord): LiveLook | null {
+  const look = r.live_fail;
+  if (!look?.confirmed_at || look.build !== r.merge_commit ||
+      signedRecordProblem(lookBody(shipRecordDir(repoDir, env), r, look), "journey failure")) return null;
+  return checksOf(repoDir, env) === look.checks ? look : null;
+}
+
+/** Compare only files covered by a failing customer example on the two signed installations.
+ * Names are diagnostic clues. A missing declaration by itself establishes neither a cause nor a fix. */
+export function repairClues(repoDir: string, env: NodeJS.ProcessEnv, look: LiveLook): string[] {
+  const source = look.deployments?.find(d => d.target === look.target && d.environment === look.environment && d.build === look.build);
+  if (!source) return [];
+  const journal = readShipJournal(shipRecordDir(repoDir, env));
+  const back = journal.complete && journal.lines.findLast(l => l.trusted && l.kind === "rollback" && l.by === "Loki" &&
+    l.target === look.target && l.environment === look.environment && l.commit === look.build &&
+    l.data["rolled_back_deploy"] === source.deploy && l.data["target_sha256"] === source.setup && l.data["end"] === "rolled back");
+  const prior = back && (back.data["now"] as { commit?: string } | undefined)?.commit;
+  if (!prior || ![prior, look.build].every(c => /^[a-f0-9]{40}$/.test(c))) return [];
+  const journeys = journeysState(repoDir, env).journeys;
+  if (checksOf(repoDir, env, journeys) !== look.checks) return [];
+  const paths = journeys.filter(j => j.state === "confirmed" && j.counts && look.ids.includes(j.id)).flatMap(j => j.coverage?.files ?? []);
+  const clues: string[] = [];
+  for (const path of [...new Set(paths)].slice(0, 4)) {
+    if (!/^[a-zA-Z0-9_./-]{1,180}$/.test(path)) continue;
+    try {
+      const names = (commit: string) => declaredNames(path, safeGit(repoDir, ["cat-file", "blob", commit + ":" + path],
+        { env, maxBuffer: 131072, timeout: 1000 }));
+      const before = names(prior), after = names(look.build);
+      const missing = [...before].filter(n => /^[a-zA-Z_$][a-zA-Z0-9_$]{0,63}$/.test(n) && !after.has(n)).slice(0, 6);
+      if (missing.length) clues.push(`Declarations in ${path} on restored build ${prior} missing from the failed build: ${missing.map(n => "`" + n + "`").join(", ")}.`);
+    } catch { /* Without both files there is no comparison to report. */ }
+  }
+  return clues;
+}
+
+const GROUP_APPROVAL = "Combined checks passed for the approved base, single member and source tree.";
+const groupApproval = (q: QueueRequest) => `Combined checks passed for queue request ${q.request}.`;
+const approvedGroup = (q: QueueRequest, description: string) =>
+  description === groupApproval(q) || description === GROUP_APPROVAL; // previously issued status
+const changedQueue = () => ({ wait: "The signed permission, required checks or queue identity changed. Review the request on GitHub.", revoke: true });
+
+/** Apply the same identity and review checks on the first read and the last
+ * read before reporting a combined success. */
+export function queueEligible(pr: GitHubQueueState, head: string, base: string, pull?: string): boolean {
+  return pr.head === head && pr.base === base && (!pull || pr.pullRequestId === pull) &&
+    !pr.draft && pr.state !== "closed" && pr.entryState !== "UNMERGEABLE" &&
+    (pr.reviewDecision === null || pr.reviewDecision === "APPROVED");
+}
+
+/** The signed request is the durable dispatch boundary. A lost response,
+ * interrupted save or competing worker can only lead to observation. */
+export async function submitQueueRequest(record: string, r: DeliveryRecord, request: QueueRequest,
+    authorize: () => boolean, sign: () => void,
+    submit: () => ReturnType<NonNullable<SourceControlAdapter["enqueuePullRequest"]>>) {
+  const won = withGate(join(record, "queue-request.gate"), () => {
+    if (!authorize() || queueJournal(record, request)) return false;
+    sign();
+    queueJournal(record, request, true);
+    return true;
+  });
+  if (!won) return null;
+  r.queue_request = request;
+  const result = await submit().catch(() => null);
+  if (result?.ok && result.value.request === request.request) {
+    const accepted = { ...request, entry: result.value.entry };
+    withGate(join(record, "queue-request.gate"), () => queueJournal(record, accepted, true));
+    r.queue_request = accepted;
+  }
+  return result;
+}
+
+/** A missing queue entry or status is no reason to keep a revoked approval green. */
+export async function queueWait(message: string, recheck: () => Promise<boolean>) {
+  return await recheck().catch(() => false) ? { wait: message, revoke: false } : changedQueue();
+}
+
+/** Never reuse cached withdrawal flags. A later status can supersede a
+ * successful write, including one that arrived after a client timeout. */
+export async function withdrawPolicyPair(q: QueueRequest, category: string | null, current: (sha: string) => boolean,
+    observe: (revision: string) => Promise<AdapterResult<{ state: string; description: string } | null>>,
+    post: (sha: string, message: string) => Promise<AdapterResult>,
+    lookup: () => Promise<AdapterResult<GitHubQueueState>>): Promise<GitHubQueueState | null> {
+  const revisions = [q.head];
+  if (q.github?.policy_source === "worker" && q.group) revisions.push(q.group);
+  const message = `Loki withdrew queue approval ${q.request}.`;
+  let uncertain = false;
+  for (const sha of revisions) {
+    const status = await observe(sha).catch(() => null);
+    if (!status?.ok || !current(sha)) { uncertain = true; continue; }
+    if (status.value?.state === "failure" && status.value.description === message) continue;
+    if (status.value?.state !== "success" || !(sha === q.head
+      ? status.value.description === `${category}: VERIFIED, no reviewer needed`
+      : approvedGroup(q, status.value.description))) { uncertain = true; continue; }
+    const written = await post(sha, message).catch(() => null);
+    if (!written?.ok) uncertain = true;
+  }
+  const result = await lookup().catch(() => null);
+  if (!result?.ok || result.value.pullRequestId !== q.github?.pull || result.value.head !== q.head ||
+      result.value.base !== q.base || result.value.entry !== null) return null;
+  const statuses = await Promise.all(revisions.map(sha => observe(sha).catch(() => null)));
+  return !uncertain && revisions.every(current) && statuses.every(s => s?.ok && s.value?.state === "failure" && s.value.description === message)
+    ? result.value : null;
+}
+
+/** An open PR with no entry can also mean the original enqueue is still
+ * in flight. Require a fresh independent observation of the exact removal. */
+export function removalEvidence(q: QueueRequest, key: string, heldAt: string, env: NodeJS.ProcessEnv): string | null {
+  const dir = env.LOKI_MERGE_QUEUE_EVIDENCE_DIR;
+  if (!q.github || !q.entry || q.final || !dir || !isAbsolute(dir) || !/^[a-f0-9]{32}$/.test(q.request)) return null;
+  try {
+    const x = JSON.parse(privateReport(join(dir, q.request + ".removed.json"), 8192).toString("utf8"));
+    if (!x || Object.keys(x).length !== 3 || x.entry !== q.entry || typeof x.observed_at !== "string" ||
+        typeof x.signature !== "string" || !/^[a-f0-9]{128}$/.test(x.signature)) return null;
+    const observed = Date.parse(x.observed_at), now = Date.now();
+    if (!(Date.parse(q.github.requested_at) <= observed && Date.parse(heldAt) <= observed && observed <= now &&
+        now - observed <= 900_000) || new Date(observed).toISOString() !== x.observed_at) return null;
+    const message = JSON.stringify(["loki.github.queue.removed.v1", q.repo, q.change, q.github.pull, q.base, q.github.tip,
+      q.head, q.request, q.entry, q.group ?? null, "removed", x.observed_at]);
+    const pub = createPublicKey({ format: "jwk", key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(key, "hex").toString("base64url") } });
+    return verify(null, Buffer.from(message), pub, Buffer.from(x.signature, "hex")) ? createHash("sha256").update(message).digest("hex") : null;
+  } catch { return null; }
 }
 
 export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env, host = codeHost(originOf(repoDir), env)): DeliverDeps {
@@ -500,45 +775,526 @@ export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env,
   const ask = { repoDir, pinnedOrigin, env };
   const record = shipRecordDir(repoDir, env);
   const on = (): boolean => deliverState(repoDir, env).on && !readRecords(record).unreadable; // recheck before an outside act
+  const trustedLook = (r: DeliveryRecord, look: LiveLook) => !signedRecordProblem(lookBody(record, r, look), "journey failure");
+  const recoveryProof = (r: DeliveryRecord) => confirmedFailure(repoDir, env, r);
+  // A missing change does not prove a rollback. The exact previous installation
+  // must have been replaced by the signed reversal, including after a restart.
+  const reversal: NonNullable<DeliverDeps["reversal"]> = (r, { target, environment }) => {
+    const source = recoveryProof(r)?.deployments?.find(d => d.target === target && d.environment === environment);
+    const p = placeOf(repoDir, env), t = p.policy.targets.find(x => x.name === target);
+    if (!source || source.build !== r.merge_commit || !t || source.setup !== yesTo(t).setup) return "unknown";
+    const journal = readShipJournal(record);
+    if (!journal.complete) return "unknown";
+    const here = thereIn({ ...p, lines: journal.lines }, t, environment);
+    if (!here?.commit || here.state !== "live" || !here.healthy) return "unknown";
+    if (here.deploy === source.deploy && here.commit === source.build) return "not";
+    const row = journal.lines.findLast(l => l.id === here.deploy);
+    return row?.kind === "rollback" && row.target === target && row.environment === environment && row.by === "Loki" &&
+      row.commit === source.build && row.data["end"] === "rolled back" && row.data["rolled_back_deploy"] === source.deploy &&
+      row.data["target_sha256"] === source.setup && holds(repoDir, here.commit, source.build) === false ? "done" : "unknown";
+  };
+  // An external rollout can replace the failing sibling while the next target still matches.
+  // Recheck all observable owners before a reversal and before recording recovery.
+  const ownersCurrent = async (r: DeliveryRecord): Promise<boolean> => {
+    const p = placeOf(repoDir, env);
+    if (!p.policy.targets.some(canObserveOwner)) return true;
+    const proof = recoveryProof(r);
+    if (!proof?.deployments?.length) return false;
+    for (const d of proof.deployments) {
+      const t = p.policy.targets.find(x => x.name === d.target);
+      if (!t || yesTo(t).setup !== d.setup) return false;
+      if (!canObserveOwner(t)) continue;
+      const site = thereIn(p, t, d.environment);
+      if (!site?.commit || site.state !== "live") return false;
+      if (site.deploy !== d.deploy && reversal(r, d) !== "done") return false;
+      if (!await providerMatches(p, t, d.environment, site.commit, site.provider_id ?? site.deploy, site)) return false;
+    }
+    return true;
+  };
+  const stillObserved = (d: NonNullable<JourneysAsked["deployments"]>[number], reversing = false, reservation?: string) => {
+    const p = placeOf(repoDir, env), t = p.policy.targets.find(x => x.name === d.target);
+    // The provider has checked ownership. Compare the prior live site behind only our own signed reservation.
+    if (reservation) {
+      const { complete, lines } = readShipJournal(record);
+      if (!complete) return false;
+      p.lines = lines.filter(l => !(l.id === reservation && l.kind === "deploy" && l.target === d.target &&
+        l.environment === d.environment && l.data["end"] === "started"));
+    }
+    if (!t || yesTo(t).setup !== d.setup) return false;
+    const installed = thereIn(p, t, d.environment);
+    if (installed?.state !== "live" || installed.commit !== d.build || installed.deploy !== d.deploy) return false;
+    if (!t.journey_monitor) return !d.report_sha256;
+    if (reversing && !t.journey_monitor.auto_rollback) return false;
+    const monitor = targetMonitor(p, t, d.environment);
+    return !!monitor && !!d.report_sha256 && readJourneyReport(repoDir, monitor, env)?.pin.sha256 === d.report_sha256;
+  };
   const noConflict = (matches: (other: DeliveryRecord) => boolean): boolean => {
     const rows = readRecords(record);
     return !rows.unreadable && !rows.some(matches);
   };
   const lacks = (call: "armMerge" | "disarmMerge", words: string) => (typeof host[call] === "function" ? null : unsupported(`${host.title ?? host.system} cannot ${words}.`));
   const comment = async (change: string, marker: string, body: string): Promise<void> => void (await host.comment({ ...ask, change, marker, body: cleanQuoted(body, 2000) }));
+  const mismatch = "The code host could not confirm the merged pull request against its approved head, target branch and merge commit. Delivery is waiting.";
   const look: DeliverDeps["look"] = async (r) => {
     const m = await host.mergeState({ ...ask, change: r.change });
     if (!m.ok) return m;
+    // Withdraw stale personal approval before unrelated CI, review or fetch
+    // failures can end this pass. A missing target cannot attest to the pair.
+    let armed = m.value.armed === true;
+    const theirs = armed && m.value.state === "open" && r.armed_head === null ? pendingArms(record).get(r.change) : undefined;
+    const observed = theirs?.target && m.value.base === theirs.target.branch ? currentBase(repoDir, m.value.base) : undefined;
+    if (theirs && (m.value.head !== theirs.head || (theirs.target && observed !== theirs.target.sha))) {
+      const back = typeof host.disarmMerge === "function" ? await host.disarmMerge({ ...ask, change: r.change }) : null;
+      if (!back?.ok) return back ?? unsupported(`${host.title ?? host.system} cannot disarm a merge.`);
+      deliverLine(repoDir, "Loki", { act: "disarm", change: r.change, head: m.value.head, about: BY_PERSON }, env);
+      armed = false;
+    }
     if (m.value.state === "open" && (host.system === "github" || host.system === "stand-in")) {
       if (m.value.draft) return no("This pull request is a draft. Loki waits for it to be ready.");
       if (m.value.fork) return no("This branch belongs to another repository. A person reviews it there.");
       if (!m.value.base || m.value.draft !== false || m.value.fork !== false) return no("The target, draft status or source repository of this pull request could not be confirmed.");
     }
+    // A merged response still has to identify the request we authorized. Do not
+    // persist a different commit on a transient or incomplete host response.
+    if (m.value.state === "merged" && r.receipt_pin &&
+        (!r.head || m.value.head !== r.head || m.value.base !== r.base || m.value.fork !== false || m.value.draft !== false))
+      return no(mismatch);
     const [checks, reviews] = [await host.checks({ ...ask, change: r.change, ignore: OWN_STATUSES }), await host.reviews({ ...ask, change: r.change })];
-    if (m.value.state === "open" && !checks.ok) return checks;
+    if (m.value.state === "open" && !checks.ok) {
+      // Only resume a known active request. A person may have cancelled it.
+      if (r.done.includes(mayKey(r)) && (!r.armed_head || m.value.armed === true)) r.recheck_host = true;
+      return checks;
+    }
     if (m.value.state === "open" && !reviews.ok) return reviews;
     const base = m.value.base ?? r.base;
-    const tip = currentBase(repoDir, base);
+    const tip = observed === undefined ? currentBase(repoDir, base) : observed;
     if (m.value.state === "open" && !tip) return no(`The latest commit of the target branch ${base} could not be read.`);
     fetched(repoDir, r.branch);
     const last = new Map<string, string>();
     for (const v of reviews.ok ? reviews.value : []) if (v.state !== "comment") last.set(v.by, v.state);
     const forward = m.value.state === "merged" && !m.value.merge_commit && m.value.head !== null && tip !== null && wasTip(repoDir, m.value.head, tip);
     const commit = forward ? m.value.head : (m.value.merge_commit ?? null);
+    if (m.value.state === "merged" && r.receipt_pin && commit && (!tip || !wasTip(repoDir, commit, tip))) return no(mismatch);
     const behind = m.value.state === "open" && m.value.head !== null && tip !== null && tryGit(repoDir, "merge-base", "--is-ancestor", tip, m.value.head) === null;
-    let armed = m.value.armed === true;
-    // a person's yes is for one commit, and the host does not promise to drop it on a later push: a pass that sees a moved head takes it back
-    const theirs = armed && r.armed_head === null ? personArms(record).get(r.change) : undefined;
-    if (theirs !== undefined && m.value.head !== null && m.value.head !== theirs) {
-      const back = typeof host.disarmMerge === "function" ? await host.disarmMerge({ ...ask, change: r.change }) : null;
-      if (!back?.ok) return back ?? unsupported(`${host.title ?? host.system} cannot disarm a merge.`);
-      deliverLine(repoDir, "Loki", { act: "disarm", change: r.change, head: m.value.head, about: BY_PERSON }, env);
-      armed = false;
-    }
     return yes({ state: m.value.state, head: m.value.head, merge_commit: commit, merged_by: r.armed_head !== null ? null : (m.value.merged_by ?? null) /* an armed merge is the host's: GitHub names the account that armed it */, checks: checks.ok ? checks.value.state : "none", behind, open_remarks: [...last.values()].filter((s) => s === "changes").length, armed, base });
   };
   const rules: DeliverDeps["rules"] = r => localRules(ask, host, r);
+  const post = async (sha: string, state: "success" | "failure", description: string): Promise<AdapterResult> => {
+    try { return await host.setStatus({ ...ask, sha, state, context: STATUS_NAME, description: description.slice(0, 139) }); }
+    catch (e) { return no(said(e), true); }
+  };
+  const withdrawStatus = async (head: string) => {
+    const last = await post(head, "failure", "The automatic merge approval could not be confirmed. A person reviews this change.");
+    return last.ok ? done : no(last.reason, true);
+  };
+  // A separate process lock spans the asynchronous status write. The short
+  // queue-request gate alone only serializes changes to the signed journal.
+  const claimPolicy = () => claimDeliveryLock(join(ensureSub(record, "deliver"), "queue-policy.pid"));
+  const queueTerminal: NonNullable<DeliverDeps["queueTerminal"]> = async (r) => {
+    const saved = r.queue_request;
+    if (!saved?.github || !host.queueState || !host.queuePolicyStatus || host.system !== "github" || host.standIn ||
+        saved.repo !== repoId(repoDir).key || saved.repo !== r.repo || saved.change !== r.change ||
+        saved.base !== r.base || saved.head !== r.head) return null;
+    const pinned = withGate(join(record, "queue-request.gate"), () => {
+      const journal = deliveryJournal(record), q = queueJournal(record, saved);
+      if (!journal.complete || !q?.github || q.final || saved.request !== q.request || q.head !== saved.head ||
+          q.base !== saved.base || !isDeepStrictEqual(saved.github, q.github) || !/^[a-f0-9]{32}$/.test(q.request)) return null;
+      // A withdrawal may have begun with an older record, before the worker
+      // journaled the group. Always withdraw the newest signed pair.
+      r.queue_request = q;
+      const grant = originalQueueGrant(journal.lines, r);
+      if (!grant) return null;
+      const held = queueHold(journal.lines, q.change);
+      if (!held) {
+        const at = new Date();
+        appendShip(record, { id: newShipId(at), kind: "deliver", at: at.toISOString(), target: null, environment: null,
+          commit: q.head, by: null, data: { act: "queue_hold", repo: q.repo, change: q.change, request: q.request,
+            pull: q.github.pull, base: q.base, authority: q.github.authority } });
+      }
+      const hold = queueHold(deliveryJournal(record).lines, q.change);
+      if (!hold || hold.commit !== q.head || hold.data.repo !== q.repo || hold.data.request !== q.request ||
+          hold.data.pull !== q.github.pull || hold.data.authority !== q.github.authority) return null;
+      return { q, grant, hold };
+    });
+    if (!pinned) return null;
+    const { q, grant, hold } = pinned, gh = q.github!;
+    const bound = { ...ask, change: q.change, head: q.head, base: q.base };
+    const current = () => {
+      const log = deliveryJournal(record);
+      return log.complete && repoId(repoDir).key === q.repo && queueHold(log.lines, q.change)?.id === hold.id &&
+        isDeepStrictEqual(queueJournal(record, q), q) && isDeepStrictEqual(originalQueueGrant(log.lines, r), grant);
+    };
+    const owns = (sha: string) => {
+      const rows = readRecords(record);
+      return current() && !rows.unreadable && !rows.some(other => other.change !== q.change && !ended(other) &&
+        (other.armed_head === sha || other.queue_request?.group === sha || (other.head === sha &&
+          (other.intent?.act === "post_answer" || other.done.includes(mayKey(other)) || pendingGitHubQueue(other)))));
+    };
+    const leave = claimPolicy();
+    if (!leave) return null;
+    try {
+      if (!current()) return null;
+      // The signed journal identifies the old pair even after a force push
+      // or replacement. Never use the current PR to choose a write target.
+      const result = await withdrawPolicyPair(q, r.category, owns,
+        revision => host.queuePolicyStatus!({ ...ask, revision, context: STATUS_NAME }),
+        (sha, message) => post(sha, "failure", message), () => host.queueState!(bound));
+      if (!result) return null;
+      const state = result.state === "open" ? "removed" : result.state;
+      if (state === "removed" && (result.branchTip !== gh.tip || result.autoMerge !== false)) return null;
+      return withGate(join(record, "queue-request.gate"), () => {
+        if (!current()) return null;
+        const proof = state === "removed" ? removalEvidence(q, grant.public_key, hold.at, env) : null;
+        if (state === "removed" && !proof) return null;
+        const at = new Date();
+        appendShip(record, { id: newShipId(at), kind: "deliver", at: at.toISOString(), target: null, environment: null,
+          commit: q.head, by: null, data: { act: "queue_terminal", repo: q.repo, change: q.change, request: q.request,
+            pull: gh.pull, state, entry: q.entry ?? null, group: q.group ?? null, base: q.base, tip: gh.tip, proof } });
+        return state;
+      });
+    } finally { leave(); }
+  };
+  // Repair discovery ignores Loki's own reports. A merge must still respect a
+  // later verification failure, including one arriving during a host write.
+  const pendingChecks = "The checks on the code host are still running.";
+  const unreadableChecks = "The current checks on the code host could not be confirmed.";
+  type CheckHold = { why: string; retry: boolean };
+  const checkHold = async (change: string): Promise<CheckHold | null> => {
+    try {
+      const seen = await headChecks(repoDir, change, env, host);
+      if (!seen.ok) return { why: unreadableChecks, retry: true };
+      if (seen.value.red.length) return { why: "A host check failed. Review the pull request before merging.", retry: false };
+      return seen.value.running.length ? { why: pendingChecks, retry: true } : null;
+    } catch { return { why: unreadableChecks, retry: true }; }
+  };
+  const suspend = (r: DeliveryRecord, why: string) => {
+    r.recheck_host = true;
+    r.withdraw_status = true;
+    return no(why);
+  };
+  // A missing approval (including an older cached answer) or another valid receipt cannot inherit the status.
+  const approvedProof = async (base: string, head: string, pin?: string) => {
+    if (!pin) return null;
+    try {
+      const proof = await mergeEvidence(repoDir, record, base, head);
+      return proof.pin && proof.pin === pin && proof.current() ? proof : null;
+    } catch { return null; }
+  };
+  // The request may still be pending when the host replies. A removed
+  // branch rule, changed status sender or lost history invalidates it now.
+  const armAuthority = async (r: DeliveryRecord): Promise<CheckHold | null> => {
+    try {
+      const gate = await rules(r);
+      if (!gate.ok) return { why: gate.reason, retry: true };
+      if (!gate.value.requires_status || !gate.value.auto_merge) return { why: gate.value.say, retry: false };
+      const hold = await historyHold(repoDir, r.category, env);
+      return hold ? { why: hold, retry: false } : null;
+    } catch {
+      return { why: "The branch rules or merge history could not be confirmed.", retry: true };
+    }
+  };
+  // Observation alone can veto delivery. An enrolled queue instead needs
+  // the original signed request and fresh independent confirmation at each gate.
+  const queueGuard = async (r: DeliveryRecord): Promise<string | null> => {
+    const blocked = "The GitHub queue entry and combined revision are unconfirmed. Review the queue on GitHub before a separate deployment.";
+    const journal = deliveryJournal(record);
+    if (!journal.complete || queueHold(journal.lines, r.change)) return blocked;
+    if (r.queue_request?.github || journal.lines.some(l => l.kind === "deliver" && l.data.act === "queue_request" && l.data.change === r.change)) {
+      if (!r.merge_commit) return blocked;
+      const result = await githubQueue(r, false);
+      return result && "final" in result && result.final === r.merge_commit ? null : blocked;
+    }
+    const inspect = env.LOKI_GITHUB_QUEUE_OBSERVE === "1";
+    const automatic = !!r.receipt_pin || !!r.status_app_id || r.done.includes(mayKey(r)) || mayBeArmed(r);
+    if (!inspect && (!automatic || !r.merge_commit)) return null;
+    if (!automatic) return "The queue observation needs a current signed merge decision. Review the pull request on GitHub.";
+    if (r.repo !== repoId(repoDir).key || !r.head || !/^[a-f0-9]{40}$/.test(r.head) || !r.base) return blocked;
+    const authority = queueAuthority(repoDir, env, r);
+    if (!authority || !on()) return "The current signed delivery and merge permissions could not be confirmed.";
+    const rules = await host.branchRules({ ...ask, branch: r.base });
+    if (!rules.ok || rules.value.branch !== r.base || typeof rules.value.merge_queue !== "boolean" ||
+        queueAuthority(repoDir, env, r) !== authority || !on()) return blocked;
+    if (!rules.value.merge_queue) return null;
+    // Persist the veto before any further lookup. Removing the environment
+    // setting or losing a host reply cannot make this PR eligible again.
+    withGate(join(record, "queue-request.gate"), () => {
+      const before = deliveryJournal(record);
+      if (!before.complete || queueAuthority(repoDir, env, r) !== authority) throw new Error(blocked);
+      if (queueHold(before.lines, r.change)) return;
+      const at = new Date();
+      appendShip(record, { id: newShipId(at), kind: "deliver", at: at.toISOString(), by: null,
+        target: null, environment: null, commit: r.head,
+        data: { act: "queue_hold", repo: r.repo, change: r.change, base: r.base, authority } });
+    });
+    const rule = rules.value;
+    const pins = rule.status_sources?.filter(s => s.context.toLowerCase() === STATUS_NAME.toLowerCase());
+    if (!rule.pull_request || rule.required_reviews !== 0 || rule.review_gate !== false || rule.unexamined_rules !== false ||
+        !rule.required_statuses.includes(STATUS_NAME) || !pins?.length || pins.some(p => p.integration_id !== r.status_app_id))
+      return "The current branch rules or the trusted GitHub App require a maintainer's review.";
+    const pr = await host.mergeState({ ...ask, change: r.change });
+    if (!pr.ok || pr.value.state !== "open" || pr.value.head !== r.head || pr.value.base !== r.base ||
+        pr.value.draft !== false || pr.value.fork !== false || pr.value.armed !== false ||
+        currentBase(repoDir, r.base) !== r.customer_base) return blocked;
+    const checks = await host.checks({ ...ask, change: r.change, ignore: [STATUS_NAME] });
+    if (!checks.ok || checks.value.state !== "green" || checks.value.red?.length || checks.value.running?.length) return blocked;
+    const answer = await mergeAnswer(placeOf(repoDir, env), r.customer_base!, r.head, { red: [], running: [] });
+    if (!answer.may || answer.category !== r.category || answer.receipt_pin !== r.receipt_pin ||
+        answer.customer_pin !== r.customer_pin || queueAuthority(repoDir, env, r) !== authority)
+      return "The approved head or the signed merge permission changed. Review the pull request on GitHub.";
+    return blocked;
+  };
+  const prepareArm = async (r: DeliveryRecord, head: string) => {
+    if (r.queue_request || queueGrant(repoDir, r.category, env)) return no("A queue permission cannot authorize a direct merge.");
+    if (r.head !== head || r.withdraw_status || !r.done.includes(mayKey(r)))
+      return no("This revision has no current automatic merge approval. Review the pull request on the host.");
+    if (!on()) return no(OFF);
+    const lack = lacks("armMerge", "arm a merge");
+    if (lack) return lack;
+    // Re-read after the policy calculation. The host also needs to match this exact head and enforce the current base when it merges.
+    const now = await look(r);
+    if (!now.ok) {
+      r.withdraw_status = true;
+      return no(now.reason);
+    }
+    if (now.value.checks === "pending") return suspend(r, pendingChecks);
+    if (now.value.state !== "open" || now.value.head !== head || now.value.base !== r.base || now.value.behind || now.value.open_remarks || now.value.checks === "red") {
+      r.withdraw_status = true;
+      return no("The pull request changed before arming. Nothing was armed.");
+    }
+    const hold = await armAuthority(r);
+    if (hold) {
+      r.withdraw_status = true;
+      return hold.retry ? suspend(r, hold.why) : no(hold.why);
+    }
+    if (!r.status_app_id || trustedApp(repoDir, r.category, env) !== r.status_app_id) return no("The GitHub App trusted for this change could not be confirmed. A person reviews it.");
+    if (!on()) return no(OFF);
+    const changed = await checkHold(r.change);
+    if (changed?.retry) return suspend(r, changed.why);
+    const base = currentBase(repoDir, r.base);
+    if (changed || !base || r.customer_base !== base || !await approvedProof(base, head, r.receipt_pin)) {
+      const why = changed?.why ?? RECEIPT_CHANGED;
+      const last = await post(head, "failure", why);
+      if (!last.ok) r.withdraw_status = true;
+      return no(last.ok ? why : last.reason);
+    }
+    if (!on()) return no(OFF);
+    if (trustedApp(repoDir, r.category, env) !== r.status_app_id) return no("The trusted GitHub App changed before arming. A person reviews this change.");
+    const customer = customerHold(repoDir, base, head, r.customer_pin, env);
+    if (customer) return no(customer);
+    return yes(base);
+  };
+  const approvalHold = (delivery: DeliveryRecord, target: string) => {
+    return deliveryReview(record, delivery, target).hold?.say ?? null;
+  };
+  const signArm = (r: DeliveryRecord, act: "arm_request" | "arm") => {
+    const before = deliveryJournal(record);
+    const prior = automaticRequests(before.lines).get(r.change);
+    if (!before.complete || r.repo !== repoId(repoDir).key || !r.receipt_pin || !r.status_app_id || !r.customer_base || !r.head ||
+        (act === "arm" && (!prior || !approvedArm(prior, r, "arm_request"))))
+      throw new Error("The signed automatic merge request is missing or changed.");
+    deliverLine(repoDir, null, { act, change: r.change, run_id: r.run_id, repo: r.repo, base: r.base, branch: r.branch, head: r.head,
+      ids: r.ids, trace_id: r.trace_id, receipt_pin: r.receipt_pin, customer_base: r.customer_base,
+      status_app_id: r.status_app_id, targets: r.targets, ...(r.customer_pin ? { customer_pin: r.customer_pin } : {}) }, env);
+    const after = deliveryJournal(record);
+    const saved = automaticRequests(after.lines).get(r.change);
+    if (!after.complete || !saved || !approvedArm(saved, r, act))
+      throw new Error("The automatic merge request could not be recorded.");
+  };
+  // The queue receipt comes from the operator's independent integration, not
+  // a PR comment, a local task or GitHub's synthetic queue entry head.
+  const confirmedGroup = (q: QueueRequest, key: string, final: string): { entry: string; group: string } | null => {
+    const dir = env.LOKI_MERGE_QUEUE_EVIDENCE_DIR;
+    if (!q.github || !dir || !isAbsolute(dir) || !/^[a-f0-9]{32}$/.test(q.request)) return null;
+    try {
+      const file = join(dir, q.request + ".json"), st = lstatSync(file);
+      if (!st.isFile() || st.nlink !== 1 || st.size > 8192) return null;
+      const x = JSON.parse(readFileSync(file, "utf8"));
+      if (!x || typeof x.entry !== "string" || !/^[A-Za-z0-9_+.=:/-]{1,256}$/.test(x.entry) ||
+          typeof x.group !== "string" || !/^[a-f0-9]{40}$/.test(x.group) ||
+          typeof x.signature !== "string" || !/^[a-f0-9]{128}$/.test(x.signature) ||
+          typeof x.observed_at !== "string" || (q.entry && q.entry !== x.entry) || (q.group && q.group !== x.group) ||
+          (q.final && q.final !== final)) return null;
+      const observed = Date.parse(x.observed_at), now = Date.now();
+      if (!(Date.parse(q.github.requested_at) <= observed && observed <= now && now - observed <= 900_000) ||
+          new Date(observed).toISOString() !== x.observed_at) return null;
+      const message = JSON.stringify(["loki.github.queue.v1", q.repo, q.change, q.github.pull, q.base, q.github.tip,
+        q.head, q.request, x.entry, x.group, final, "verified", x.observed_at]);
+      const pub = createPublicKey({ format: "jwk", key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(key, "hex").toString("base64url") } });
+      return verify(null, Buffer.from(message), pub, Buffer.from(x.signature, "hex")) ? { entry: x.entry, group: x.group } : null;
+    } catch { return null; }
+  };
+  const githubQueue: NonNullable<DeliverDeps["githubQueue"]> = async (r, maySubmit) => {
+    const wait = (message: string, revoke = false) => ({ wait: message, revoke });
+    const changed = changedQueue;
+    const uncertain = () => wait("Confirm the original GitHub queue request. Loki will only look it up.");
+    const journal = deliveryJournal(record);
+    const existing = journal.lines.findLast(l => l.kind === "deliver" && l.data.act === "queue_request" && l.data.change === r.change);
+    const grant = queueGrant(repoDir, r.category, env);
+    if (!grant && !existing && !r.queue_request) return null;
+    const rechecking = !maySubmit && !!existing && !!r.merge_commit && !!r.intent &&
+      ["deploy_preview", "deploy_staging", "deploy_production"].includes(r.intent.act);
+    if (!journal.complete || queueHold(journal.lines, r.change) || !grant || grant.branch !== r.base ||
+        !host.queueState || !host.queueVerified || !host.enqueuePullRequest || !r.head || !r.customer_base || !r.receipt_pin ||
+        r.repo !== repoId(repoDir).key || r.armed_head || r.worker_proof || (r.intent && !rechecking) || r.withdraw_status) return changed();
+    const authority = queueAuthority(repoDir, env, r);
+    const current = () => {
+      const log = deliveryJournal(record);
+      const permission = queueGrant(repoDir, r.category, env);
+      return log.complete && !queueHold(log.lines, r.change) && permission?.branch === grant.branch &&
+        permission.policy_source === grant.policy_source && permission.check_app_id === grant.check_app_id && permission.public_key === grant.public_key && !!authority && on() && queueAuthority(repoDir, env, r) === authority;
+    };
+    if (!authority || !current()) return changed();
+    const bound = { ...ask, change: r.change, head: r.head, base: r.base };
+    const head = r.head, tip = r.customer_base;
+    const request: QueueRequest = { repo: r.repo, change: r.change, head, base: r.base, request: randomBytes(16).toString("hex") };
+    let q = queueJournal(record, request);
+    if ((existing && !q) || (r.queue_request && q?.request !== r.queue_request.request) ||
+        (q && (q.head !== head || q.base !== r.base || q.github?.tip !== tip || q.github.authority !== authority || q.github.policy_source !== grant.policy_source))) return changed();
+    const signed = () => automaticRequests(deliveryJournal(record).lines).get(r.change);
+    const validArm = () => {
+      const line = signed();
+      return !!line && (approvedArm(line, r, "arm_request") || approvedArm(line, r));
+    };
+    if (q && !validArm()) return changed();
+    const recheck = async () => {
+      if (!current() || !validArm() || !host.queueVerified || !r.receipt_pin) return false;
+      const [authorityHold, checks, verified, combined] = await Promise.all([armAuthority(r), checkHold(r.change),
+        host.queueVerified({ ...ask, revision: head, app: grant.check_app_id }),
+        q?.group && grant.policy_source === "worker"
+          ? host.queueVerified({ ...ask, revision: q.group, app: grant.check_app_id, member: { head, base: tip } }) : null]);
+      if (authorityHold || checks || !verified.ok || (combined && !combined.ok) || currentBase(repoDir, r.base) !== tip) return false;
+      const answer = await mergeAnswer(placeOf(repoDir, env), tip, head, { red: [], running: [] }, r.base);
+      return answer.may && answer.category === r.category && answer.receipt_pin === r.receipt_pin &&
+        answer.customer_pin === r.customer_pin && current() && validArm();
+    };
+    const gate = await rules(r);
+    if (!gate.ok || !gate.value.requires_status || !gate.value.auto_merge || !current()) return changed();
+    const state = await host.queueState(bound).catch(() => null);
+    if (!state?.ok) {
+      if (!q || r.merge_commit) return uncertain();
+      // queueState also refuses changed heads. Never treat a refusal as
+      // evidence that the approved revision is still the current PR.
+      const identity = await host.mergeState({ ...ask, change: r.change }).catch(() => null);
+      if (!identity?.ok || identity.value.state !== "open" || identity.value.head !== head ||
+          identity.value.base !== r.base || identity.value.fork !== false || identity.value.draft !== false) return changed();
+      return queueWait(uncertain().wait, recheck);
+    }
+    const pr = state.value;
+    if (!current() || !queueEligible(pr, head, r.base, q?.github?.pull)) return changed();
+    const persist = (next: QueueRequest) => {
+      withGate(join(record, "queue-request.gate"), () => {
+        if (!current() || !validArm()) throw new Error("Queue permission changed.");
+        queueJournal(record, next, true);
+      });
+      r.queue_request = next;
+    };
+    if (!q) {
+      if (pr.state !== "open" || pr.entry || pr.branchTip !== tip || r.merge_commit || signed()) return changed();
+      if (!maySubmit) return wait("Another change of this repository merges first.");
+      const dir = env.LOKI_MERGE_QUEUE_EVIDENCE_DIR;
+      if (!dir || !isAbsolute(dir) || !lstatSync(dir, { throwIfNoEntry: false })?.isDirectory())
+        return wait("Configure an independent queue evidence directory before submission.");
+      const view = await look(r);
+      if (!view.ok || view.value.state !== "open" || view.value.base !== r.base || view.value.head !== head ||
+          view.value.armed || view.value.open_remarks || view.value.behind || view.value.checks !== "green" ||
+          currentBase(repoDir, r.base) !== tip || await checkHold(r.change) || !await approvedProof(tip, head, r.receipt_pin)) return changed();
+      const verified = await host.queueVerified({ ...ask, revision: head, app: grant.check_app_id });
+      if (!verified.ok) return wait(verified.reason);
+      const answer = await mergeAnswer(placeOf(repoDir, env), tip, head, { red: [], running: [] }, r.base);
+      if (!answer.may || answer.receipt_pin !== r.receipt_pin || answer.customer_pin !== r.customer_pin || answer.category !== r.category ||
+          !current() || await armAuthority(r)) return changed();
+      request.github = { pull: pr.pullRequestId, tip, authority, policy_source: grant.policy_source, requested_at: new Date().toISOString() };
+      const leave = claimPolicy();
+      if (!leave) return uncertain();
+      try {
+        const result = await submitQueueRequest(record, r, request, () => current() && !signed(),
+          () => signArm(r, "arm_request"), () => host.enqueuePullRequest!({ ...bound, pullRequestId: pr.pullRequestId, branchTip: tip,
+            request: request.request, recheck, authorized: () => current() && validArm() && queueJournal(record, request)?.request === request.request }));
+        if (!result) return queueWait(uncertain().wait, recheck);
+        if (!result.ok || result.value.request !== request.request)
+          return !result.ok && !result.unsure ? changed() : queueWait(uncertain().wait, recheck);
+        if (!current() || !validArm()) return changed();
+        return wait("GitHub accepted the request. Waiting for combined checks and the final branch update.");
+      } finally { leave(); }
+    }
+    r.queue_request = q;
+    if (pr.state === "open") {
+      if (pr.branchTip !== tip || (q.entry && pr.entry && q.entry !== pr.entry) || q.final) return changed();
+      if (!pr.entry) return queueWait(uncertain().wait, recheck);
+      if (!q.entry) { q = { ...q, entry: pr.entry }; persist(q); }
+      if (grant.policy_source === "external") return queueWait("Waiting for independent checks and the policy App on the combined revision.", recheck);
+      // The queue head is only a candidate. A single-member group must have
+      // exactly the approved parents and tree, plus its own successful check.
+      if (q.group && pr.entryHead && q.group !== pr.entryHead) return changed();
+      if (q.group) {
+        if (pr.entryHead !== q.group || pr.entryBase !== tip || !host.queuePolicyStatus) return changed();
+        const status = await host.queuePolicyStatus({ ...ask, revision: q.group, context: STATUS_NAME }).catch(() => null);
+        if (!status?.ok || !status.value) return queueWait("Confirm the original combined status on GitHub. It will not be posted twice.", recheck);
+        if (status.value.state !== "success" || !approvedGroup(q, status.value.description)) return changed();
+        return queueWait("GitHub is checking the original combined revision.", recheck);
+      }
+      const group = pr.entryHead;
+      if (!group || pr.entryBase !== tip || group === head || group === tip)
+        return queueWait("Waiting for a single-member combined revision at the approved base.", recheck);
+      const checked = await host.queueVerified({ ...ask, revision: group, app: grant.check_app_id, member: { head, base: tip } });
+      if (!checked.ok) return queueWait(checked.reason, recheck);
+      if (!await recheck()) return changed();
+      const again = await host.queueState(bound);
+      if (!again.ok) return queueWait(uncertain().wait, recheck);
+      const latest = again.value;
+      if (!queueEligible(latest, head, r.base, pr.pullRequestId) || latest.state !== "open" || latest.entry !== q.entry ||
+          latest.entryHead !== group || latest.entryBase !== tip || latest.branchTip !== tip || !current() || !validArm()) return changed();
+      // Journal once before the remote write. An ambiguous response needs
+      // reconciliation, never a second green status from a stale worker.
+      const leave = claimPolicy();
+      if (!leave) return uncertain();
+      try {
+        const won = withGate(join(record, "queue-request.gate"), () => {
+          const original = queueJournal(record, q!);
+          if (!current() || !validArm() || original?.request !== q!.request || original.group || original.entry !== pr.entry) return false;
+          r.queue_request = { ...original, group };
+          queueJournal(record, r.queue_request, true);
+          return true;
+        });
+        if (!won) return uncertain();
+        if (!current() || !validArm()) return changed();
+        const policy = await post(group, "success", groupApproval(q));
+        if (!current() || !validArm()) return changed();
+        return wait(policy.ok ? "Waiting for GitHub to confirm the resulting commit." : "Confirm the original combined policy status on GitHub.");
+      } finally { leave(); }
+    }
+    const final = pr.mergeCommit;
+    if (!final || pr.branchTip !== final || !current() || !validArm() || (r.merge_commit && r.merge_commit !== final)) return changed();
+    if (grant.policy_source === "worker") {
+      if (!q.group || !host.queuePolicyStatus) return changed();
+      const policy = await host.queuePolicyStatus({ ...ask, revision: q.group, context: STATUS_NAME });
+      if (!policy.ok || policy.value?.state !== "success" || !approvedGroup(q, policy.value.description)) return changed();
+    }
+    const proof = confirmedGroup(q, grant.public_key, final);
+    if (!proof) return wait("Waiting for independent evidence of the queue entry, group and resulting branch update.");
+    const verified = await host.queueVerified({ ...ask, revision: proof.group, app: grant.check_app_id, final });
+    if (!verified.ok) return wait(verified.reason);
+    const seen = await look(r);
+    if (!seen.ok || seen.value.state !== "merged" || seen.value.head !== head || seen.value.merge_commit !== final ||
+        seen.value.base !== r.base || currentBase(repoDir, r.base) !== final || !current() || !validArm() ||
+        !await approvedProof(tip, head, r.receipt_pin) || customerHold(repoDir, tip, head, r.customer_pin, env)) return changed();
+    if (!q.group) { q = { ...q, ...proof }; persist(q); }
+    if (!q.final) persist({ ...q, final });
+    const line = signed();
+    if (!line || !current()) return changed();
+    if (approvedArm(line, r, "arm_request")) signArm(r, "arm");
+    else if (!approvedArm(line, r)) return changed();
+    return { final };
+  };
   return {
+    withdrawStatus, approvalHold, queueTerminal,
+    ...(host.system === "github" && !host.standIn ? { queueGuard, githubQueue } : {}),
+    confirmArm: r => {
+      // A restart can find the confirmation already signed and the old intent still on disk.
+      const journal = deliveryJournal(record), existing = automaticRequests(journal.lines).get(r.change);
+      if (journal.complete && existing && approvedArm(existing, r)) return;
+      signArm(r, "arm");
+    },
     now: () => new Date(),
     state: () => deliverState(repoDir, env),
     save: (r) => {
@@ -559,14 +1315,45 @@ export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env,
     },
     emit: (r, s) => {
       appendDeliveryEvent(repoDir, { repo: r.repo, change: r.change, pr_url: r.pr_url, state: s.state, act: s.act, by: s.by, say: s.say, ok: s.ok, n: s.n, ids: s.ids, trace_id: s.trace_id }, () => new Date(), "delivery.step");
-      if (s.ok && (s.act === "arm" || s.act === "disarm" || s.act === "answer" || s.act === "revert"))
-        deliverLine(repoDir, s.by, { act: s.act, change: r.change, head: r.head, ids: s.ids, trace_id: s.trace_id,
-          ...(s.act === "arm" && r.customer_pin && r.customer_base && r.status_app_id ?
-            { customer_pin: r.customer_pin, customer_base: r.customer_base, status_app_id: r.status_app_id, targets: r.targets } : {}) }, env);
+      if (s.ok && (s.act === "disarm" || s.act === "answer" || s.act === "revert"))
+        deliverLine(repoDir, s.by, { act: s.act, change: r.change, head: r.head, ids: s.ids, trace_id: s.trace_id }, env);
     },
     // two changes that are both answered would hold each other for ever: the one opened first goes first
     mergeTurn: (r) => noConflict((o) => o.repo === r.repo && o.change !== r.change && (o.state === "armed" || (o.state === "answered" && `${o.opened_at} ${o.change}` < `${r.opened_at} ${r.change}`))),
-    newest: (r) => noConflict((o) => o.repo === r.repo && o.change !== r.change && (o.state === "live" || o.state === "watching") && `${o.merged_at ?? ""} ${o.change}` > `${r.merged_at ?? ""} ${r.change}`),
+    signLook: (r, look) => {
+      const signed = signDeployRecord(lookBody(record, r, look));
+      return signed ? { ...look, signature: signed["signature"] } : null;
+    },
+    trustedLook, reversal, ownersCurrent,
+    recovered: async (r, places) => {
+      const proof = recoveryProof(r);
+      if (!proof || !places.length || !r.merge_commit || !on()) return false;
+      const guards: (() => boolean)[] = [];
+      for (const { target, environment } of places) {
+        const p = placeOf(repoDir, env), t = p.policy.targets.find(x => x.name === target);
+        if (!t || !deliverState(repoDir, env).targets.includes(target)) return false;
+        const restored = thereIn(p, t, environment);
+        if (!restored?.commit || holds(repoDir, restored.commit, r.merge_commit) !== false) return false;
+        if (reversal(r, { target, environment }) !== "done") return false;
+        const url = liveUrl(t, environment, restored.url);
+        if (!url) return false;
+        const guard = deploymentGuard(p, t, environment, restored, url);
+        if (!guard()) return false;
+        guards.push(guard);
+        // Bypass the pre-deployment and watch caches. A healthy endpoint can still return the wrong amount.
+        const answer = await targetJourneys(p, t, environment, new Map());
+        if (!answer?.may || !answer.confirmed || answer.passing !== answer.confirmed) return false;
+        if (t.journey_monitor) {
+          const monitor = targetMonitor(p, t, environment);
+          guards.push(() => !!monitor && !!answer.report && readJourneyReport(repoDir, monitor, env)?.pin.sha256 === answer.report.sha256);
+        }
+      }
+      // Never report a full recovery if a sibling changed while the other sites were being restored.
+      const untouched = proof.deployments?.filter(d => !places.some(p => p.target === d.target && p.environment === d.environment));
+      return await ownersCurrent(r) && on() && !!recoveryProof(r) && guards.every(current => current()) && !!untouched?.every(d =>
+        d.environment === "production" && holds(repoDir, d.build, r.merge_commit!) === false && stillObserved(d, true));
+    },
+    newest: (r) => noConflict((o) => o.repo === r.repo && o.change !== r.change && (o.state === "live" || o.state === "watching" || (o.state === "waiting_for_yes" && placedOn(o, "production").length > 0)) && `${o.merged_at ?? ""} ${o.change}` > `${r.merged_at ?? ""} ${r.change}`),
     look,
     rules,
     answer: async (r) => {
@@ -598,17 +1385,21 @@ export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env,
       if (!after.ok) return yes({ head: null, usd, left: 1 }); // the next step looks again
       return yes({ head: after.value.head, usd, left: after.value.open_remarks + (after.value.behind ? 1 : 0) + (after.value.checks === "red" ? 1 : 0) });
     },
-    sealed: async (commit) => {
+    sealed: async (commit, expectedRun) => {
       try {
         fetched(repoDir, commit);
         const got = await verifiedReceipt(repoDir, record, commit);
-        return yes({ verified: !("why" in got), why: "why" in got ? got.why : null });
+        if (expectedRun && !("why" in got) && (got.head !== commit || got.run_id !== expectedRun))
+          return yes({ verified: false, why: "Waiting for the proof of this run on the exact pull request commit." });
+        const queue = !("why" in got) && got.head === commit && got.queue?.repo === repoId(repoDir).key
+          ? { run: got.run_id, work: got.queue.work, trace: got.queue.trace } : null;
+        return yes({ verified: !("why" in got), why: "why" in got ? got.why : null, ...(queue ? { queue } : {}) });
       } catch (e) {
         return no(said(e), true);
       }
     },
-    journeys: async (at, first) => {
-      if (at === "live") return journeysLive(repoDir, env, first);
+    journeys: async (at, first, watching) => {
+      if (at === "live") return journeysLive(repoDir, env, first, watching);
       if (journeysState(repoDir, env).confirmed === 0) {
         const none = journeysAnswer(repoDir, at, env); // nothing to run, so the app is not started
         return yes({ may: none.may, reasons: none.reasons });
@@ -617,77 +1408,129 @@ export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env,
       return ran.ok ? yes({ may: ran.value.may, reasons: ran.value.reasons }) : ran;
     },
     mergeAnswer: async (r, head) => {
+      const cached = r.done.includes(mayKey(r));
+      let green = cached;
+      const withdraw = async (why: string) => {
+        const last = await post(head, "failure", why);
+        if (!last.ok) r.withdraw_status = true;
+        return last;
+      };
+      // A missing or pending answer is temporary. If an earlier yes was posted,
+      // revoke it and restart verification after disarming, without a manual veto.
+      const retry = (why: string) => green ? suspend(r, why) : no(why);
+      if (r.worker_proof && !workerScope.getStore()?.evidence?.dir)
+        return retry("The Hub cannot confirm this worker run. Check its permission and proof before merging.");
       try {
         const base = currentBase(repoDir, r.base);
-        if (!base) return no(`The latest commit of the target branch ${r.base} could not be read.`);
+        if (!base) return retry(`The latest commit of the target branch ${r.base} could not be read.`);
         fetched(repoDir, head);
         const checks = await headChecks(repoDir, r.change, env, host);
-        if (!checks.ok) return checks;
-        // the answer is given once the checks have ended: a no because one still runs would send the change to a person for good. An armed merge waits for them on the host.
-        if (checks.value.running.length && !checks.value.red.length && r.armed_head === null) return no("The checks on the code host are still running.");
-        const a = await mergeAnswer(placeOf(repoDir, env), base, head, { red: checks.value.red, running: [] });
-        if (!on()) return no(OFF);
-        if (a.may && r.done.includes(mayKey(r)) && (r.customer_pin !== a.customer_pin || (a.customer_pin && r.customer_base !== base))) {
+        if (!checks.ok) return retry(unreadableChecks);
+        if (checks.value.running.length && !checks.value.red.length) return retry(pendingChecks);
+        const a = await mergeAnswer(placeOf(repoDir, env), base, head, { red: checks.value.red, running: [] }, r.worker_proof ? undefined : r.base);
+        if (!on()) return retry(OFF);
+        if (a.may && cached && (r.receipt_pin !== a.receipt_pin || r.customer_base !== base)) {
+          a.may = false;
+          a.reasons.push(RECEIPT_CHANGED);
+        }
+        if (a.may && cached && r.customer_pin !== a.customer_pin) {
           a.may = false;
           a.reasons.push("The confirmed customer examples changed after the merge status. A person reviews this change.");
         }
         const app = a.may ? trustedApp(repoDir, a.category, env) : null;
-        const answer = { may: a.may, category: a.category as string, reasons: a.reasons, ...(a.customer_pin ? { customer_pin: a.customer_pin, customer_base: base } : {}), ...(app ? { status_app_id: app } : {}) };
+        const answer = { may: a.may, category: a.category as string, reasons: a.reasons, ...(a.may ? { receipt_pin: a.receipt_pin, customer_base: base } : {}), ...(a.customer_pin ? { customer_pin: a.customer_pin } : {}), ...(app ? { status_app_id: app } : {}) };
         const manual = (why: string) => yes({ may: false, category: a.category, reasons: [why] });
         // The status is scoped to a commit. Never let a cached yes or an in-flight post transfer to a new sender, target or head.
-        const changed = async (): Promise<string | null> => {
+        const changed = async (): Promise<string | CheckHold | null> => {
           const gate = await rules({ ...r, category: a.category });
           if (!gate.ok) return "The host's branch rules could not be confirmed. A person reviews this change.";
           if (!gate.value.requires_status || !gate.value.auto_merge) return gate.value.say;
           const pr = await host.mergeState({ ...ask, change: r.change });
           if (!pr.ok || pr.value.state !== "open" || pr.value.head !== head || pr.value.base !== r.base || pr.value.fork !== false || pr.value.draft !== false || currentBase(repoDir, r.base) !== base)
             return "The pull request changed or could not be confirmed while checking the merge status.";
+          const grant = queueGrant(repoDir, a.category, env);
+          if (grant) {
+            const check = await host.queueVerified?.({ ...ask, revision: head, app: grant.check_app_id });
+            if (!check?.ok) return { why: "A successful Loki verify check from the signed App is required on this head.", retry: true };
+          }
           const hold = await historyHold(repoDir, a.category, env);
           if (hold) return hold;
+          const checks = await checkHold(r.change);
+          if (checks) return checks;
+          if (!await approvedProof(base, head, a.receipt_pin)) return RECEIPT_CHANGED;
           if (!app || trustedApp(repoDir, a.category, env) !== app) return againSay(a.category);
           return on() ? customerHold(repoDir, base, head, a.customer_pin, env) : OFF;
         };
+        const revoke = async (hold: string | CheckHold) => {
+          if (typeof hold !== "string" && hold.retry) return retry(hold.why);
+          const why = typeof hold === "string" ? hold : hold.why;
+          if (!green) return manual(why);
+          const last = await withdraw(why);
+          return last.ok ? manual(why) : no(last.reason, true);
+        };
         if (a.may) {
           const why = await changed();
-          if (why) return manual(why);
-          if (r.done.includes(mayKey(r))) return yes(answer);
+          if (why) return revoke(why);
+          if (cached) return yes(answer);
         }
-        const post = (state: "success" | "failure", description: string) => host.setStatus({ repoDir, sha: head, state, context: STATUS_NAME, description: description.slice(0, 139), pinnedOrigin, env });
-        const told = await post(a.may ? "success" : "failure", a.may ? `${a.category}: VERIFIED, no reviewer needed` : a.reasons[0]!);
+        const leave = a.may && host.system === "github" && !host.standIn ? claimPolicy() : () => {};
+        if (!leave) return retry("A queue policy write is still pending.");
+        let told: AdapterResult;
+        try {
+          if (a.may && (!on() || trustedApp(repoDir, a.category, env) !== app || queueHold(deliveryJournal(record).lines, r.change)))
+            return manual(againSay(a.category));
+          told = await post(head, a.may ? "success" : "failure", a.may ? `${a.category}: VERIFIED, no reviewer needed` : a.reasons[0]!);
+        } finally { leave(); }
         if (!told.ok && told.unsupported && a.may) return manual("This code host cannot post the merge policy check. A person reviews and merges this change.");
-        if (!told.ok && !told.unsupported) return no(told.reason); // the same status again changes nothing, so this act may be tried again
-        const why = a.may ? await changed() : null;
-        if (why) {
-          // Withdraw the yes on the original commit only. The host remains responsible for enforcing the matching sender.
-          const last = await post("failure", why);
-          return last.ok ? manual(why) : no(last.reason);
+        if (!told.ok && a.may) {
+          green = true; // the host may have accepted the post before the reply was lost
+          return revoke(told.reason);
         }
+        if (!told.ok && cached) {
+          r.withdraw_status = true;
+          return no(told.reason, true);
+        }
+        if (!told.ok && !told.unsupported) return no(told.reason);
+        green = a.may;
+        const why = a.may ? await changed() : null;
+        if (why) return revoke(why);
         return yes(answer);
       } catch (e) {
-        return no(said(e));
+        return retry(said(e));
       }
     },
     arm: async (r, head) => {
-      if (!on()) return no(OFF);
-      const lack = lacks("armMerge", "arm a merge");
-      if (lack) return lack;
-      // Re-read after the policy calculation. The host also needs to match this exact head and enforce the current base when it merges.
-      const now = await look(r);
-      if (!now.ok) return now;
-      if (now.value.state !== "open" || now.value.head !== head || now.value.base !== r.base || now.value.behind || now.value.open_remarks || now.value.checks === "red" || now.value.checks === "pending") return no("The pull request changed before arming. Nothing was armed.");
-      const gate = await rules(r);
-      if (!gate.ok) return gate;
-      if (!gate.value.requires_status || !gate.value.auto_merge) return no(gate.value.say);
-      const hold = await historyHold(repoDir, r.category, env);
-      if (hold) return no(hold);
-      if (!r.status_app_id || trustedApp(repoDir, r.category, env) !== r.status_app_id) return no("The GitHub App trusted for this change could not be confirmed. A person reviews it.");
-      if (!on()) return no(OFF);
-      const base = currentBase(repoDir, r.base);
-      if (!base || (r.customer_pin && r.customer_base !== base)) return no("The approved base could not be confirmed before arming.");
-      const customer = customerHold(repoDir, base, head, r.customer_pin, env);
-      if (customer) return no(customer);
-      const got = await host.armMerge({ ...ask, change: r.change, head });
-      return !got.ok ? got : got.value.armed ? done : no("the host did not arm the merge");
+      // Before dispatch, a lost read cannot mean an arm was sent. Returning
+      // an uncertain arm here could cancel a person's independent request.
+      const ready = await prepareArm(r, head).catch(() => suspend(r, unreadableChecks));
+      if (!ready.ok) return ready;
+      const base = ready.value;
+      if (!r.status_app_id || trustedApp(repoDir, r.category, env) !== r.status_app_id || queueGrant(repoDir, r.category, env))
+        return suspend(r, "The direct merge permission changed before dispatch.");
+      signArm(r, "arm_request");
+      if (!on()) {
+        deliverLine(repoDir, "Loki", { act: "disarm", change: r.change, head, about: AUTO_OVER }, env);
+        return no(OFF);
+      }
+      const got = await host.armMerge({ ...ask, change: r.change, head }).catch(e => no(said(e), true));
+      if (got.ok ? !got.value.armed : !got.unsure) {
+        deliverLine(repoDir, "Loki", { act: "disarm", change: r.change, head, about: AUTO_OVER }, env);
+        return got.ok ? no("the host did not arm the merge") : got;
+      }
+      // An accepted or uncertain arm must be cancelled, even if the failure status cannot be posted.
+      const observed = await host.mergeState({ ...ask, change: r.change }).catch(e => no(said(e), true));
+      const unchanged = observed.ok && observed.value.head === head && observed.value.base === r.base &&
+        (observed.value.state === "merged" || (observed.value.state === "open" && observed.value.draft === false &&
+          observed.value.fork === false && currentBase(repoDir, r.base) === base));
+      const after = await armAuthority(r) ?? await checkHold(r.change);
+      if (after || !unchanged || !await approvedProof(base, head, r.receipt_pin) ||
+          queueGrant(repoDir, r.category, env) || trustedApp(repoDir, r.category, env) !== r.status_app_id || customerHold(repoDir, base, head, r.customer_pin, env)) {
+        r.withdraw_status = true;
+        if (after?.retry && unchanged && observed.ok && observed.value.state === "open" && observed.value.armed === true)
+          r.recheck_host = true;
+        return no(after?.why ?? RECEIPT_CHANGED, true);
+      }
+      return got.ok ? done : got;
     },
     disarm: async (r) => {
       const lack = lacks("disarmMerge", "disarm a merge");
@@ -695,7 +1538,9 @@ export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env,
       const got = await host.disarmMerge({ ...ask, change: r.change });
       return got.ok ? done : got;
     },
-    deploy: async (environment, target, commit, delivery) => {
+    autoRehearse: (r, target) => !r.waits && !!r.merge_commit && !!deliverState(repoDir, env).auto_rehearse &&
+      !!rehearsalGrant(placeOf(repoDir, env), r, target, r.merge_commit),
+    deploy: async (environment, target, commit, delivery, live) => {
       try {
         const now = deliverState(repoDir, env);
         if (!now.on) return no(deliverSay(repoDir, env));
@@ -706,19 +1551,21 @@ export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env,
         if (!t) return no(`no target ${target} is set up in .loki/policies.json`);
         if (!t.environments.includes(environment)) return unsupported(`${target} has no ${environment}.`);
         const there = thereIn(p, t, environment);
-        if (carries(repoDir, there, commit)) return yes({ end: "accepted" as const, say: `${commit.slice(0, 12)} is already in ${environment} of ${target}.` }); // nothing moves
-        // rule 0e: production moves only on a signed yes for this target and build, whatever step asked for
-        if (environment === "production" && !yesLine(p.lines, t, "production", commit)) return no(`production needs a yes for ${target} and build ${commit.slice(0, 12)} from a named person`);
+        const needsYes = environment === "production" && !yesLine(p.lines, t, "production", commit);
+        const local = needsYes && delivery ? rehearsalGrant(p, delivery, target, commit) : null;
+        if (needsYes && !local) return no(`production needs a yes for ${target} and build ${commit.slice(0, 12)} from a named person`);
+        const proof = delivery?.receipt_pin && delivery.head && delivery.customer_base
+          ? await approvedProof(delivery.customer_base, delivery.head, delivery.receipt_pin) : null;
+        if (proof && delivery) p.deliveryBuild = { commit, run: proof.run, receipt_sha256: proof.receipt_sha256,
+          ids: { ...delivery.ids, run: proof.run }, trace_id: delivery.trace_id };
         const customer = (): string | null => {
           if (!delivery) return null;
-          const journal = deliveryJournal(record);
-          if (!journal.complete) return UNREADABLE_DELIVERIES;
-          const request = automaticRequests(journal.lines).get(delivery.change);
-          if (request ? !approvedArm(request, delivery) || !delivery.targets.includes(target) : delivery.customer_pin)
-            return "The delivery record does not match the signed automatic merge. Review the original approval before deployment.";
-          if (!request && !delivery.status_app_id && !delivery.done.includes(mayKey(delivery))) return null; // a manual release
+          const denied = approvalHold(delivery, target);
+          if (denied) return denied;
+          if (delivery.receipt_pin && !proof?.current()) return RECEIPT_CHANGED;
+          if (!delivery.receipt_pin && !delivery.status_app_id && !delivery.done.includes(mayKey(delivery))) return null; // a manual release
           const head = delivery.head, parent = tryGit(repoDir, "rev-parse", "--verify", commit + "^1");
-          const base = delivery.customer_pin ? delivery.customer_base : parent;
+          const base = delivery.customer_base ?? parent;
           if (!head || !base || !holds(repoDir, head, base) || (commit !== head && parent !== base) ||
               tryGit(repoDir, "rev-parse", commit + "^{tree}") !== tryGit(repoDir, "rev-parse", head + "^{tree}"))
             return "This build does not match the approved customer checks.";
@@ -726,21 +1573,44 @@ export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env,
         };
         const stale = customer();
         if (stale) return no(stale);
+        const confirmMerge = async () => {
+          if (delivery && host.system === "github" && !host.standIn && await queueGuard(delivery)) return false;
+          if (!delivery?.receipt_pin) return true;
+          if (delivery.repo !== repoId(repoDir).key) return false;
+          const seen = await host.mergeState({ ...ask, change: delivery.change });
+          if (!seen.ok || seen.value.state !== "merged" || seen.value.head !== delivery.head ||
+              seen.value.base !== delivery.base || seen.value.draft !== false || seen.value.fork !== false ||
+              delivery.merge_commit !== commit || (seen.value.merge_commit ?? seen.value.head) !== commit) return false;
+          const tip = currentBase(repoDir, delivery.base);
+          return !!tip && wasTip(repoDir, commit, tip);
+        };
+        if (!await confirmMerge()) return no(mismatch);
+        if (carries(repoDir, there, commit)) {
+          if (!there?.commit || !await providerMatches(p, t, environment, there.commit, there.provider_id ?? there.deploy, there)) return no(OWNER_CHANGED);
+          return yes({ end: "accepted" as const, say: `${commit.slice(0, 12)} is already in ${environment} of ${target}.` });
+        }
         const before = NEEDS[environment];
+        const observed: string[] = [];
+        const original = lastSwitch(p.lines)?.id;
         let stillDeployed: (() => boolean) | undefined;
-        const deliveryOn = () => deliverState(repoDir, env).targets.includes(target) && !readRecords(record).unreadable && !customer() && (!stillDeployed || stillDeployed());
+        const deliveryOn = (reservation?: string) => !!original && deliverState(repoDir, env, new Date(), original).targets.includes(target) &&
+          (!!delivery || !readRecords(record).unreadable) &&
+          !customer() && (!stillDeployed || stillDeployed()) && (!live || live.every(d => stillObserved(d, false, d.target === target && d.environment === environment ? reservation : undefined)));
         if (!deliveryOn()) return no("Review delivery status. This target is no longer enabled.");
         if (before && delivery?.customer_pin && t.provider === "rehearsal") {
           const prior = thereIn(p, t, before), url = t.url?.[before];
           if (!url || prior?.commit !== commit || !prior.deploy || !prior.healthy || prior.state !== "live")
             return no(`The approved build needs a healthy ${before} rehearsal with a local address before promotion.`);
-          stillDeployed = rehearsalGuard(p, t, before, prior, url);
+          stillDeployed = deploymentGuard(p, t, before, prior, url);
           const why = await checkPromotionExamples(repoDir, { target, environment: before, deploy: prior.deploy,
-            commit, url, current: deliveryOn }, env);
+            commit, url, current: deliveryOn, observed }, env);
           if (why) return no(why);
+          if (!await confirmMerge()) return no(mismatch);
           if (!deliveryOn()) return no("The approved rehearsal changed during the customer checks.");
         }
-        const m = await moveTo(p, { target, environment, commit, by: null, deliveryOn });
+        const m = await moveTo(p, { target, environment, commit, by: null, deliveryOn,
+          deliveryAttempt: delivery?.intent?.attempt,
+          ...(local && delivery ? { autoRehearsal: { record: delivery, observed } } : {}) });
         if (m.refused.length || !m.end) return no(m.refused.join("; ") || "the deploy did not start");
         if (m.unsure) return no(m.say.join("; "), true);
         return yes({ end: m.end, say: m.say.join("; ") });
@@ -763,15 +1633,61 @@ export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env,
       const line = yesLine(p.lines, t, "production", commit) ?? (carries(repoDir, there, commit) ? yesLine(p.lines, t, "production", there!.commit) : null);
       return yes(line?.by ? { by: line.by } : null);
     },
-    takeBack: async (environment, target, commit, why) => {
+    takeBack: async (environment, target, commit, why, delivery) => {
       try {
         if (!on()) return no(OFF);
-        const deliveryOn = () => deliverState(repoDir, env).targets.includes(target) && !readRecords(record).unreadable;
-        if (!deliveryOn()) return no(`${target} is not a target of delivery any more`);
+        const enabled = () => deliverState(repoDir, env).targets.includes(target) && !readRecords(record).unreadable;
+        if (!enabled()) return no(`${target} is not a target of delivery any more`);
+        // Re-read the exact installation at reservation. A newer version may contain
+        // this commit, and reinstalling the same commit still changes the owner.
+        const deliveryOn = () => {
+          const proof = delivery && recoveryProof(delivery);
+          const source = proof?.deployments?.find(d => d.target === target && d.environment === environment);
+          if (!proof?.confirmed_at || !source || source.build !== commit || !enabled()) return false;
+          const age = Date.now() - Date.parse(proof.confirmed_at);
+          if (age < 0 || age >= JOURNEYS_EVERY * 60_000 || !readShipJournal(record).complete) return false;
+          // A recovered sibling can invalidate the trigger even when the first target is unchanged.
+          const active = deliverState(repoDir, env).targets;
+          return !!proof.deployments?.every(d => {
+            if (!active.includes(d.target) || !delivery.targets.includes(d.target)) return false;
+            // A sibling awaiting promotion is evidence of the observed rollout, never authority to move it.
+            if (!delivery.done.includes(`deploy_${d.environment}:${d.target}:${commit}`))
+              return d.environment === "production" && d.target !== target && holds(repoDir, d.build, commit) === false && stillObserved(d, true);
+            return d.build === commit && (delivery.done.includes(`take_back:${d.environment}:${d.target}:${commit}`) ?
+              reversal(delivery, d) === "done" : stillObserved(d, true));
+          });
+        };
+        if (!deliveryOn() || !await ownersCurrent(delivery)) {
+          const reason = "The deployment or its observations changed. Check the current version before rolling back.";
+          return no(reason, delivery?.done.some(k => k.startsWith("take_back:")));
+        }
         return await takeBackBuild(repoDir, env, { environment, target, commit, by: "Loki", reason: why.slice(0, 300), deliveryOn });
       } catch (e) {
         return no(said(e), true);
       }
+    },
+    installed: async (environment, target, commit, attempt) => {
+      const p = placeOf(repoDir, env);
+      const t = p.policy.targets.find(x => x.name === target);
+      const journal = readShipJournal(record);
+      if (!t || !journal.complete) return null;
+      const latest = { ...p, lines: journal.lines };
+      const current = thereIn(latest, t, environment);
+      if (!current?.healthy || current.state !== "live" || current.commit !== commit ||
+          !rehearsalMatches(latest, { target, environment }, current)) return null;
+      const rows = journal.lines.filter(l => l.data["delivery_attempt"] === attempt);
+      const setup = yesTo(t).setup;
+      const accepted = rows.length >= 2 && rows.every((l, i) => l.trusted && l.kind === "deploy" && l.id === current.deploy &&
+        l.target === target && l.environment === environment && l.commit === commit && l.data["target_sha256"] === setup &&
+        l.data["end"] === (i === rows.length - 1 ? "accepted" : "started"));
+      if (!accepted) return null;
+      if (canObserveOwner(t)) {
+        if (!await providerMatches(latest, t, environment, commit, current.provider_id ?? current.deploy, current)) return null;
+        const fresh = placeOf(repoDir, env), spec = fresh.policy.targets.find(x => x.name === target);
+        if (!spec || yesTo(spec).setup !== setup || !readShipJournal(record).complete ||
+            thereIn(fresh, spec, environment)?.deploy !== current.deploy) return null;
+      }
+      return { by: rows.at(-1)!.by };
     },
     there: (environment, target, commit) => {
       const p = placeOf(repoDir, env);
@@ -789,8 +1705,12 @@ export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env,
       if (got.reach_complete === false) return { ok: false, reason: got.say, retryable: false };
       return got.ok || / already needs a reviewer\./.test(got.say) ? done : no(got.say);
     },
-    pause: (why) => {
-      const got = deliverOff(repoDir, { by: null, why, act: "pause" }, env);
+    pause: (why, delivery) => {
+      const recovery = delivery?.recovery?.ok && delivery.intent?.act === "pause" ? {
+        repo: delivery.repo, change: delivery.change, commit: delivery.merge_commit, run_id: delivery.run_id,
+        at: delivery.recovery.at, intent_at: delivery.intent.at,
+      } : undefined;
+      const got = deliverOff(repoDir, { by: null, why, act: "pause", recovery }, env);
       return got.ok ? done : no(got.say);
     },
     spent: (usd, about) => deliverLine(repoDir, null, { act: "spent", usd, about }, env),
@@ -806,13 +1726,19 @@ const againSay = (category: string): string => `${category} changes need a revie
 export async function needReviewer(repoDir: string, category: string, by: string | null, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
   const record = shipRecordDir(repoDir, env);
   const rows = readRecords(record), failed: string[] = rows.unreadable ? [UNREADABLE_DELIVERIES] : [];
-  const due = rows.filter((r) => !ended(r) && r.merge_commit === null && r.category === category && (mayBeArmed(r) || r.done.includes(mayKey(r))));
+  const due = rows.filter((r) => !ended(r) && r.category === category &&
+    (pendingGitHubQueue(r) || (r.merge_commit === null && (mayBeArmed(r) || r.done.includes(mayKey(r))))));
   if (!due.length) return failed;
   const deps = localDeps(repoDir, env), pinnedOrigin = originOf(repoDir), host = codeHost(pinnedOrigin, env);
   const why = againSay(category);
   const because = (reason: string): string => redactSecrets(reason).replace(/\.$/, "");
   for (const r of due) {
     try {
+      if (pendingGitHubQueue(r)) {
+        const after = await withdrawQueue(r, deps, why);
+        if (!ended(after)) failed.push(`${r.pr_url}: ${after.waits}`);
+        continue;
+      }
       for (const sha of new Set([r.head, r.armed_head])) {
         if (sha === null) continue;
         try {
@@ -962,8 +1888,11 @@ async function takeIn(repoDir: string, env: NodeJS.ProcessEnv, record: string, h
     if (!state.ok || !state.value.head) continue;
     if (readRecords(record).unreadable) return UNREADABLE_DELIVERIES;
     fetched(repoDir, c.head);
-    const act = actAt(p, state.value.head);
-    writeRecord(record, newRecord({ repo: repoId(repoDir).key, change: c.change, pr_url: c.url, branch: c.head, base: state.value.base ?? base, title: c.title, head: state.value.head, run_id: act.ids.run ?? (c.head.startsWith("loki/e10-") ? c.head.slice("loki/".length) : null), ids: act.ids, trace_id: act.trace_id, targets: deliverState(repoDir, env).targets, now: new Date() }), "create");
+    const branchRun = c.head.startsWith("loki/e10-") ? c.head.slice("loki/".length) : null;
+    const found = actAt(p, state.value.head);
+    const act = branchRun && found.ids.run !== branchRun
+      ? { ids: { goal: null, work: null, run: null, session: null }, trace_id: null } : found;
+    writeRecord(record, newRecord({ repo: repoId(repoDir).key, change: c.change, pr_url: c.url, branch: c.head, base: state.value.base ?? base, title: c.title, head: state.value.head, run_id: act.ids.run ?? branchRun, ids: act.ids, trace_id: act.trace_id, targets: deliverState(repoDir, env).targets, now: new Date() }), "create");
     known.add(c.change);
   }
   return null;
@@ -971,9 +1900,10 @@ async function takeIn(repoDir: string, env: NodeJS.ProcessEnv, record: string, h
 
 const lockOf = (record: string): string => join(ensureSub(record, "deliver"), "step.pid");
 /** A pass of this repository is running: its process is there and is the one that took the lock. */
-export function passRuns(record: string): boolean {
+export function passRuns(record: string): boolean { return lockRunning(lockOf(record)); }
+function lockRunning(lock: string): boolean {
   try {
-    const h = JSON.parse(readFileSync(lockOf(record), "utf8")) as { host: string; pid: number; start: string; at: number };
+    const h = JSON.parse(readFileSync(lock, "utf8")) as { host: string; pid: number; start: string; at: number };
     return holderLive(h.host, h.pid, h.start, !(Date.now() - h.at < 6 * 3_600_000));
   } catch {
     return false; // no lock, or not one a pass wrote
@@ -986,30 +1916,43 @@ export function liveNowAndThen(repoDir: string, env: NodeJS.ProcessEnv, record: 
   const file = join(record, "deliver", "live.seen"); // not .json: those are the changes
   const raw = (env["LOKI_JOURNEYS_EVERY"] ?? "").trim();
   const every = (/^\d{1,5}$/.test(raw) ? Number(raw) : JOURNEYS_EVERY) * 60_000;
-  type Kept = Record<string, { key: string; at: number; answer: Awaited<ReturnType<DeliverDeps["journeys"]>> }>;
+  type Kept = Record<string, { schema: string; key: string; at: number; answer: Awaited<ReturnType<DeliverDeps["journeys"]>> }>;
   const read = (): Kept => {
     try {
-      return JSON.parse(readFileSync(file, "utf8")) as Kept;
+      const saved = JSON.parse(readFileSync(file, "utf8")) as Kept;
+      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
     } catch {
       return {};
     }
   };
-  return async (at, first) => {
-    if (at !== "live" || every === 0) return ask(at, first);
+  return async (at, first, watching) => {
+    if (at !== "live" || every === 0) return ask(at, first, watching);
     const slot = first ? "before" : "watch";
     const p = placeOf(repoDir, env);
+    // A replacement or expired report can change the decision even without a new build.
+    if (p.policy.targets.some(t => t.journey_monitor || canObserveOwner(t))) return ask(at, first, watching);
     const builds = deliverState(repoDir, env).targets.map((n) => {
       const t = p.policy.targets.find((x) => x.name === n);
       if (!t) return [n, null];
       const there = thereIn(p, t, t.environments.includes("production") ? "production" : "staging");
       return [n, yesTo(t).setup, there?.commit ?? null, there?.deploy ?? null];
     });
-    const key = JSON.stringify(["customer-examples-v1", builds, journeysState(repoDir, env).journeys.map((j) => [j.id, j.confirmation, j.state, j.counts])]);
+    // A watch and a pre-deployment check have different rules, even for the same build.
+    const key = createHash("sha256").update(JSON.stringify([p.recordDir, slot, watching ?? [], builds,
+      checksOf(repoDir, env)])).digest("hex");
     const had = read()[slot];
     const age = had ? Date.now() - had.at : -1;
-    if (had && had.key === key && age >= 0 && age < every) return had.answer;
-    const answer = await ask(at, first);
-    if (answer.ok) writeFileSync(file, JSON.stringify({ ...read(), [slot]: { key, at: Date.now(), answer } }), { mode: 0o600 });
+    // A cached failure must expire before it could masquerade as the second independent observation.
+    const ttl = had?.answer?.ok && had.answer.value?.may === false ? Math.min(every, JOURNEYS_EVERY * 60_000) : every;
+    if (had?.schema === OBSERVATION_SCHEMA && had.key === key && age >= 0 && age < ttl &&
+        had.answer?.ok === true && !signedRecordProblem(had, "journey observation") && readShipJournal(p.recordDir).complete) return had.answer;
+    const answer = await ask(at, first, watching);
+    if (answer.ok) {
+      try {
+        const signed = signDeployRecord({ schema: OBSERVATION_SCHEMA, key, at: answer.value.looked_at ? Date.parse(answer.value.looked_at) : Date.now(), answer });
+        if (signed) writeAtomic(file, JSON.stringify({ ...read(), [slot]: signed }));
+      } catch { /* No cache. The next pass must observe the app again. */ }
+    }
     return answer;
   };
 }
@@ -1017,7 +1960,7 @@ export function liveNowAndThen(repoDir: string, env: NodeJS.ProcessEnv, record: 
 /** Changes that only wait for a person's merge are looked at ten in a pass, in turn, so a long list does not use up what the code host allows in an hour. */
 const WAITING_PER_PASS = 10;
 export function inTurn(due: readonly DeliveryRecord[], now: number): DeliveryRecord[] {
-  const waiting = due.filter((r) => r.state === "waiting_for_merge" && !mayBeArmed(r) && r.intent === null);
+  const waiting = due.filter((r) => r.state === "waiting_for_merge" && !needsCancellation(r) && r.intent === null);
   if (waiting.length <= WAITING_PER_PASS) return [...due];
   const from = (Math.floor(now / 60_000) * WAITING_PER_PASS) % waiting.length;
   const turn = new Set(Array.from({ length: WAITING_PER_PASS }, (_, i) => waiting[(from + i) % waiting.length]!.change));
@@ -1026,11 +1969,11 @@ export function inTurn(due: readonly DeliveryRecord[], now: number): DeliveryRec
 
 const sharedRecord = (r: DeliveryRecord): boolean => !!r.ids && typeof r.ids === "object" && "composite_sha256" in r.ids;
 const SHARED_PASS = "A workspace release must check all its pull requests together. Resume the local rehearsal.";
-function claimPass(record: string): (() => void) | null {
-  const lock = lockOf(record);
+export function claimPass(record: string): (() => void) | null { return claimDeliveryLock(lockOf(record)); }
+function claimDeliveryLock(lock: string): (() => void) | null {
   const mine = JSON.stringify({ host: rawHostId(), pid: process.pid, start: processStartTime(process.pid) ?? "", at: Date.now() });
   const taken = withGate(`${lock}.gate`, () => {
-    if (passRuns(record)) return false;
+    if (lockRunning(lock)) return false;
     rmSync(lock, { force: true });
     return createExclusive(lock, mine);
   });
@@ -1052,7 +1995,7 @@ type LocalRehearsal = import("./program_deploy.ts").LocalHost & {
 
 /** The stand-in must retain the actual successful statuses for a completed merge.
  * Its summary flag alone cannot prove the result or the sender. */
-function rehearsalStatuses(data: ReturnType<StandInForge["read"]>, entry: LocalRehearsalEntry, merged: boolean) {
+function rehearsalStatuses(data: ReturnType<StandInForge["read"]>, entry: LocalRehearsalEntry, requireAll: boolean) {
   const rules = data.rules[entry.base], required = rules?.required_statuses;
   if (!rules || rules.branch !== entry.base || rules.pull_request !== true || rules.auto_merge !== true ||
       !Array.isArray(required) || !required.includes(STATUS_NAME) || !required.includes("ci") ||
@@ -1066,8 +2009,8 @@ function rehearsalStatuses(data: ReturnType<StandInForge["read"]>, entry: LocalR
         !required.includes(s.context)) return false;
     seen.add(key);
   }
-  return { app: seen.has(STATUS_NAME.toLowerCase()) ? STAND_IN_APP_ID : null,
-    complete: !merged || required.every(name => seen.has(name.toLowerCase())) };
+  if (requireAll && !required.every(name => seen.has(name.toLowerCase()))) return false;
+  return { app: seen.has(STATUS_NAME.toLowerCase()) ? STAND_IN_APP_ID : null };
 }
 
 /** A fresh view for each admission, merge or rollout. Empty observations or an invalid
@@ -1125,7 +2068,7 @@ export function localRehearsalHost(queue: readonly LocalRehearsalEntry[], env: N
         if (!pr.ok || !c || data.changes.length !== 1 || c.id !== pin.change || c.branch !== e.branch || c.head !== e.head ||
             c.base !== base || c.state !== pr.value.state || data.checks[c.id] !== "green") return [];
         const status = rehearsalStatuses(data, e, c.state === "merged");
-        if (!status || !status.complete) return [];
+        if (!status) return [];
         const r = records[0], category = r?.category ?? "code", on = deliverState(workerDir, env);
         const rules = await localRules(ask, host, r?.category ? r : { repo, base, category });
         const tree = (commit: string) => git(forge.bare,"rev-parse",commit+"^{tree}");
@@ -1139,9 +2082,46 @@ export function localRehearsalHost(queue: readonly LocalRehearsalEntry[], env: N
       return rows;
     } catch { return []; }
   };
-  return { observe, snapshot, workers } satisfies LocalRehearsal;
+  return { observe, snapshot, workers, workerDirs: entries.map(e => e.workerDir) } satisfies LocalRehearsal;
 }
 
+
+export { settleRehearsalPull } from "../integrations/git_plain.ts";
+
+/** The host cannot reuse an arm as permission to merge. Rebuild the whole view
+ * under the worker lock and keep the last check synchronous with the Git transaction. */
+export async function withRehearsalMerge(home: string, ask: { program: string; composite_sha256: string },
+    entries: readonly LocalRehearsalEntry[], expected: ProgramPull["pin"], env: NodeJS.ProcessEnv,
+    update: (head: string, base: string, current: () => boolean) => boolean): Promise<{ ok: boolean; why?: string }> {
+  const held = (why = SHARED_PASS) => ({ ok: false, why });
+  const entry = entries.find(e => e.pin.name === expected.name);
+  if (!entry || !isDeepStrictEqual(entry.pin, expected)) return held();
+  const { stopMarkerPath } = await import("../commands/control.ts");
+  const { readProgramBuilds } = await import("./program_deploy.ts");
+  const leave = claimPass(shipRecordDir(entry.workerDir, env));
+  if (!leave) return held("Another delivery pass is running.");
+  try {
+    const local = localRehearsalHost(entries, env);
+    const proof = await readProgramBuilds(home, { ...ask, require_workspace_digest: true }, env);
+    if (!proof.workspace || proof.refused.length) return held(proof.refused[0]);
+    const stamp = local.snapshot(), pulls = await local.observe();
+    const turn = programMergeTurn(proof, ask.composite_sha256, proof.workspace.hold(), pulls);
+    if (turn.kind !== "wait" || turn.name !== expected.name || turn.change !== expected.change ||
+        !/^[a-f0-9]{64}$/.test(stamp) || local.workers.size !== entries.length) return held();
+    const pull = pulls.find(p => p.pin.name === turn.name);
+    if (!pull || !isDeepStrictEqual(pull.pin, expected) || turn.head !== entry.head ||
+        !rehearsalStatuses(entry.forge.read(), entry, true)) return held();
+    const denied = await historyHold(entry.workerDir, pull.records[0]!.category, env);
+    if (denied) return held(denied);
+    const current = () => !proof.workspace!.hold() && stamp === local.snapshot() &&
+      entries.every(e => {
+        const state = deliverState(e.workerDir, env);
+        return state.on && !state.targets.length;
+      }) && !existsSync(stopMarkerPath(env));
+    return current() && update(turn.head, pull.base_tip, current) ? { ok: true } : held();
+  } catch { return held(); }
+  finally { leave(); }
+}
 
 /** Local workspace coordinator. A trusted fixture supplies the file-only host and its observations.
  * Reconstruct the next turn from the signed workspace and the saved per-service records every time.
@@ -1209,7 +2189,7 @@ export async function rehearseMergePass(home: string, ask: { program: string; co
 }
 
 /** One pass at a time per repository; each record that has not ended gets one step. */
-export async function stepRepo(repoDir: string, env: NodeJS.ProcessEnv = process.env, host = codeHost(originOf(repoDir), env)): Promise<{ ok: boolean; say: string; steps: PassStep[] }> {
+export async function stepRepo(repoDir: string, env: NodeJS.ProcessEnv = process.env, host = codeHost(originOf(repoDir), env), receipts: readonly WorkerReceipt[] = []): Promise<{ ok: boolean; say: string; steps: PassStep[] }> {
   const record = shipRecordDir(repoDir, env);
   const initial = readRecords(record);
   if (initial.unreadable && (!initial.length || deliverState(repoDir, env).on)) return { ok: false, say: UNREADABLE_DELIVERIES, steps: [] };
@@ -1236,7 +2216,7 @@ export async function stepRepo(repoDir: string, env: NodeJS.ProcessEnv = process
       }
       if (!rows.unreadable) return rows;
       if (!failed.some((s) => s.includes(UNREADABLE_DELIVERIES))) failed.push(UNREADABLE_DELIVERIES);
-      return deps.state().on ? [] : rows.filter(mayBeArmed);
+      return deps.state().on ? [] : rows.filter(needsCancellation);
     };
     const named = (after: DeliveryRecord, before: number): PassStep[] => after.steps.slice(before).map((s) => ({ ...s, change: after.change, pr_url: after.pr_url }));
     for (const r of pending()) {
@@ -1255,7 +2235,14 @@ export async function stepRepo(repoDir: string, env: NodeJS.ProcessEnv = process
       if (!r || ended(r) || r.intent?.press) continue;
       const before = r.steps.length;
       try {
-        const after = await step(r, deps);
+        const evidence = receipts.find(w => w.repo === r.repo && w.run === r.run_id && w.head === r.head && r.branch === "loki/" + w.run);
+        if (evidence) r.worker_proof = true;
+        const after = r.worker_proof && r.head
+          ? await workerScope.run({ head: r.head, merged: r.merge_commit, evidence: evidence ?? null }, () => step(r, deps))
+          : await step(r, deps);
+        if (queueHold(deliveryJournal(record).lines, after.change) && !after.withdraw_status)
+          failed.push(`${basename(r.pr_url)}: ${after.waits || "Review the queue on GitHub."}`);
+        if (after.withdraw_status) failed.push(`${basename(r.pr_url)}: ${after.waits || "The host has not confirmed withdrawal of the merge status."}`);
         steps.push(...named(after, before));
       } catch (e) {
         failed.push(`${basename(r.pr_url)}: ${said(e)}`);
@@ -1268,16 +2255,17 @@ export async function stepRepo(repoDir: string, env: NodeJS.ProcessEnv = process
   return { ok: failed.length === 0, say: failed.join(" ") || (steps.length ? `${steps.length} step(s) were taken.` : "Nothing was due."), steps };
 }
 
-export interface DeliveryChangeView { change: string; pr_url: string; title: string; state: DeliverStateName; say: string; waits: string | null; run_id: string | null; trace_id: string | null; head?: string | null; armed_head?: string | null; merge_commit?: string | null; merged_at?: string | null; live_at?: string | null; rehearsal?: boolean; steps: (DeliverStep & { can_undo: boolean })[] }
-export interface DeliveryView { unreadable?: number; repo: string; state: DeliverState; available_targets?: { name: string; target_sha256: string; rehearsal: boolean }[]; say: string; will: string[]; still_yours: string[]; price: { per_change_usd: number | null; say: string }; limit_say: string; journeys: { confirmed: number; shown_to_fail: number; say: string }; host: { can_arm: boolean; say: string }; changes: DeliveryChangeView[]; batches: { target: string; commit: string; target_sha256?: string; rehearsal?: boolean; changes: string[]; /** the people whose yes counts, by name */ approvers: string[]; say: string }[]; taken_back: { change: string; pr_url: string; at: string; say: string; revert_url: string | null; /** a person said what they think of it */ answered: boolean }[]; /** a journey fails on what is live: the change that says so, and the step whose undo takes it back */ failing: { change: string; pr_url: string; at: string; say: string; step: number | null }[]; can: ("on" | "off")[] }
+export interface DeliveryChangeView { auto_rehearse?: boolean; change: string; pr_url: string; title: string; state: DeliverStateName; say: string; waits: string | null; run_id: string | null; trace_id: string | null; head?: string | null; armed_head?: string | null; merge_commit?: string | null; merged_at?: string | null; live_at?: string | null; rehearsal?: boolean; steps: (DeliverStep & { can_undo: boolean })[] }
+export interface DeliveryView { hold?: DeliveryHold; unreadable?: number; repo: string; state: DeliverState; available_targets?: { name: string; target_sha256: string; rehearsal: boolean }[]; say: string; will: string[]; still_yours: string[]; price: { per_change_usd: number | null; say: string }; limit_say: string; journeys: { confirmed: number; shown_to_fail: number; say: string; reports?: ReturnType<typeof monitorCoverage> }; host: { can_arm: boolean; say: string }; changes: DeliveryChangeView[]; batches: { target: string; commit: string; target_sha256?: string; rehearsal?: boolean; changes: string[]; /** the people whose yes counts, by name */ approvers: string[]; say: string }[]; taken_back: { change: string; pr_url: string; at: string; say: string; revert_url: string | null; /** a person said what they think of it */ answered: boolean }[]; /** a journey fails on what is live: the change that says so, and the step whose undo takes it back */ failing: { change: string; pr_url: string; at: string; say: string; step: number | null }[]; can: ("on" | "off")[] }
 /** What delivery asks of a person, read from this machine alone: no code host and no cost of past runs. */
-export type DeliveryAsks = Pick<DeliveryView, "unreadable" | "repo" | "state" | "available_targets" | "say" | "changes" | "batches" | "taken_back" | "failing" | "can">;
+export type DeliveryAsks = Pick<DeliveryView, "hold" | "unreadable" | "repo" | "state" | "available_targets" | "say" | "changes" | "batches" | "taken_back" | "failing" | "can">;
 
 export const WILL: readonly string[] = [
   "Answer review comments and failed checks on the pull requests Loki opened, and keep their branches up to date.",
   "Report on each commit whether it may merge without a reviewer, and ask the code host to merge it when your rules allow that.",
   "Put a merged and VERIFIED build in preview and then staging, and run its journeys on the live app every 10 minutes once it is there.",
-  "When a confirmed journey fails on the live app, take the change back by itself only when it failed on two separate looks on the very build this change put live and passed on the build before. That takes it back from every target the change was put on, not only the one that fails. In every other case, a dropped connection included, stop and ask you.",
+  "Roll back a change across its targets only when a previously passing journey fails twice on the same installation, 10 to 20 minutes apart. A dropped connection or uncertain check cannot authorize rollback.",
+  "Check the restored versions against the same journeys and pause delivery. If a check fails or cannot run, ask you to review recovery.",
 ];
 export const STILL_YOURS: readonly string[] = [
   "Saying yes to every production deploy.",
@@ -1299,6 +2287,23 @@ async function priceOf(repoDir: string, env: NodeJS.ProcessEnv): Promise<Deliver
   return { per_change_usd: mid, say: `A change here has cost about ${money(mid)} USD in model calls: ${of}.` };
 }
 
+/** Read the same signed report as the watch without recording a sample or calling the service.
+ * A current report can describe a failure. Its presence alone says nothing about health. */
+function monitorCoverage(repoDir: string, env: NodeJS.ProcessEnv, state: DeliverState) {
+  if (!state.targets.length) return [];
+  const p = placeOf(repoDir, env);
+  return state.targets.flatMap(name => {
+    const t = p.policy.targets.find(target => target.name === name);
+    if (!t) throw new Error("Delivery targets changed.");
+    if (!t.journey_monitor) return [];
+    const environment = t.environments.includes("production") ? "production" : "staging";
+    const monitor = targetMonitor(p, t, environment);
+    const report = monitor && readJourneyReport(repoDir, monitor, env);
+    return [{ target: name, environment, observed_at: report?.pin.observed_at ?? null,
+      expires_at: report ? new Date(Date.parse(report.pin.observed_at) + t.journey_monitor.max_age_s * 1000).toISOString() : null }];
+  });
+}
+
 /** The one view the command and the Hub both show. */
 export async function deliveryOf(repoDir: string, env: NodeJS.ProcessEnv = process.env): Promise<DeliveryView> {
   const asks = deliveryAsks(repoDir, env);
@@ -1310,11 +2315,22 @@ export async function deliveryOf(repoDir: string, env: NodeJS.ProcessEnv = proce
     const can = (await h.can(pinnedOrigin, env))["armMerge"];
     host = { can_arm: can === true, say: can === true ? `${h.title ?? h.system} can be asked to merge when your rules are met.` : String(can ?? host.say) };
   } catch { /* the sentence above stands */ }
-  let journeys = { confirmed: 0, shown_to_fail: 0, say: "The journeys of this repository could not be read." };
+  let journeys: DeliveryView["journeys"] = { confirmed: 0, shown_to_fail: 0, say: "The journeys of this repository could not be read." };
   try {
     const j = journeysState(repoDir, env);
     journeys = { confirmed: j.confirmed, shown_to_fail: j.shown_to_fail, say: j.say };
   } catch { /* the sentence above stands */ }
+  try {
+    const reports = monitorCoverage(repoDir, env, state);
+    if (reports.length) {
+      journeys.reports = reports;
+      journeys.say += " " + reports.map(r => r.observed_at
+        ? `${r.target} (${r.environment}) received a signed customer report at ${r.observed_at}, valid until ${r.expires_at}.`
+        : `${r.target} (${r.environment}) has no current signed report for this installation. Customer outcomes are unknown. Automatic rollback needs fresh evidence.`).join(" ");
+    }
+  } catch {
+    journeys.say += " Customer reporting coverage could not be confirmed. Check the current installation and refresh.";
+  }
   return {
     ...asks,
     will: [...WILL],
@@ -1329,22 +2345,28 @@ export async function deliveryOf(repoDir: string, env: NodeJS.ProcessEnv = proce
 export function deliveryAsks(repoDir: string, env: NodeJS.ProcessEnv = process.env): DeliveryAsks {
   const record = shipRecordDir(repoDir, env);
   const state = deliverState(repoDir, env);
-  const records = readRecords(record).sort((a, b) => b.opened_at.localeCompare(a.opened_at));
+  const { rows: records, hold } = deliveryReview(record);
+  records.sort((a, b) => b.opened_at.localeCompare(a.opened_at));
   const answered = answeredFor(repoDir, env);
   // Unreadable policy omits the list. An empty list is an explicit, readable repository with no destinations.
   let available: DeliveryView["available_targets"];
   try {
     available = productionPolicy(repoDir).targets.map((t) => ({ name: t.name, target_sha256: yesTo(t).setup, rehearsal: t.provider === "rehearsal" }));
   } catch { /* the operator must repair the policy before enabling delivery */ }
+  const automatic = new Set<string>();
   let batches: DeliveryView["batches"] = [];
   const waiting = records.filter((r) => r.state === "waiting_for_yes");
-  if (state.on && !records.unreadable && waiting.length) {
+  if (state.on && !hold && waiting.length && !records.some(liveFails)) {
     const p = placeOf(repoDir, env);
     // only what a yes would put live: this target has a production, staging runs the build and is healthy, and the build holds the change
     batches = p.policy.targets.filter((t) => state.targets.includes(t.name) && t.environments.includes("production")).flatMap((t) => {
       const there = thereIn(p, t, "staging");
       if (there?.state !== "live" || !there.healthy || !there.commit) return [];
-      const changes = waiting.filter((r) => r.targets.includes(t.name) && r.merge_commit !== null && !r.done.includes(`deploy_production:${t.name}:${r.merge_commit}`) && carries(repoDir, there, r.merge_commit)).map((r) => r.change);
+      for (const r of waiting) {
+        if (state.auto_rehearse && !r.waits && !r.intent && rehearsalGrant(p, r, t.name, there.commit) &&
+            !yesLine(p.lines, t, "production", there.commit)) automatic.add(r.change);
+      }
+      const changes = waiting.filter((r) => !automatic.has(r.change) && r.targets.includes(t.name) && r.merge_commit !== null && !r.done.includes(`deploy_production:${t.name}:${r.merge_commit}`) && carries(repoDir, there, r.merge_commit)).map((r) => r.change);
       return changes.length ? [{ target: t.name, commit: there.commit, target_sha256: yesTo(t).setup, rehearsal: there.rehearsal, changes, approvers: p.policy.approvers.map((x) => x.name), say: there.rehearsal ? `The staging rehearsal of ${t.name} passed. A named approval is required for the production rehearsal.` : changes.length === 1 ? `1 change is on staging of ${t.name} and waits for a yes.` : `${changes.length} changes are on staging of ${t.name} and wait for a yes.` }] : [];
     });
   }
@@ -1352,12 +2374,15 @@ export function deliveryAsks(repoDir: string, env: NodeJS.ProcessEnv = process.e
     repo: repoId(repoDir).key,
     state,
     say: deliverSay(repoDir, env) + (records.unreadable ? " " + UNREADABLE_DELIVERIES : ""),
+    ...(hold ? { hold } : {}),
     ...(records.unreadable ? { unreadable: records.unreadable } : {}),
     ...(available ? { available_targets: available } : {}),
-    changes: records.map((r) => ({ change: r.change, pr_url: r.pr_url, title: r.title, state: r.state, say: stateSay(r), waits: r.waits, run_id: r.run_id, trace_id: r.trace_id, head: r.head, armed_head: r.armed_head, merge_commit: r.merge_commit, merged_at: r.merged_at, live_at: r.live_at, rehearsal: rehearsalOnly(r), steps: r.steps.map((s) => ({ ...s, can_undo: !s.undone && undoOf(r, s.n) !== null })) })),
+    changes: records.map((r) => ({ change: r.change, pr_url: r.pr_url, title: r.title, state: r.state,
+      ...(automatic.has(r.change) ? { auto_rehearse: true, say: AUTO_REHEARSAL } : { say: stateSay(r) }),
+      waits: r.waits, run_id: r.run_id, trace_id: r.trace_id, head: r.head, armed_head: r.armed_head, merge_commit: r.merge_commit, merged_at: r.merged_at, live_at: r.live_at, rehearsal: rehearsalOnly(r), steps: r.steps.map((s) => ({ ...s, can_undo: !s.undone && undoOf(r, s.n) !== null })) })),
     batches,
     taken_back: records.filter((r) => r.state === "taken_back" || notAllBack({ state: r.state, say: r.waits })).map((r) => ({ change: r.change, pr_url: r.pr_url, at: r.ended_at ?? r.opened_at, say: stateSay(r), revert_url: revertUrl(record, r.change), answered: (r.state === "taken_back" && !!r.steps.at(-1)?.by) /* a person took it back themselves */ || answered(r.change, r.ended_at ?? r.opened_at) })),
     failing: records.flatMap((r) => { const f = liveFails(r); return f ? [{ change: r.change, pr_url: r.pr_url, ...f, merged_at: r.merged_at ?? "" }] : []; }).sort((a, b) => b.merged_at.localeCompare(a.merged_at)).slice(0, 1).map(({ merged_at: _, ...f }) => f),
-    can: state.on ? ["off"] : records.unreadable ? [] : ["on"],
+    can: state.on ? ["off"] : hold ? [] : ["on"],
   };
 }

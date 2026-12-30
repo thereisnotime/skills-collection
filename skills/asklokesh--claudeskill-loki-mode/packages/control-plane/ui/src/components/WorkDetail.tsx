@@ -7,9 +7,9 @@ import { ackWork, continueRun, deleteRun, deliveryUndo, doAction, getDecisions, 
 import { ago, goalIdOf, canDo, continuesLine, continuesOf, fixableItems, fixNote, stageIndex, workHref, duration, money, spentPhrase, unpricedWhy, groupHolding, groupHolds, holdingCount, isLiveWord, builtBy, modelsLine, isRunning, labelOf, labelWord, measuredAny, nextAction, NOT_BY_LINE, PR_NOT_OPENED, promisedText, publishable, repoName, runTitle, safeHttpsHref, tone, verdictOf, type HoldGroup, type NextAction, type RunSection, resultSay, sigUnchecked, isGoneNext, notOpenedDo } from "../lib/model";
 import { href, withQuery } from "../lib/router";
 import { copyText, useLive } from "../lib/touch";
-import { applyUndo, deliveryLine, planUndo } from "../lib/ship";
+import { applyUndo, deliveryHold, deliveryLine, planUndo } from "../lib/ship";
 import { BEAT, clock, downloadReceipt, extrasOf, feedLine, foldStages, getRunEvents, liveSpend, mergeEvents, prNumber, roundsOf, runningStage, shortSha, skippedSay, stageCosts, storyOf, STEP_WORDS, usd, verifyReceipt, verifySentence, watchRunEvents, engineNote, pieceTab, type RunEvent } from "../lib/detail";
-import { Decisions, HoldList, ItemSections, type FixAction } from "./CheckItems";
+import { Decisions, DisputeHistory, HoldList, ItemSections, type FixAction } from "./CheckItems";
 import { keep, kept, useAct, useStartWatch, type StartWatch } from "../lib/data";
 import { pulse } from "../lib/pulse";
 import { useStarted } from "../lib/started";
@@ -337,12 +337,13 @@ const Raw = ({ children }: { children: string }) => <pre className="lk-code lk-p
 /** caps: what this Hub can do (canDo draws a control that cannot succeed as disabled, with the reason). base: tab addresses (the work page keeps
  *  them on #work/<id>). workPage: this is the latest attempt of the work page, so the newer-attempt banner is never drawn and the earlier attempts
  *  and total cost are. onStarted: a start from this page began a run (the work page reads the work again and shows the new attempt in place). */
-export function RunPage({ r, d, err, section, onGone, events = null, eventsCut = false, previews = [], checks = null, work = null, checking = false, decisions = null, result = null, resultKnown = true, onChanged = () => undefined, caps = null, base, workPage = false, onStarted, newer: arrived = false, onSeen, tick = 0 }: {
+export function RunPage({ r, d, err, section, onGone, events = null, eventsCut = false, previews = [], checks = null, work = null, checking = false, decisions: snapshot = null, result = null, resultKnown = true, onChanged = () => undefined, caps = null, base, workPage = false, onStarted, newer: arrived = false, onSeen, tick = 0 }: {
   r: RunDetail | RunRow; d: RunDetail | null; err: string | null; section: RunSection; onGone: () => void;
   events?: RunEvent[] | null; eventsCut?: boolean; previews?: readonly Preview[]; checks?: RunChecks | null; work?: WorkItem | null; checking?: boolean; decisions?: RunDecisions | null; result?: Result | null; resultKnown?: boolean; onChanged?: () => void;
   caps?: WorkCaps | null; base?: (s: RunSection) => string; workPage?: boolean; onStarted?: () => void; newer?: boolean; onSeen?: WorkView["onSeen"]; tick?: number;
 }) {
   const running = isRunning(r);
+  const decisions = snapshot?.source_id === r.source_id && snapshot.run_id === r.run_id ? snapshot : null;
   // The first answer is held per run, so the tab does not jump under the reader when the run ends.
   const first = useRef({ run: r.run_id, running });
   if (first.current.run !== r.run_id) first.current = { run: r.run_id, running };
@@ -407,7 +408,7 @@ export function RunPage({ r, d, err, section, onGone, events = null, eventsCut =
   const shipping = useDelivery(repoName(r).replace(/^github\.com\//, ""), prNow, tick);
   const takenBack = takenBackOf(shipping), deliveryPending = shipping.pending || !!shipping.err, current = shipping.change;
   const trusted = !edited && !distrusted && !r.tampered && !/^(TAMPERED|UNVERIFIED|SPEC CONFLICT)/.test(label);
-  const delivering = current && trusted && prRead?.state !== "closed" ? shipping.failure ?? deliveryLine(current) : null;
+  const delivering = current && trusted && prRead?.state !== "closed" ? shipping.failure ?? shipping.hold ?? deliveryLine(current) : null;
   const shipped = prNow && trusted && prRead?.state !== "closed" ? <DeliverySteps delivery={shipping} /> : null;
   const pubCan = canDo("publish", caps, { running });
   const pubWhyNot = running ? "The run is still running." : prNow ? null : !pubCan.ok ? pubCan.why : !d?.receipt ? "This run ended without a sealed receipt, so there is nothing to publish."
@@ -682,18 +683,20 @@ export function RunPage({ r, d, err, section, onGone, events = null, eventsCut =
     </>
   );
   const hostAsked = result?.stand_in?.actions.some((a) => a.id === "no_host") ?? false; // the question below says why it waits, and its No is the press that marks it seen
+  const showDecisions = !(nothing && items.length > 0) && !running && labelOf(r) === "TESTED" && !decAbsent;
   const leftTab = (
     <>
       {workPage && work && onSeen && (arrived || !hostAsked) ? <Seen work={work} told={!!delivering || repeats(work.waiting?.why)} newer={arrived} onChange={onSeen} /> : null}
       {asks && q ? <QuestionCard card={q} source={r.source_id} run={r.run_id} /> : <>{result?.stand_in ? <div className="lk-sect"><NewHost ask={result.stand_in} onDone={onChanged} /></div> : null}<Buttons actions={hereActions} onChanged={onChanged} openHref={to("overview")} sw={sw} onRetry={retry} mainOk={!headMain && !nothing && !hostAsked} /></>}
       {sw.view ? <Note tone={sw.view.phase === "refused" || sw.view.phase === "exited" ? "bad" : "ok"}>{sw.view.text}</Note> : null}
       {carded ? null : shipped}
+      {!showDecisions && !running && decisions ? <DisputeHistory dec={decisions} /> : null}
       {nothing && items.length > 0 ? (
         <Folded label="What was not proven when it ended" count={holding}><HoldList items={items} full={false} /></Folded>
-      ) : !running && labelOf(r) === "TESTED" && !decAbsent ? (
+      ) : showDecisions ? (
         <Section title={holding ? `${holding} thing${holding === 1 ? "" : "s"} to check` : "To look at"}>
           <p>Read each edit and say whether it is fair. When every item is fair you can mark the pull request ready; the signed receipt does not change.</p>
-          <Decisions source={r.source_id} run={r.run_id} checks={checks?.items ?? []} initial={decisions} onAbsent={() => setDecAbsent(true)} fix={fix} primaryFix={next === "fix" && !headMain} start={sw.view} />
+          <Decisions key={decisions?.receipt_sha256} source={r.source_id} run={r.run_id} checks={checks?.items ?? []} initial={decisions} onAbsent={() => setDecAbsent(true)} fix={fix} primaryFix={next === "fix" && !headMain} start={sw.view} />
         </Section>
       ) : items.length > 0 ? (
         <Section title={onlyAdds(items) ? "Every edit only adds. Nothing was taken out." : holding ? `${holding} thing${holding === 1 ? "" : "s"} to check` : "To look at"}>
@@ -823,19 +826,20 @@ export function TakenBackNote({ back }: { back: TakenBack }) {
 }
 
 /** What Loki did with one pull request, one line a step, pure in its props. Undo shows only where the server says can_undo. */
-export function DeliveryStepsView({ change, repo, batches = [], canAct = false, busy = false, said = null, onRetry, onUndo }: { change: DeliveryChangeView; repo?: string; batches?: DeliveryView["batches"]; canAct?: boolean; busy?: boolean; said?: { t: string; bad: boolean } | null; onRetry: () => void; onUndo: (step: number) => void }) {
+export function DeliveryStepsView({ change, repo, hold, batches = [], canAct = false, busy = false, said = null, onRetry, onUndo }: { change: DeliveryChangeView; repo?: string; hold?: string | null; batches?: DeliveryView["batches"]; canAct?: boolean; busy?: boolean; said?: { t: string; bad: boolean } | null; onRetry: () => void; onUndo: (step: number) => void }) {
   const [asked, setAsked] = useState<number | null>(null);
   const cur = change.steps.find((s) => s.n === asked && s.can_undo && s.undo) ?? null;
   const build = (sha?: string | null) => sha ? <span className="lk-mono" title={sha}>{shortSha(sha)}</span> : "Not recorded";
   const merged = !!change.merged_at || !!change.merge_commit;
   return (
     <Section title="Delivery">
+      {hold ? <Quiet action={<Button small onClick={onRetry}>Refresh delivery</Button>}>{hold}</Quiet> : null}
       {repo ? <FactList items={[
         ["PR revision", build(change.head)],
         ["Merge requested", change.armed_head && change.armed_head !== change.head ? build(change.armed_head) : null],
         ["Merged", merged ? <>{build(change.merge_commit)} {change.merged_at ? <Time at={change.merged_at} /> : null}</> : null],
       ]} /> : <p>{deliveryLine(change)}</p>}
-      {batches.map((b) => <p key={b.target}>{b.rehearsal ? "Rehearsal only. " : ""}Staging for {b.target} contains this change in build {build(b.commit)}. {canAct && repo ?
+      {!hold && batches.map((b) => <p key={b.target}>{b.rehearsal ? "Rehearsal only. " : ""}Staging for {b.target} contains this change in build {build(b.commit)}. {canAct && repo ?
         <a className="lk-link" href={withQuery(href.home(), { open: `delivery:${repo}:${b.target}:${b.commit}` })}>{b.rehearsal ? "Review this rehearsal" : "Review this build for production"}</a> : "A named approver decides whether it goes to production."}</p>)}
       {change.steps.length ? <ul className="lk-left" data-testid="delivery-steps">{sameSteps(change.steps).map((g) => {
         const s = g[0]!, undo = [...g].reverse().find((x) => x.can_undo && x.undo);
@@ -857,11 +861,11 @@ export function DeliveryStepsView({ change, repo, batches = [], canAct = false, 
   );
 }
 
-interface Delivery { pending: boolean; repo: string; change: DeliveryChangeView | null; back: { at: string; revert_url: string | null } | null; failure: string | null; batches: DeliveryView["batches"]; canAct: boolean; err: { status: number; message: string } | null; busy: boolean; said: { t: string; bad: boolean } | null; retry: () => void; undo: (step: number) => void }
+interface Delivery { hold: string | null; pending: boolean; repo: string; change: DeliveryChangeView | null; back: { at: string; revert_url: string | null } | null; failure: string | null; batches: DeliveryView["batches"]; canAct: boolean; err: { status: number; message: string } | null; busy: boolean; said: { t: string; bad: boolean } | null; retry: () => void; undo: (step: number) => void }
 
 /** Reads the delivery of the repository and keeps the one change that is this pull request. */
 function useDelivery(repo: string, prUrl: string | null, tick: number): Delivery {
-  const [got, setGot] = useState<{ of: string } & Pick<Delivery, "change" | "back" | "failure" | "batches" | "canAct"> | null>(null);
+  const [got, setGot] = useState<{ of: string } & Pick<Delivery, "hold" | "change" | "back" | "failure" | "batches" | "canAct"> | null>(null);
   const [err, setErr] = useState<{ of: string; status: number; message: string } | null>(null);
   const [again, setAgain] = useState(0);
   const retry = (): void => setAgain((n) => n + 1);
@@ -874,9 +878,10 @@ function useDelivery(repo: string, prUrl: string | null, tick: number): Delivery
       if (shown.current !== of || my <= drawn.current) return;
       drawn.current = my;
       const change = v.changes.find((c) => c.pr_url === prUrl) ?? null;
-      setGot({ of, change, back: v.taken_back?.find((t) => t.change === change?.change) ?? null,
+      const hold = deliveryHold(v)?.say ?? null;
+      setGot({ of, change, hold, back: v.taken_back?.find((t) => t.change === change?.change) ?? null,
         failure: v.failing?.find((t) => t.change === change?.change)?.say ?? null, canAct: v.can?.includes("off") ?? false,
-        batches: change?.state === "waiting_for_yes" ? v.batches.filter((b) => b.changes.includes(change.change)) : [] }); setErr(null);
+        batches: !hold && change?.state === "waiting_for_yes" ? v.batches.filter((b) => b.changes.includes(change.change)) : [] }); setErr(null);
     }, (e: unknown) => {
       if (shown.current !== of || my <= drawn.current) return;
       drawn.current = my; // discard earlier successes as well as the previous permission to act
@@ -886,7 +891,7 @@ function useDelivery(repo: string, prUrl: string | null, tick: number): Delivery
   }, [repo, prUrl, tick, again]);
   const { busy, said, act } = useAct(retry);
   const mine = got?.of === of ? got : null, failed = err?.of === of ? err : null, change = mine?.change ?? null;
-  return { pending: asks && !mine && !failed, repo: asks ? repo : "", change, back: mine?.back ?? null, failure: mine?.failure ?? null,
+  return { hold: mine?.hold ?? null, pending: asks && !mine && !failed, repo: asks ? repo : "", change, back: mine?.back ?? null, failure: mine?.failure ?? null,
     batches: mine?.batches ?? [], canAct: mine?.canAct ?? false, err: failed, busy, said, retry,
     undo: (n) => { if (!busy && change?.steps.some((s) => s.n === n && s.can_undo && !s.undone)) void act(() => deliveryUndo(repo, change.change, n)); } };
 }
@@ -906,7 +911,8 @@ function DeliverySteps({ delivery }: { delivery: Delivery }) {
   if (err?.status === 403) return <Section title="Delivery"><NotAllowed>You are not allowed to read what Loki did with this pull request. Ask an admin of this Hub.</NotAllowed></Section>;
   if (err && !c) return <Section title="Delivery"><Quiet action={<Button small onClick={retry}>Try again</Button>}>Delivery could not be read: {err.message}</Quiet></Section>;
   if (pending) return null;
-  return c ? <DeliveryStepsView key={c.change} change={c} repo={repo} batches={batches} canAct={canAct} busy={busy} said={said} onRetry={retry} onUndo={undo} /> : <Quiet>No automatic delivery is recorded for this pull request.</Quiet>;
+  if (delivery.hold && !c) return <Section title="Delivery"><Quiet action={<Button small onClick={retry}>Refresh delivery</Button>}>{delivery.hold}</Quiet></Section>;
+  return c ? <DeliveryStepsView key={c.change} change={c} repo={repo} hold={delivery.hold} batches={batches} canAct={canAct} busy={busy} said={said} onRetry={retry} onUndo={undo} /> : <Quiet>No automatic delivery is recorded for this pull request.</Quiet>;
 }
 
 const bareText = (t: string): string => t.toLowerCase().replace(/[.\s]+/g, " ").trim();

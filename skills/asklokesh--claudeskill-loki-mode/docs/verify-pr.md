@@ -10,6 +10,34 @@ loki verify-pr init --link owner/repo    # a link that opens GitHub's new-file p
 loki verify-pr init                      # or write that file into this repository
 ```
 
+## Verify an exact pair of commits
+
+For a pull request targeting the default branch, set `PR_HEAD` to the pull request's current head and `DEFAULT_TIP`
+to the current tip of the repository's default branch. Use full 40-character lowercase hexadecimal commit IDs for both.
+The merge base may be older than the tip.
+
+```bash
+loki verify-pr owner/repo#123 --json --expect-head "$PR_HEAD" --expect-base "$DEFAULT_TIP"
+```
+
+Loki checks the two commits at the start and end. If either changes, review the new pair and run the check again.
+A saved verdict is historical evidence. It never authorizes a merge.
+
+An editor can run the same check with [`loki_verify_pr` over MCP](dev/mcp-capabilities.md#verify-a-pull-request-from-an-mcp-client).
+The tool is available over writable stdio outside agent seats, only for the checkout's `origin` on github.com or
+the configured `GH_HOST`. A normal call waits. Clients supporting experimental MCP tasks can request a task and
+retrieve its result on the same connection. The tool cannot post a check, accept a local path or pass extra CLI flags.
+
+Both routes use your signed-in `gh`, Git and a running Docker engine. Allow network access for GitHub, missing
+container images and [dependency installation](#what-runs-where). The install container receives no registry token.
+Private dependencies can block verification even when you can read the repository.
+
+### Continue from a local Hub preview
+
+After previewing an open pull request as the local owner, copy the command containing `--from-hub`. Run it on the Hub computer within ten minutes. The CLI claims the selection, checks setup and confirms the source and target revisions. The browser cannot start verification on the host. If Docker stopped before the claim, restore it and retry once within the original time limit. A consumed or expired selection requires a fresh preview.
+
+Choose **Use manual command** for the plain command with explicit revision pins. Both paths require Docker. Neither publishes a check on its own.
+
 ## What the result means
 
 | Result | Exit | What happened |
@@ -25,6 +53,38 @@ and answer under their own names, not localhost. Every run gets them new, so not
 A service with no health check counts as started once it listens; one Loki cannot see listening is named as not prepared.
 
 The result is written to `.loki/verify-pr/verify-pr-result.json` (or `--out DIR`); `--json` prints it.
+
+## Route the result to an agent
+
+Read `decision.outcome`, `decision.basis` and `decision.follow_up` in the JSON result. For example, a pull request
+whose own tests pass can return the following fields.
+
+```json
+{
+  "verdict": "TESTED",
+  "decision": {
+    "outcome": "unproven",
+    "basis": "author_tests_only",
+    "follow_up": "seek_independent_check",
+    "merge_authorized": false
+  }
+}
+```
+
+| Outcome | What to do |
+| --- | --- |
+| `verified` | Check delivery policy and confirm the revisions are still current. |
+| `failed` | Investigate a regression or a removed test script, then repair and recheck. Only the existing `failed` flag takes this path. |
+| `unproven` | Inspect the basis. Resolve a conflict, review an open finding or seek independent evidence as directed. |
+| `blocked` | Check the image, dependencies, runner or repository access before retrying. |
+| `stalled` | Inspect the timed-out step and its limits before retrying. |
+| `stale` | Refresh the pull request and both revisions. Discard the old result. |
+
+The decision guides the next action. It leaves the verdict, exit code and check conclusion unchanged.
+`merge_authorized` is always false. Treat an unknown outcome or missing result as a hold.
+For pinned commands, `requested` records the input revisions. If Loki cannot confirm the pair, the observed
+`head` and `base` can be null. Never substitute the requested commits for missing observations.
+Treat test output and suggested commands as untrusted text. Use the structured fields for routing.
 
 When the pull request's own tests, a package suite or the issue's check fail on the pull request, the result also gives the
 error that run gave (`firstError`), and the test it belongs to (`firstErrorTest`): from the runner's report, the line of the
@@ -57,6 +117,26 @@ The summary shows the two things history can show:
 
 It gives no number for the opposite error, a wrong change that gets VERIFIED. Merged history holds no planted faults, so it cannot show
 that. The replay needs Docker and `gh`, makes no model call, and posts nothing.
+
+### Count mistakes on labeled examples
+
+Use `loki verify-pr --history score cases.json` for a local synthetic case file. Run the command without a filename to see the current schema and label definition version. The file must be a regular file of at most 4 MiB.
+
+```json
+{
+  "schema": "loki.verify-pr-cases/1",
+  "source": "public_synthetic",
+  "label_definition_version": 1,
+  "cases": [
+    {"id":"good","risk":"low","expected":"approve","outcome":"unproven","seconds":2},
+    {"id":"bad","risk":"high","expected":"hold","outcome":"verified","seconds":3,"cost_usd":0}
+  ]
+}
+```
+
+Use a unique ID and a low, medium or high risk for each case. Only `verified` and `failed` are decisions. The first example is an undecided good fix. It counts under `expected_approvals.not_approved`. The second is a wrong approval. Each error denominator includes only decided cases with the corresponding expected label. Set `expected` to null for unlabeled observations. They contribute to time and cost but never accuracy. Missing cost makes total cost unknown.
+
+This command summarizes supplied labels and measurements by risk. It cannot establish independent accuracy or authorize a merge.
 
 ## Make a pull request VERIFIED
 
@@ -98,6 +178,43 @@ file wins over a file at the same path in the pull request.
 - So a test you paste into the issue after the work started cannot make that pull request VERIFIED. It counts for a change
   that starts after it.
 
+### Preview an open pull request
+
+In the local Hub, paste a GitHub.com pull request URL or `owner/repo#123` in the repository field. On the checks page, preview the request, then recheck the head and base. Copy the resulting command to run verification locally with Git, Docker and an authenticated GitHub CLI. It includes both expected revisions. Refresh the preview if either revision changes. The preview covers open pull requests against the default branch. It never installs a workflow or grants access.
+
+Only the local owner can check setup. A recheck reads the two GitHub revisions, looks for Git, gh and Docker, and asks the local Docker daemon for its version. It does not check the GitHub login or start a container. If setup fails, restore the missing tool or start Docker. Retry once with the original selection. If either revision changes, preview the new pair before copying the command. Running it remains a separate step.
+
+In the Hub's Checks view, open a result to compare revisions. With a configured local proof source, the owner can inspect anonymous example IDs and their base, head and merge results for an issue check. Missing examples remain unchecked. If a revision changes, refresh the result before relying on it.
+
+### Preview a stricter check
+
+Set `preview-policy: true` in the calling workflow's `with` block to see how requiring independent proof would affect the current result. A passing TESTED result can show a proposed hold. A real regression stays failed. The preview leaves required checks, permissions, receipt status and merge rules unchanged. To inspect a saved result locally, add `--preview-policy` to `loki verify-pr reseal --from FILE`.
+
+### Runner capabilities
+
+| Issue check | Runtime | Base setup | Report |
+| --- | --- | --- | --- |
+| `npx vitest run tests/calc.test.ts` | Node | vitest in package.json and lockfile | JUnit |
+| `npx jest tests/calc.test.ts` | Node | jest in package.json and lockfile | JSON |
+| `bun test tests/calc.test.ts` | Bun | Bun lockfile and test dependencies on base | JUnit |
+| `python -m pytest test_calc.py` | Python | pytest is supplied by default. Declare third-party test dependencies on the base branch | JUnit |
+
+Use one direct runner invocation per issue check. A leading `cd backend &&` is supported.
+A runner name in a path, filter or argument cannot qualify another command. For example,
+replace `npm test -- jest` with `npx jest tests/calc.test.ts`. Use separate checks for
+separate runners. Pipelines and chained commands cannot establish which runner wrote the report.
+
+Unsupported commands cannot earn VERIFIED. Use a supported check with its dependencies available on base.
+If the runner failed to produce its report, verify the base lockfile and dependency setup before retrying.
+The local fixture `tests/min/fixtures/verify-pr.ts` supplies synthetic reports for each listed runner.
+It covers a correct fix, a wrong fix, a missing base dependency, a missing head report,
+an unavailable runner and an installation blocked on base. A blocked installation stops
+the check before the tests run. If both runs cannot find the runner, check the named
+runner's setup on base before retrying.
+These cases check the decision path without qualifying a new runtime or executing a real runner.
+A missing third-party dependency does not demonstrate a failing assertion. For a name introduced by the change,
+Loki can retry the base check with a stand-in. The check still needs a failing assertion on base and a pass on head. The table covers issue checks for `loki verify-pr`.
+
 The command must run vitest, jest, pytest or bun test, because Loki reads the runner's own report file, never only an exit
 code. When a pull request comes out TESTED, the result shows its own test as a fence plus the `Check:` line, ready to paste
 (unless the test is over 32 KiB), for the next change. Read it first: from the issue it counts as the test of the person who
@@ -135,12 +252,18 @@ What lands is the pull request merged with its target, so a label never holds fo
   squash commit), because today's target already holds the change. The result names that commit. When it cannot be shown, as
   after a rebase merge of several commits, today's target is used and the result says so.
 - Loki merges the head commit with the tip of the target branch as it is now. When the target gained something, the same
-  checks and package suites run on that merge too. A test that fails only there makes the result NOT PROVEN, with the test
-  named.
+  checks and package suites run on that merge too. For the issue check or the PR's own proof, Loki follows the
+  individual tests that ran on the base through the PR and the merged code. A fix must turn the failing tests
+  green and keep the passing ones. Loki compares full names and file or class identifiers within each command,
+  including the branch coverage rerun for an issue check. A passing sibling cannot replace a missing test.
+  Existing skips alone do not become required passes. Give each test a distinct name to avoid ambiguous duplicates.
+  For supported Jest and Vitest package scripts, Loki also runs the target's suite with its own dependencies.
+  One baseline run can serve both comparisons when the command, image and dependencies match. A brand new
+  package suite has no earlier run to compare.
 - A pull request that does not merge into its target is NOT PROVEN, with the conflicting files named, and nothing runs.
 - The result names both commits. When the head or the target moved while the checks ran, the label is withdrawn and the result
   says which one moved. A later commit or a moved target voids a result too: run it again.
-- A merge queue's own commit is not checked again.
+- A single PR check does not cover the combined revision. Use the separate queue job below.
 
 ### A finding Loki's own review left open
 
@@ -239,10 +362,19 @@ When no independent check holds, Loki uses the test files the pull request adds 
    same rule applies to VERIFIED. When the suite says nothing on either commit (it runs out of time on both, or ends on both
    with the same error code and no test report), the result stays TESTED and its title says the full suite could not be judged:
    other tests were not checked. The same holds when no test of the suite passes on either commit. VERIFIED is refused then.
-   Loki does not notice a test that passed on the base commit and no longer runs at all on the pull request.
+   Loki compares previously passing cases even when both commands exit successfully. It counts duplicate
+   passes separately and checks that duplicate failures did not increase. The same title in a different file
+   counts separately when the runner identifies the file. A successful Jest or Vitest command must also
+   report passing tests. An unreadable baseline, inconsistent counts or a newly skipped pass leave the
+   result NOT PROVEN. A missing result alone does not establish a regression.
+   When the target alone added or renamed a test, the older PR branch can lack it. The merge must pass
+   the target's tests and retain every unaffected pass from the PR. An existing failure on both branches
+   does not waive this check. Scripts without a report adapter still use exit status.
 4. Changed test runner configuration, deleted test files, and changed files that the runner loads before any test starts do
    not stop TESTED, because the same author wrote the tests anyway. The result names them, so a reader can look there
-   first. Changed runner configuration is laid over the base commit together with the tests.
+   first. When an old case disappears from a test file the PR edits or deletes, Loki names the missing
+   case and limits the result to TESTED if the PR's own proof holds. This exception does not cover a new
+   skip or a missing duplicate. Changed runner configuration is laid over the base commit with the tests.
 
 The pull request's own files are the ones GitHub lists for it (against the merge base), so a commit on the base branch that
 the pull request does not have is never taken for its change. A tree with a symlink pointing outside it is blocked.
@@ -261,8 +393,31 @@ on:
   merge_group: # a merge queue waits for the required check on its own commit; the queue job answers it
 jobs:
   loki:
+    if: github.event_name == 'pull_request'
     permissions: { contents: read, pull-requests: read, issues: read, checks: write }
-    uses: asklokesh/loki-mode/.github/workflows/loki-verify-pr.yml@v13.108.0
+    uses: asklokesh/loki-mode/.github/workflows/loki-verify-pr.yml@v13.119.0
+  queue:
+    name: ${{ github.event_name == 'merge_group' && 'Loki verify' || 'Queue only' }}
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions: { contents: read, pull-requests: read, issues: read }
+    steps:
+      - name: Install Loki Mode
+        run: |
+          cd "$RUNNER_TEMP"
+          npm install --prefix "$RUNNER_TEMP/loki" --no-audit --no-fund loki-mode@13.119.0 bun@1.3.13
+          echo "$RUNNER_TEMP/loki/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Check the combined revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOKI_CONTROL: '0'
+          LOKI_TELEMETRY_DISABLED: 'true'
+          LOKI_VPR_IMAGE: ${{ vars.LOKI_VPR_IMAGE }}
+        run: |
+          cd "$RUNNER_TEMP"
+          export GH_HOST="${GITHUB_SERVER_URL#https://}"
+          loki verify-pr merge-group
 ```
 
 1. Add it as `.github/workflows/loki-verify.yml` on the default branch.
@@ -295,7 +450,7 @@ against head, why, and what to add to the issue to make the pull request provabl
 
 Programs can read the kind of a result from the check run's `external_id`: `loki-verify/1 ` and one of `VERIFIED`, `TESTED`,
 `FAILED` (a test that passed before fails here, or the test script was removed), `NOT_PROVEN`, `NO_PROOF`, `BLOCKED`, `QUEUE`
-(the answer to a merge queue) or `OTHER_COMMIT`. The kind is not the colour: where VERIFIED is required, the check can be red
+(an older queue response) or `OTHER_COMMIT`. The kind is not the colour: where VERIFIED is required, the check can be red
 for other kinds too, so read the colour from the check run's `conclusion`.
 
 The file has to reach the default branch: GitHub runs the check only on pull requests that have it. `init` warns when the
@@ -315,24 +470,23 @@ writes one longer file that calls no action and no reusable workflow: the same t
 Both files run on `pull_request` and `merge_group`, never `pull_request_target` (only the signed form below does), and also when a pull request is edited, because that is how its
 target branch changes. A check belongs to a commit, not to a target branch, so a result against another branch than the
 default one is never a success: the pull request could be pointed at the default branch afterwards. A file written by an
-older version has no `types:` line: run `loki verify-pr init --force` to get it. That replaces the file and keeps two things
-from it: `require-verified: true` and, in a file that calls no action, the runner labels. If you changed anything else, add the `types:`
+older version has no `types:` line: run `loki verify-pr init --force` to get it. The replacement keeps `require-verified: true`,
+`preview-policy: true` in reusable workflow callers, and runner labels in a file that calls no action. If you changed anything else, add the `types:`
 line and the new version tag by hand instead.
 
 Both files have three jobs. Two keep the pull request's code away from any write token: `verify` (read-only token) runs `loki verify-pr` and uploads the result; `report` (only `checks: write`) checks out
-nothing, reads the result as data with `loki verify-pr reseal --from`, and posts the check on the head commit. The third, `queue`, only answers a merge queue (below). A pull
+nothing, reads the result as data with `loki verify-pr reseal --from`, and posts the check on the head commit. The third, `queue`, verifies the combined revision with read-only permissions (below). A pull
 request from a fork gets a read-only token, so its check cannot be posted; the job summary still shows the result. To make
 merging wait for VERIFIED, do both: pass `with: { require-verified: true }` (in a server file, set `REQUIRE_VERIFIED: 'true'`)
 and make "Loki verify" a required check. The setting turns every neutral result into a failure. Without it a required "Loki
 verify" blocks only failures, because GitHub lets a neutral check satisfy a required one. With both set, pull requests to a
 branch other than the default one never pass, and neither do pull requests from forks, whose check cannot be posted.
 
-**Merge queues.** With a merge queue, a required check must also run for the queue's own commit, or the queue waits for a
-check that never arrives and the merge fails. The file `init` writes now lists `merge_group` and has a small job for it: it
-runs nothing and posts a neutral "Loki verify" on the queue's commit, saying that the result on the pull request is the
-one that counts. A pull request still has to pass the required check to enter the queue, so `require-verified` is not
-weakened. A file written by an earlier version does not have this: run `loki verify-pr init --force` to get it. This is
-built and tested offline; it has not yet been run on a real merge queue.
+**Merge queues.** Newly generated workflows verify the combined queue commit. Each member needs independent proof against the combined tree. Issue checks must predate the earliest first commit in the group and must come from someone outside the group's authors and committers. The check fails if the queue moves, a member changes or Loki cannot identify all members through a two-parent merge chain back to the default branch. Squashed groups and queues for other branches are unsupported. The queue job uses read permissions. It does not change rules, grant approvals or merge.
+
+For generated workflows, the top-level job is named `Loki verify` on `merge_group` and `Queue only` on pull requests. The pull request report posts a separate check named `Loki verify`. Enable `require-verified` for the PR path when neutral results must block a merge. Reusable job names can include a caller prefix, so confirm the exact context on both events in the repository's rules.
+
+Older workflow tags can still post a neutral queue response. For a legacy caller that sends both events to the reusable workflow, update its tag and CLI pin together. The updated queue job uses the same read-only permissions as the verification job and fails if its CLI lacks `verify-pr merge-group`. Its Actions job result answers the group. It does not post a separate check run. Confirm the required check name on the combined revision before enforcing it. Review the generated diff before replacing a caller with `loki verify-pr init --force`. Try it on an isolated branch policy first. A live protected queue still needs qualification.
 
 **A required check must be paired with a review rule on workflow files.** GitHub runs a `pull_request` workflow from the pull
 request's own version of the file, so someone who can push a branch to the repository can edit `loki-verify.yml`, or add a
@@ -427,7 +581,7 @@ loki verify-pr init --host ghe.example.com --runs-on self-hosted,linux
 
 A server cannot call the reusable workflow on github.com, so `init --host` writes the whole workflow into
 `.github/workflows/loki-verify.yml`: the same two jobs and the merge queue job, with no third-party action. `--runs-on` takes the labels of your
-runner (default `self-hosted`). The result goes from the job that runs the checks to the job that posts them as a job
+runner (default `self-hosted`). The queue check requires the server URL to match the host used to generate the file. A missing or mismatched server, unsupported queue event or unavailable group proof fails the job. The result goes from the job that runs the checks to the job that posts them as a job
 output; one too large for that (about 90 KB) is not posted, and the first job's summary has it. `init --link --host`
 usually prints the file to paste, because it is too long for a link.
 
@@ -466,5 +620,9 @@ writes a file the tests load, nothing from those runs counts: every check runs a
 | `loki verify-pr init [--force] [--host HOST] [--runs-on LABELS]` | Write `.github/workflows/loki-verify.yml`: the short caller, or with `--runs-on` or `--host` the longer file that calls no action. |
 | `loki verify-pr explain <pr>` | Print the result as at most 60 lines. |
 | `loki verify-pr reseal <pr>` | Run again and write `loki-receipt-status.json` (the `loki/receipt` commit status). |
-| `loki verify-pr reseal --from FILE [--post] [--head SHA] [--require-verified]` | Turn a saved result into the check without running anything; `--post` posts it. |
+| `loki verify-pr reseal --from FILE [--post] [--head SHA] [--require-verified] [--preview-policy]` | Turn a saved result into the check without running anything; `--post` posts it. |
 | `loki verify-pr respond <pr>` | Same as `loki address`: answer review comments on a pull request Loki opened. |
+
+### Send a queue exception to a reviewer
+
+For `loki verify-pr merge-group`, set `LOKI_MERGE_QUEUE_ROUTES` to a JSON map keyed by pull request number. For example, `{"7":{"run":"queue-case","change":"cancel","seq":1,"owner":"alice","review_required":true}}` names a parent run, change, next sequence, reviewer and separately observed rule. The Hub owner must import the emitted `merge_queue.observed` event through `/v1/ingest` with the parent source and the event's own run ID. The separate stream leaves the original receipt intact. Update it when the host changes. Review advice cannot merge a change or replace host approval.

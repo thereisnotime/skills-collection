@@ -12,6 +12,7 @@ import { Button, ConfirmDialog, Fold, MenuButton, PageHead, SidePanel, Switch, T
 import { Empty, ErrorNote, FactList, Loading, NotAllowed, Note, Tag, Time, Unread } from "./Status";
 import { Icon } from "./Icon";
 import { Access, AuditLog, InviteHere, PeopleLimits, useRead } from "./Org";
+import { getPools } from "../lib/teams";
 import { Real } from "./Real";
 import { Runners } from "./Runners";
 import { StandIns } from "./StandIns";
@@ -545,6 +546,106 @@ function Parts() {
 }
 
 export const SETTINGS_TABS: readonly [SettingsTab, string][] = [["hub", "This Hub"], ["connections", "Connections"], ["people", "People"], ["audit", "Audit log"], ["about", "About"]];
+interface TeamImpact {
+  org: string;
+  team: string;
+  repos: string[];
+  usd: number;
+  days: number;
+  spent: number | null;
+  reached: boolean | null;
+  aged: { runs: number; logs: number } | null;
+  expiring: number | null;
+  protected: number | null;
+  expiring_logs: number | null;
+  protected_logs: number | null;
+  hold_status: "missing" | "unverified" | "matched" | "scope_unavailable";
+  hold_as_of?: string;
+  hold_expires_at?: string;
+  preview_sha256?: string | null;
+}
+
+export function TeamPreview({ impact }: { impact: TeamImpact }) {
+  return <div role="status">
+    <p>{impact.org} / {impact.team} ({impact.repos.join(", ") || "No repositories"})</p>
+    <p>Preview only. Proposed monthly cap ${impact.usd} and retention {impact.days} days.</p>
+    <p>{impact.spent === null || impact.reached === null ? "Spending unavailable (incomplete attribution, pricing or dates)" :
+      `Spent $${impact.spent} this month. Proposed cap ${impact.reached ? "reached" : "not reached"}.`}</p>
+    <p>{impact.aged ? `${impact.aged.runs} finished run(s) and ${impact.aged.logs} log(s) older than the limit.` :
+      "Age counts unavailable (incomplete attribution or dates)."}</p>
+    {impact.hold_status === "matched" && impact.expiring !== null && impact.protected !== null ? <>
+      <p>Operator inventory as of {impact.hold_as_of}. Valid until {impact.hold_expires_at}.</p>
+      <p>After holds, {impact.expiring} run(s) and {impact.expiring_logs ?? "unknown"} log(s) meet the proposed expiry rule.</p>
+      <p>The supplied holds cover {impact.protected} run(s) and {impact.protected_logs ?? "unknown"} log(s).</p>
+      {impact.expiring_logs === null && <p>Log expiry unavailable because a retained log has no last event time.</p>}
+    </> : <p>Expiry and protected evidence counts unavailable. {impact.hold_status === "unverified"
+      ? "The operator inventory is stale, incomplete or differs from the current scope."
+      : impact.hold_status === "scope_unavailable" ? "Check repository attribution and dates." : "Evidence hold data is missing."}</p>}
+  </div>;
+}
+
+export function TeamPolicy({ selectedOrg }: { selectedOrg?: string }) {
+  if (selectedOrg) return <p>Team spending and retention previews are available in the Hub’s home organisation.</p>;
+  return <TeamPolicyForm />;
+}
+
+function TeamPolicyForm() {
+  const pools = useRead(getPools, []);
+  const [query, setQuery] = useState("");
+  return <details>
+    <summary>Preview team spending and retention</summary>
+    {pools.err ? <p>Team list unavailable.</p> : <form onChange={() => setQuery("")} onSubmit={e => {
+      e.preventDefault();
+      setQuery(new URLSearchParams(Array.from(new FormData(e.currentTarget), ([key, value]) => [key, String(value)])).toString());
+    }}>
+      <label>Team <select name="team" required>
+        <option value="">Choose a team</option>
+        {pools.data?.teams.map(t => <option key={t.team} value={t.team}>{t.name}</option>)}
+      </select></label>
+      <label>Monthly USD <input name="usd" type="number" required min="0.000001" step="0.000001" max="1000000000" /></label>
+      <label>Retention days <input name="days" type="number" required min="1" max="36500" /></label>
+      <button type="submit">Preview</button>
+    </form>}
+    {query && <TeamResult key={query} query={query} />}
+  </details>;
+}
+
+function TeamResult({ query }: { query: string }) {
+  const result = useRead(() => get<{ preview: TeamImpact }>(`/v1/teams/pools?preview=1&${query}`), [query]);
+  const [owner, setOwner] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  if (message) return <p role="status">{message}</p>;
+  if (result.err || (result.data && !result.data.preview)) return <p>Preview unavailable.</p>;
+  if (!result.data) return <p>Loading preview...</p>;
+  const impact = result.data.preview;
+  const apply = async () => {
+    if (busy || !impact.preview_sha256 || !owner.trim()) return;
+    setBusy(true);
+    try {
+      await sendJson("PUT", "/v1/teams/pools", { team: impact.team, owner: owner.trim(), usd: impact.usd,
+        days: impact.days, apply_retention: true, preview_sha256: impact.preview_sha256 });
+      setMessage("The reviewed team budget and retention action were applied. Preview again for a new inventory.");
+    } catch {
+      setMessage("The action could not be confirmed. Check the team budget and audit history before previewing again.");
+    } finally {
+      setConfirm(false);
+      setBusy(false);
+    }
+  };
+  return <>
+    <TeamPreview impact={impact} />
+    {impact.preview_sha256 ? <>
+      <label>Budget owner <input value={owner} onChange={e => setOwner(e.target.value)} /></label>
+      <button type="button" disabled={busy || !owner.trim()} onClick={() => setConfirm(true)}>Review application</button>
+      {confirm && <ConfirmDialog title={`Apply policy to ${impact.team}?`} typeName={impact.team}
+        say={`Set a monthly cap of $${impact.usd} for ${owner.trim()} and remove ${impact.expiring} expired run(s) and ${impact.expiring_logs} log(s) from this Hub. The action runs once. Future retention requires another review.`}
+        verb="Apply budget and retention" busy={busy} onClose={() => setConfirm(false)} onConfirm={() => void apply()} />}
+    </> : <p>Application unavailable. Check spending, current-month evidence, the hold inventory and organisation-wide retention.</p>}
+  </>;
+}
+
 /** The pages a viewer sees: the admin pages only with tenancy on and for an admin; Connections for an admin and for the owner, who on a Hub with no organisations is
  *  whoever opened it (the server names nobody there, so who is null). */
 export const settingsTabsOf = (tenancy: boolean, who: WhoAmI | null): [SettingsTab, string][] => SETTINGS_TABS.filter(([k]) => (k === "people" || k === "audit" ? tenancy && mayAdminister(who) : k === "connections" ? (!tenancy && who === null) || mayAdminister(who) : true)) as [SettingsTab, string][];
@@ -552,6 +653,7 @@ export const settingsTabsOf = (tenancy: boolean, who: WhoAmI | null): [SettingsT
 /** tenancyState: whether the read of organisations has finished (cards-ui passes it from useTenancy); without it the answer is taken as read. error is its sentence, onRetry reads again. */
 export function Settings({ tab, part = null, tick = 0, who, tenancy, tenancyState = "ready", tenancyError = null, onRetry = () => location.reload() }: { tab: SettingsTab; part?: SettingsPart | null; tick?: number; who: WhoAmI | null; tenancy: boolean; tenancyState?: "loading" | "ready" | "error"; tenancyError?: string | null; onRetry?: () => void }) {
   const phone = usePhone();
+  const selectedOrg = useRoute().query?.["org"];
   const tabs = settingsTabsOf(tenancy, who), seen = new Set(tabs.map(([k]) => k));
   const shown: SettingsTab = seen.has(tab) ? tab : "hub";
   const away = tab !== shown && (tab === "people" || tab === "audit");
@@ -594,7 +696,7 @@ export function Settings({ tab, part = null, tick = 0, who, tenancy, tenancyStat
   else if (away) body = <Empty icon="lock" title="These pages are for admins" action={<Button href={href.settings("hub")}>Go to This Hub</Button>}>{tenancy ? "These pages are for admins of the organisation and the owner of this Hub." : "Organisations are not turned on for this Hub, so there are no people or limits to set here."}</Empty>;
   else if (shown === "hub") body = <><Hub tick={tick} who={who} />{seen.has("connections") ? null : <Parts />}</>;
   else if (shown === "connections") body = <><PageHead title="Connections" /><section className="lk-parts" aria-label="Parts of this Hub"><Parts /></section><Connect /><section id="set-runners" tabIndex={-1} aria-label="Runners"><Runners tick={tick} under org={org} /></section></>;
-  else if (shown === "people") body = <><PeopleLimits who={who} tick={tick} /><section id="set-access" tabIndex={-1} aria-label="Access"><div className="lk-read"><Access who={who} tick={tick} /></div></section></>;
+  else if (shown === "people") body = <><PeopleLimits who={who} tick={tick} /><TeamPolicy selectedOrg={who?.kind === "owner" ? selectedOrg : undefined} /><section id="set-access" tabIndex={-1} aria-label="Access"><div className="lk-read"><Access who={who} tick={tick} /></div></section></>;
   else if (shown === "audit") body = <AuditLog who={who} />;
   else body = <Real />;
   const narrow = away || (noConnections && !runnersAlone) || (shown === "hub" && !runnersAlone);

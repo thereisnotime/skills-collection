@@ -2,6 +2,12 @@
 
 Loki can limit further work using the prices reported by your provider. Your provider bills you directly. Treat a local limit as a spending control. In-flight work and missing prices can leave the eventual invoice above the amount shown.
 
+## Require evidence for a model suggestion
+
+Set `LOKI_MODEL_COHORT` to a local JSON comparison to limit which Hub suggestions can replace the usual model. Use version 1, the repository and task kind, observation and expiry times, and two model records named `baseline` and `peer`. Match at least ten distinct tasks by revision and coverage, including repairs and retries in the cost. The peer must build at least as many tasks, require no more repairs and cost less per successful build. Existing model restrictions still apply.
+
+The operator supplies and validates the observations. An incomplete, expired or mismatched comparison leaves the usual model in place. This feature does not buy model runs or upload the comparison.
+
 ## The caps
 
 There are two, and neither is set by default:
@@ -36,6 +42,15 @@ every stage as before. With none, the run stops on no progress:
 
 Each ends the run with commit, seal and a draft PR of what is done. `LOKI_E10_DEFAULT_BUDGETS=1` restores the old
 default budgets.
+
+### Proof commands that stop making progress
+
+A proof command needs a continuous period of inactivity before Loki can report a hang.
+The default observation window is 120 seconds (`LOKI_E10_HANG_WATCH_S`). A missing
+or incomplete process reading resets that window. If the runner cannot inspect the
+process group, the watch alone cannot stop a stuck command. Set `LOKI_STEP_MAX_S`
+to a positive limit in seconds when your environment requires a deadline. A command
+stopped at that limit exits 124. A command stopped for a detected hang exits 125.
 
 ## Budget contract
 

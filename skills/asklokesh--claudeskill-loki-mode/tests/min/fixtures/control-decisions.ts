@@ -53,7 +53,8 @@ git("commit", "-q", "-m", "test: loki acceptance checks (Wall)", "-m", "Loki-Wal
 git("checkout", "-q", "--detach", HEAD); writeFileSync(join(REPO, "app.txt"), "app pushed later\n"); git("commit", "-q", "-am", "a later push"); const LATER = git("rev-parse", "HEAD");
 git("checkout", "-q", "main");
 const receiptFor = (run: string, over: Record<string, unknown> = {}) => {
-  const body: Record<string, unknown> = { schema: "loki.v10.receipt/1", run_id: run, head_sha: HEAD, wall: { files: [{ path: WALL_ABS, sha256: createHash("sha256").update(WALL_BYTES).digest("hex") }], passed: true }, not_proven: [], ...over };
+  const body: Record<string, unknown> = { schema: "loki.v10.receipt/1", run_id: run, head_sha: HEAD,
+    verdict: "VERIFIED", merge_check: {head: HEAD, target:"release/v1", target_sha:"b".repeat(40), state:"clean", result:"pass", tree:"c".repeat(40), checks:["suite"]}, wall: { files: [{ path: WALL_ABS, sha256: createHash("sha256").update(WALL_BYTES).digest("hex") }], passed: true }, not_proven: [], ...over };
   const hash = computeReceiptHash(body) as string;
   mkdirSync(join(REPO, ".loki", "runs", run), { recursive: true });
   writeFileSync(join(REPO, ".loki", "runs", run, "receipt.json"), JSON.stringify({ ...body, receipt_sha256: hash, verification: { jwt: null, kid: null } }, null, 2) + "\n");
@@ -62,7 +63,12 @@ const receiptFor = (run: string, over: Record<string, unknown> = {}) => {
 const PR = "https://github.com/o/r/pull/106";
 const ghCalls: string[][] = [];
 let prState = { url: PR, number: 106, state: "OPEN", isDraft: true, headRefName: "loki/e10-hub-r1", headRefOid: HEAD, body: "## Loki: TESTED\noriginal body" };
-const gh = async (argv: string[]) => { ghCalls.push(argv); return { code: 0, stdout: JSON.stringify(prState), stderr: "" }; };
+let duringView: (() => Promise<void>) | undefined;
+const gh = async (argv: string[]) => {
+  ghCalls.push(argv);
+  await duringView?.();
+  return { code: 0, stdout: JSON.stringify(prState), stderr: "" };
+};
 let policyMode: "allow" | "approval" | "deny" = "allow";
 const policy = () => (policyMode === "allow" ? { decision: "allow", reason: "no policy file" } : policyMode === "deny" ? { decision: "deny", reason: "pr denied by rule r1" } : { decision: "approval", reason: "needs approval", record: { id: "b".repeat(64) } });
 // The publish route's runner: records argv and cwd, answers what pubOut says. No loki binary is ever run here.
@@ -77,6 +83,7 @@ mods[decAt] = (ctx) => dec.registerDecisions(ctx as never, deps as never);
 // ---- the run: FireLater#101 (display-label-run.json, one hold: an edited existing test), with run.started, a receipt sha and run.completed ----
 const fx = JSON.parse(readFileSync(join(ROOT, "tests/min/fixtures/display-label-run.json"), "utf8")) as { events: { type: string; stage: string | null; ts: string; data: Record<string, unknown> }[] };
 const SHA1 = receiptFor("hub-r1"), SHA2 = "2".repeat(64), SHA4 = receiptFor("hub-r4");
+const receiptPath = join(REPO, ".loki/runs/hub-r1/receipt.json"), originalReceipt = readFileSync(receiptPath, "utf8");
 const runEvents = (run: string, edit?: (e: { type: string; stage: string | null; data: Record<string, unknown> }) => void) => {
   const list = [{ type: "run.started", stage: null, ts: "2026-12-09T15:37:21.000Z", data: { provider: "claude", model: "haiku", task_source: "issue", issue_ref: "o/r#101", origin_repo: "o/r" } }, ...fx.events.map((e) => structuredClone(e))];
   const sealNp = (list.find((e) => e.type === "stage.completed" && e.stage === "seal")!.data.not_proven as string[]).slice();
@@ -163,6 +170,8 @@ await leg("not_fair is stored and returns the exact request the retry route acce
   const S = `The assertion was loosened: it's checking "any error" now (see backend/tests/unit/jobs/index.test.ts)... so a wrong status code would still pass.\nSecond line: restore expect(res.status).toBe(404) and keep the new fixture.`;
   const r = await call(t.app, "POST", D, { tok: OWNER, body: { item: "backend/tests/unit/jobs/index.test.ts", decision: "not_fair", note: S } });
   eq([r.status, r.json.all_fair, (r.json.decision as { decision: string }).decision, (r.json.decision as { note: string }).note], [200, false, "not_fair", S.replace("\n", " ")], "stored, note cleaned");
+  const opened = r.json.decision as { by: string; dispute: { owner: string; status: string; evidence: unknown } };
+  eq([opened.dispute.owner, opened.dispute.status, opened.dispute.evidence], [opened.by, "open", null], "dispute belongs to the deciding person");
   const rt = r.json.retry as Record<string, unknown>;
   eq([rt.method, rt.path, rt.body, rt.headers, rt.note_carried], ["POST", "/v1/runs/srcH/hub-r1/retry", { note: rt.note }, { "content-type": "application/json" }, true], "retry payload: the note rides in the body (HUB-ACTIONS item 6)");
   ok(String(rt.note).startsWith("Restore the original test (weakened or changed tests: backend/tests/unit/jobs/index.test.ts) and rerun."), `note: ${rt.note}`);
@@ -191,6 +200,16 @@ await leg("fair is stored; the same decision again is idempotent (existing, no n
   eq([a.status, a.json.existing, a.json.all_fair, b.status, b.json.existing, rows()], [200, false, true, 200, true, n], "fair twice");
   const g = await call(t.app, "GET", D, { tok: OWNER });
   eq([g.json.all_fair, (g.json.items as { decision: string }[])[0]!.decision, (g.json.decisions as unknown[]).length], [true, "fair", 2], "GET");
+});
+await leg("replaying a dispute after acceptance cannot reopen it or offer another retry", async () => {
+  const g = await call(t.app, "GET", D, { tok: OWNER });
+  const [fair, original] = g.json.decisions as { id: number; note: string; dispute: { status: string; resolved_by_decision: number } }[];
+  eq([original!.dispute.status, original!.dispute.resolved_by_decision], ["resolved", fair!.id], "resolution");
+  const current = (g.json.items as { dispute: { owner: string; status: string; resolved_by_decision: number } }[])[0]!;
+  eq([current.dispute.status, current.dispute.resolved_by_decision], ["resolved", fair!.id], "the current item retains the closed dispute");
+  const n = rows();
+  const r = await call(t.app, "POST", D, { tok: OWNER, body: { item: itemId, decision: "not_fair", note: original!.note, receipt_sha256: SHA1 } });
+  eq([r.status, r.json.existing, r.json.all_fair, "retry" in r.json, rows()], [200, true, true, false, n], "resolved replay");
 });
 await leg("policy: a denying policy refuses ready (403 policy_denied), one requiring approval refuses it (409, names the decision id); GitHub not called", async () => {
   policyMode = "deny"; const d = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
@@ -232,6 +251,15 @@ await leg("head drift: an edited receipt.json (no longer hashing to its sha) ref
   eq([r.status, r.json.code, ghCalls.length - g0, readyRows("hub-r1")], [409, "receipt_unverifiable", 0, 0], "edited receipt");
   eq((dec.sealedHeadOf(REPO, "hub-r1", SHA2) as { error?: string }).error, "the run's receipt.json is not the receipt this server recorded as current", "a receipt that is not the current one");
 });
+await leg("only a completed merge check for the sealed head can supply the approval target", async () => {
+  const run = "receipt-merge", check = {head:HEAD, state:"same", result:"pass", target:"main", target_sha:LATER};
+  const read = (merge_check: unknown) => dec.sealedHeadOf(REPO,run,receiptFor(run,{merge_check, base_sha:HEAD})).target;
+  eq(read(check), {branch:"main",sha:LATER}, "the target can be newer than the run base");
+  for (const patch of [{head:LATER},{result:"void"},{result:"not_run"},{state:"unknown"},{state:"clean"},
+    {target_sha:"0".repeat(40)},{target_sha:null},{target:"bad..ref"}])
+    eq(read({...check,...patch}),undefined,"hold invalid target "+JSON.stringify(patch));
+  eq(read(undefined),undefined,"no fallback to starting base");
+});
 await leg("head drift: this run's Wall child of the sealed commit is covered; a Wall child with other bytes, or of another run, is not", async () => {
   const s = dec.sealedHeadOf(REPO, "hub-r1", SHA1) as { head: string; wallFiles: unknown[] };
   eq([s.head, s.wallFiles.length], [HEAD, 1], "sealed head read from the receipt");
@@ -269,15 +297,28 @@ await leg("several merges on one press: the ready one is asked for at its commit
   syncWork(t.db);
   const was = sql.query("select w.id id, w.state state, w.harm harm, w.proof_proven proven, w.proof_total total, w.latest_run run, w.change_id change from work_index w join changes c on c.change_id = w.change_id where c.pr_url = ? limit 1").get(PR) as { id: string; state: string; harm: string | null; proven: number; total: number; run: string; change: string };
   const put = (state: string, harm: string | null, proven: number, total: number, latest: string) => sql.query("update work_index set state = ?, harm = ?, proof_proven = ?, proof_total = ?, latest_run = ? where id = ?").run(state, harm, proven, total, latest, was.id);
-  const press = async (...items: [string, string][]) => {
+  const press = async (...items: [string, string, string?][]) => {
     put("ready", null, 3, 3, "hub-r1");
-    const r = await call(t.app, "POST", "/v1/ship/delivery/merge-many", { tok: OWNER, body: { repo: "o/r", yes: true, items: items.map(([change, head]) => ({ change, head })) } });
+    const r = await call(t.app, "POST", "/v1/ship/delivery/merge-many", { tok: OWNER, body: { repo: "o/r", yes: true, items: items.map(([change, head, receipt = SHA1]) => ({ change, head, receipt })) } });
     return [r.status, r.json.ok, r.json.merged, (r.json.left as { change: string; code: string }[] | undefined)?.map((x) => [x.change, x.code])];
   };
   try {
     deliveryIo.run = async (argv: string[]) => { asked.push(argv); return { exit: 0, stdout: `{"ok":true,"say":"asked"}\n`, stderr: "" }; };
     eq(await press(["chg-none", HEAD], [was.change, HEAD], [was.change, LATER]), [200, true, [was.change], [["chg-none", "not_ready"]]], "one of two, the same change asked once");
     eq([asked.length, asked[0]?.slice(1, 4), asked[0]?.includes(HEAD)], [1, ["deliver", "arm", "106"], true], "one command, for the checked commit");
+    eq(asked[0]?.slice(asked[0].indexOf("--verified-target"), asked[0].indexOf("--verified-target")+2),
+      ["--verified-target", "b".repeat(40)+":release/v1"], "the target comes from the recorded receipt");
+    eq(await press([was.change, HEAD, SHA2]), [409,false,[],[[was.change,"receipt_changed"]]], "a new verification of the same head needs review");
+    const one = async (receipt?: string) => call(t.app, "POST", "/v1/ship/delivery/merge", { tok: OWNER,
+      body: { repo:"o/r", change:was.change, head:HEAD, receipt, target:"unreviewed", target_sha:LATER } });
+    eq([(await one()).status, (await one(SHA2)).status, asked.length], [409,409,1], "a missing or stale offer starts no command");
+    eq([(await one(SHA1)).status, asked.length, asked[1]?.includes("b".repeat(40)+":release/v1")],
+      [200,2,true], "a current single offer uses the target in the receipt only");
+    const { mergeDoor } = await import(join(CP,"server/routes/ship.ts"));
+    const door = mergeDoor({ db:t.db, sqlite:sql });
+    const offer = await door.offer(was.change,"o/r",ten.ownerOrg(t.db));
+    eq([offer.receipt,offer.shown?.includes("release/v1 at bbbbbbb")],[SHA1,true],"the chat offer shows the target and pins the receipt");
+    eq((await door.arm({...offer,receipt:SHA2},"o/r",ten.ownerOrg(t.db),"Dana")).code,"receipt_changed","a stale chat offer holds");
     eq(await press([was.change, LATER]), [409, false, [], [[was.change, "head_moved"]]], "a later push");
     deliveryIo.run = async () => { throw new Error("broke off"); };
     eq(await press([was.change, HEAD], ["chg-none", HEAD]), [409, false, [], [[was.change, "not_known"], ["chg-none", "not_ready"]]], "broke off");
@@ -290,7 +331,11 @@ await leg("several merges on one press: the ready one is asked for at its commit
   }
 });
 await leg("ready: marks the draft ready through the push script (pr-ready, pinned origin), comments who accepted which item, sets loki/receipt pending, never success", async () => {
-  const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
+  duringView = async () => {
+    const dispute = await call(t.app, "POST", D, { tok: OWNER, body: { item: itemId, decision: "not_fair" } });
+    eq([dispute.status, dispute.json.code], [409, "busy"], "decision during GitHub check");
+  };
+  const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} }).finally(() => { duringView = undefined; });
   eq([r.status, r.json.ok, r.json.was_draft, r.json.comment_posted, r.json.status_set], [200, true, true, true, true], `ready ${r.text.slice(0, 300)}`);
   eq(ghCalls[0], ["pr", "view", PR, "--repo", "o/r", "--json", "url,number,state,isDraft,headRefName,headRefOid,body"], "gh pr view argv");
   const calls = pushCalls();
@@ -306,6 +351,21 @@ await leg("ready again on the same receipt is idempotent: existing, GitHub not c
   const n = pushCalls().length, g = ghCalls.length;
   const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
   eq([r.status, r.json.existing, pushCalls().length, ghCalls.length], [200, true, n, g], "second ready");
+});
+await leg("a partial retry sets the status on the covered Wall child when the head changes", async () => {
+  const sql = t.db.$client;
+  sql.query("update run_ready set comment_posted = 0 where run_id = 'hub-r1'").run();
+  const original = prState;
+  prState = { ...original, isDraft: false, headRefOid: WALL_CHILD };
+  const n = pushCalls().length;
+  try {
+    const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
+    eq([r.status, r.json.status_set], [200, true], "retry");
+    eq(pushCalls().slice(n).map(c => c.slice(0, 2)), [["comment", "106"], ["status", WALL_CHILD]], "status follows the head");
+  } finally {
+    prState = original;
+    sql.query("update run_ready set comment_posted = 1, head_sha = ? where run_id = 'hub-r1'").run(HEAD);
+  }
 });
 await leg("a ready whose comment failed is retried on the next POST: only the comment is redone (no second pr-ready or status), then it is idempotent", async () => {
   const R4 = "/v1/runs/srcH/hub-r4/ready";
@@ -348,8 +408,73 @@ await leg("a new receipt makes the old decisions stale: all_fair false, ready re
   await ingest("hub-r1", [{ v: 1, seq: n, ts: "2026-12-09T17:00:00.000Z", run: "hub-r1", type: "receipt.sealed", stage: "seal", data: { verdict: "NOT_PROVEN", receipt_sha256: SHA2, not_proven: (fx.events.find((e) => e.type === "receipt.sealed")!.data.not_proven as string[]) } }]);
   const g = await call(t.app, "GET", D, { tok: OWNER });
   eq([g.json.receipt_sha256, g.json.all_fair, (g.json.items as { decision: unknown }[])[0]!.decision, (g.json.decisions as { stale: boolean }[]).every((x) => x.stale), g.json.ready], [SHA2, false, null, true, null], "stale");
+  const old = (g.json.decisions as { receipt_sha256: string; dispute: { status: string; evidence: { href: string; receipt_sha256: string } } }[])[1]!;
+  eq([old.receipt_sha256, old.dispute.status, old.dispute.evidence.receipt_sha256], [SHA1, "historical", SHA2], "original and fresh receipt");
+  const proof = await call(t.app, "GET", old.dispute.evidence.href, { tok: OWNER });
+  eq((proof.json.events as { data: { receipt_sha256: string } }[]).map(e => e.data.receipt_sha256), [SHA2], "link selects the new seal");
+  const stale = await call(t.app, "POST", D, { tok: OWNER, body: { item: itemId, decision: "not_fair", receipt_sha256: SHA1 } });
+  eq([stale.status, stale.json.code], [409, "receipt_changed"], "no dispute carried forward");
+  const before = rows();
+  for (const decision of ["not_fair", "fair"]) {
+    const unpinned = await call(t.app, "POST", D, { tok: OWNER, body: { item: itemId, decision } });
+    eq([unpinned.status, unpinned.json.code, rows()], [409, "receipt_changed", before], "a delayed unpinned " + decision + " cannot cross seals");
+  }
   const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
   eq([r.status, r.json.code], [409, "not_all_fair"], "ready after new receipt");
+});
+
+await leg("a fresh pinned dispute has its own resolution and a delayed duplicate cannot change it", async () => {
+  const send = (decision: string, note: string) => call(t.app, "POST", D, { tok: OWNER, body: { item: itemId, decision, note, receipt_sha256: SHA2 } });
+  await send("not_fair", "first");
+  const current = await send("not_fair", "second");
+  const n = rows();
+  const replay = await send("not_fair", "first");
+  eq([replay.json.existing, replay.json.decision, rows()], [true, current.json.decision, n], "first message cannot replace newer evidence");
+  const closed = await send("fair", "accepted");
+  const late = await send("not_fair", "first");
+  eq([late.json.decision, "retry" in late.json, rows()], [closed.json.decision, false, n + 1], "resolution stands");
+  const stale = await call(t.app, "POST", READY, { tok: OWNER, body: { receipt_sha256: SHA1 } });
+  eq([stale.status, stale.json.code], [409, "receipt_changed"], "an old ready action cannot approve the new seal");
+  const result = await call(t.app, "GET", D, { tok: OWNER });
+  const history = result.json.decisions as { receipt_sha256: string; dispute?: { status: string } }[];
+  eq(history.filter(r => r.dispute).map(r => [r.receipt_sha256, r.dispute!.status]),
+    [[SHA2, "resolved"], [SHA2, "resolved"], [SHA1, "historical"]], "receipt-scoped history");
+});
+await leg("a replacement seal needs a pin even on a first decision and an empty-note retry cannot reopen it", async () => {
+  const run = "hub-delayed", events = runEvents(run), path = `/v1/runs/srcH/${run}/decisions`;
+  const seal = events.find(e => e.type === "receipt.sealed")!;
+  await ingest(run, events);
+  await ingest(run, [{ ...seal, seq: events.length, ts: "2026-12-09T17:00:00.000Z", data: { ...seal.data, receipt_sha256: SHA2 } }]);
+  const send = (decision: string, receipt_sha256?: string) => call(t.app, "POST", path, { tok: OWNER, body: { item: itemId, decision, receipt_sha256 } });
+  const n = rows();
+  for (const decision of ["not_fair", "fair"]) {
+    const r = await send(decision);
+    eq([r.status, r.json.code, rows()], [409, "receipt_changed", n], "first unpinned decision");
+  }
+  const opened = await send("not_fair", SHA2), accepted = await send("fair", SHA2), late = await send("not_fair", SHA2);
+  eq([opened.status, accepted.status, late.json.existing, late.json.decision, "retry" in late.json, rows()],
+    [200, 200, true, accepted.json.decision, false, n + 2], "the latest decision stands");
+});
+
+await leg("history and fresh evidence survive a new dispute and the removal of the holding item", async () => {
+  const ui = join(ROOT, "packages/control-plane/ui");
+  const { createElement } = await import(join(ui, "node_modules/react/index.js"));
+  const { renderToStaticMarkup } = await import(join(ui, "node_modules/react-dom/server.js"));
+  const { RunPage } = await import(join(ui, "src/components/WorkDetail.tsx"));
+  const decisions = (await call(t.app, "GET", D, { tok: OWNER })).json;
+  const run = (await call(t.app, "GET", D.slice(0, -"/decisions".length), { tok: OWNER })).json;
+  eq([run.verdict, run.effective_verdict, run.display_label], ["NOT_PROVEN", "NOT_PROVEN", "TESTED"], "unchanged verdict");
+  eq(readFileSync(receiptPath, "utf8"), originalReceipt, "original receipt bytes");
+  for (const removed of [false, true]) {
+    const r = removed ? { ...run, display_label: null, not_proven_plain: [] } : run;
+    const page = renderToStaticMarkup(createElement(RunPage, { r, d: r, err: null, section: "overview", onGone: () => {}, events: [],
+      decisions: removed ? { ...decisions, items: [], decidable: false, all_fair: false } : decisions }));
+    ok(page.includes("Historical disputes (1)") && page.includes(SHA1) && page.includes("View the new seal"), "missing history, removed=" + removed);
+    if (removed) ok(!page.includes("It is fair"), "historical decisions are read only");
+  }
+  const other = { ...run, source_id: "srcOther" };
+  const stale = renderToStaticMarkup(createElement(RunPage, { r: other, d: other, err: null, section: "overview", onGone: () => {}, events: [], decisions }));
+  ok(!stale.includes("Historical disputes") && !stale.includes(SHA1), "a prior source's decisions cannot flash while loading");
 });
 
 // ---- tenancy: through the real guard (auth.ts declares GET and POST decisions as runs:read and runs:write, ready as machine) another tenant's
@@ -360,9 +485,15 @@ await leg("tenancy (real guard): a scoped token of another tenant is refused and
   for (const u of ["alice", "ada", "bob"]) ten.createUser(t.db, { id: u });
   ten.setMembership(t.db, { orgId: "acme", userId: "alice", role: "member" }); ten.setMembership(t.db, { orgId: "acme", userId: "ada", role: "admin" }); ten.setMembership(t.db, { orgId: "beta", userId: "bob", role: "admin" });
   const bob = ten.createToken(t.db, { orgId: "beta", name: "bob", userId: "bob" });
+  const member = ten.createToken(t.db, { orgId: "acme", name: "member", userId: "alice" });
+  const history = (await call(t.app, "GET", D, { tok: member.token })).json.decisions as { dispute?: { evidence?: { href: string } } }[];
+  const href = history.find(d => d.dispute?.evidence)!.dispute!.evidence!.href;
+  const evidence = await call(t.app, "GET", href, { tok: member.token });
+  ok(evidence.status === 200 && evidence.text.includes(SHA2), "member reads the fresh seal");
   const n = rows();
-  for (const [m, p, b] of [["GET", D], ["POST", D, { item: itemId, decision: "fair" }], ["POST", READY, {}]] as const) {
+  for (const [m, p, b] of [["GET", D], ["GET", href], ["POST", D, { item: itemId, decision: "fair" }], ["POST", READY, {}]] as const) {
     const r = await call(t.app, m, p, { tok: bob.token, body: b });
+    if (m === "GET") ok(!r.text.includes(SHA1) && !r.text.includes(SHA2) && !r.text.includes("dispute"), "no history or fresh evidence across tenants");
     ok(r.status === 403 || r.status === 404, `${m} ${p}: ${r.status}`);
   }
   eq(rows(), n, "rows");
@@ -372,10 +503,10 @@ await leg("tenancy (handler): another tenant gets 404 run_not_found; a member de
   const acme = { alice: ten.createToken(t.db, { orgId: "acme", name: "alice", userId: "alice" }), ada: ten.createToken(t.db, { orgId: "acme", name: "ada", userId: "ada" }) };
   const bob2 = ten.createToken(t.db, { orgId: "beta", name: "bob2", userId: "bob" });
   const as = (tok: string) => { const h = new Hono(); const actor = resolve(tok); h.use("*", (_c, next) => actorStore.run(actor, () => next())); dec.registerDecisions({ app: h, act: h, db: t.db, sqlite: t.db.$client, repoDir: REPO, token: OWNER, tenancy: true, peerIsLoopback: () => true, local: () => true } as never, deps as never); return h; };
-  const b = await call(as(bob2.token), "POST", D, { body: { item: itemId, decision: "fair" } });
+  const b = await call(as(bob2.token), "POST", D, { body: { item: itemId, decision: "fair", receipt_sha256: SHA2 } });
   const bg = await call(as(bob2.token), "GET", D);
   eq([b.status, b.json.code, bg.status], [404, "run_not_found", 404], "other tenant");
-  const a = await call(as(acme.alice.token), "POST", D, { body: { item: itemId, decision: "fair" } });
+  const a = await call(as(acme.alice.token), "POST", D, { body: { item: itemId, decision: "fair", receipt_sha256: SHA2 } });
   eq([a.status, (a.json.decision as { by: string }).by], [200, "user:alice@acme"], "member decides");
   const ar = await call(as(acme.alice.token), "POST", READY, { body: {} });
   eq([ar.status, ar.json.code], [403, "role_cannot_approve"], "member cannot approve");
@@ -386,7 +517,7 @@ await leg("registered: through the real guard an organisation member reads and d
   const m = ten.createToken(t.db, { orgId: "acme", name: "reg-alice", userId: "alice" });
   const g = await call(t.app, "GET", D, { tok: m.token });
   eq([g.status, g.json.display_label], [200, "TESTED"], "member reads");
-  const p = await call(t.app, "POST", D, { tok: m.token, body: { item: itemId, decision: "fair" } });
+  const p = await call(t.app, "POST", D, { tok: m.token, body: { item: itemId, decision: "fair", receipt_sha256: SHA2 } });
   eq([p.status, (p.json.decision as { by?: string } | undefined)?.by], [200, "user:alice@acme"], "member decides");
   const r = await call(t.app, "POST", READY, { tok: m.token, body: {} });
   eq([r.status, r.json.code], [403, "scope_missing"], "member on ready");
@@ -487,7 +618,8 @@ await leg("B3 ready: a run whose folder is only a managed worktree in the record
   const g2 = (cwd: string, ...a: string[]) => { const r = spawnSync("git", ["-C", cwd, ...a], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: T, GIT_CONFIG_NOSYSTEM: "1" } }); if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`); return r.stdout.trim(); };
   g2(T, "clone", "-q", REPO, W); g2(W, "remote", "set-url", "origin", "https://github.com/o/r.git");
   RR.repoRecord(W);
-  const run = "hub-rw", body: Record<string, unknown> = { schema: "loki.v10.receipt/1", run_id: run, head_sha: HEAD, wall: { files: [{ path: join(W, WALL_REL), sha256: createHash("sha256").update(WALL_BYTES).digest("hex") }], passed: true }, not_proven: [] };
+  const run = "hub-rw", body: Record<string, unknown> = { schema: "loki.v10.receipt/1", run_id: run, head_sha: HEAD,
+    verdict: "VERIFIED", merge_check: {head: HEAD, target:"release/v1", target_sha:"b".repeat(40), state:"clean", result:"pass", tree:"c".repeat(40), checks:["suite"]}, wall: { files: [{ path: join(W, WALL_REL), sha256: createHash("sha256").update(WALL_BYTES).digest("hex") }], passed: true }, not_proven: [] };
   const hash = computeReceiptHash(body) as string;
   mkdirSync(join(W, ".loki", "runs", run), { recursive: true });
   writeFileSync(join(W, ".loki", "runs", run, "receipt.json"), JSON.stringify({ ...body, receipt_sha256: hash, verification: { jwt: null, kid: null } }, null, 2) + "\n");
@@ -530,13 +662,17 @@ await leg("WHOLE ready: a run whose checkout is gone is not marked ready through
   g2(gone, "add", "-f", ".loki/policies.json");
   g2(gone, "commit", "-q", "-m", "a policy");
   const sealed = g2(gone, "rev-parse", "HEAD"), src = ship.sourceId(gone), run = "hub-gone1", rdir = RR.recordDir("github.com/o/r");
-  const body: Record<string, unknown> = { schema: "loki.v10.receipt/1", run_id: run, head_sha: sealed, not_proven: [] }, hash = computeReceiptHash(body) as string;
+  const body: Record<string, unknown> = { schema: "loki.v10.receipt/1", run_id: run, head_sha: sealed, not_proven: [],
+    verdict: "VERIFIED", merge_check: { head:sealed, target:"main", target_sha:HEAD, state:"same", result:"pass" } }, hash = computeReceiptHash(body) as string;
   RR.appendRun(rdir, { ev: "start", run_id: run, host_id: "h-test", source_id: src, path: gone, kind: "user", issue: 101, branch: `loki/${run}`, started_at: "2026-12-23T00:00:00.000Z" });
   mkdirSync(join(rdir, "runs", run), { recursive: true });
   writeFileSync(join(rdir, "runs", run, "receipt.json"), JSON.stringify({ ...body, receipt_sha256: hash, verification: { jwt: null, kid: null } }) + "\n");
   eq((await call(t.app, "POST", "/v1/ingest", { tok: OWNER, body: { source: src, run_id: run, events: runEvents(run, (e) => { if (e.type === "receipt.sealed") e.data.receipt_sha256 = hash; }) } })).status, 200, "ingest");
   eq((await call(t.app, "POST", `/v1/runs/${src}/${run}/decisions`, { tok: OWNER, body: { item: itemId, decision: "fair" } })).status, 200, "decide");
   rmSync(gone, { recursive: true });
+  const { mergeProof } = await import(join(CP,"server/routes/ship.ts"));
+  const saved = mergeProof({db:t.db},src,run);
+  eq([saved?.receipt,saved?.sealed.target,saved?.originalDir],[hash,{branch:"main",sha:HEAD},gone],"the retained run supplies the exact target after checkout removal");
   const before = prState, n0 = pushCalls().length;
   prState = { ...prState, isDraft: true, headRefOid: sealed };
   try {

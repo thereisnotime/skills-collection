@@ -2,7 +2,7 @@
 # deploy/helm/exercise.sh - install the Loki chart on a real cluster, use it, and write down what was seen (#793).
 # Rendering and linting a chart does not show that it installs. This makes one namespace of its own, never touches another, and removes it at the end.
 #
-# usage: deploy/helm/exercise.sh --context NAME [--chart DIR|FILE.tgz|URL] [--from DIR|FILE.tgz|URL] [--image REPO:TAG] [--issue OWNER/REPO#N --secret-env FILE] [--keep], or --render [--chart DIR]
+# usage: deploy/helm/exercise.sh --context NAME [--chart DIR|FILE.tgz|URL] [--from DIR|FILE.tgz|URL] [--image REPO:TAG] [--issue OWNER/REPO#N --secret-env FILE] [--keep], or --render [--chart DIR], or --local-failover [--jobs N] [--recovery-seconds N]
 #   --context     the kubectl context to use. There is no default, so it never lands on whatever cluster happens to be current.
 #   --chart       the chart to exercise (default: deploy/helm/autonomi beside this script; a release carries loki-mode-chart-X.Y.Z.tgz)
 #   --from        an earlier chart: installed first, given data, then upgraded to --chart
@@ -10,7 +10,8 @@
 #   --issue       a real issue a worker pod builds, with a model: this one costs money. Needs --secret-env, a file of KEY=value lines
 #                 (a model key and a GitHub token) that becomes the chart's Secret. Its values are never printed.
 #   --keep        leave the namespace for a look
-#   --render      render only, no cluster and no --context: more than one Hub needs the database Secret
+#   --render      render only, no cluster and no --context: Hub storage, enterprise HA and external workers
+#   --local-failover   run two bundled Hubs and a temporary PostgreSQL pair on loopback only
 # Steps, each PASS, FAIL or SKIP with what was seen:
 #   install   the chart installs with its default values, its own test pod passes, and a worker pod is running
 #   data      a run recorded in the Hub before a `helm upgrade` is there after it
@@ -21,6 +22,10 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 usage() { sed -n '5p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+if [ "${1:-}" = --local-failover ]; then
+    shift
+    exec python3 -IB "$HERE/exercise-postgres.py" "$@"
+fi
 context="" chart="$HERE/autonomi" from="" image="" issue="" secret_env="" keep=0 render=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -58,6 +63,108 @@ if [ "$render" = 1 ]; then
         echo "FAIL  render: with the Secret: exit $got, $(grep -E 'postgres://|claimName:|control\.db"|Error' <<< "$out" | head -3 | tr '\n' ' ')"
         rc=1
     fi
+    # Test the actual install overlay, including its external worker queue.
+    # Use only placeholder Secret names. Rendering must not contact a cluster.
+    out="$(helm template ex "$chart" -f "$chart/values-enterprise.yaml" -f "$chart/values-enterprise-ha.yaml" \
+        --set secrets.existingSecret=hub-auth --set controlplane.database.existingSecret=hub-db 2>&1)"
+    if [ "$?" = 0 ] && [ "$(grep -c '^kind: Deployment$' <<< "$out")" = 1 ] &&
+       [ "$(grep -c '^kind: PodDisruptionBudget$' <<< "$out")" = 1 ] &&
+       ! grep -Eq '^kind: (PersistentVolumeClaim|Job|ScaledJob)$|claimName:' <<< "$out" &&
+       grep -q 'replicas: 3$' <<< "$out" && grep -q 'type: RollingUpdate' <<< "$out" &&
+       grep -q 'maxUnavailable: 0$' <<< "$out" && grep -q 'maxSurge: 1$' <<< "$out" &&
+       grep -q 'topologyKey: "kubernetes.io/hostname"' <<< "$out" && grep -q 'topologyKey: "topology.kubernetes.io/zone"' <<< "$out" &&
+       grep -q 'path: /live$' <<< "$out" && grep -q 'path: /ready$' <<< "$out" &&
+       grep -A1 'name: LOKI_CONTROL_REQUIRE_POSTGRES$' <<< "$out" | grep -q 'value: "1"' &&
+       grep -A1 'name: LOKI_QUEUE$' <<< "$out" | grep -q 'value: "control"'; then
+        echo "PASS  render: replicated enterprise Hub, writer required, external queue, probes and disruption budget"
+    else
+        echo "FAIL  render: enterprise Hub overlay or its availability settings"
+        rc=1
+    fi
+    # The private worker install must never fall back to a local Hub or owner
+    # token, including in the KEDA metrics request. All names are synthetic.
+    fleet=(-f "$chart/values-worker-only.yaml" --set worker.hubQueue.externalUrl=https://hub.example.internal:8443/
+        --set worker.hubQueue.tokenSecret.name=worker-auth,worker.hubQueue.tokenSecret.key=WORKER
+        --set-json 'worker.extraEnv=[{"name":"GITHUB_TOKEN","valueFrom":{"secretKeyRef":{"name":"build-auth","key":"GIT"}}}]'
+        --set-json 'security.networkPolicy.workerEgress=[{"to":[{"ipBlock":{"cidr":"192.0.2.1/32"}}],"ports":[{"port":8443}]}]')
+    stats=(--set worker.hubQueue.statsTokenSecret.name=scale-auth,worker.hubQueue.statsTokenSecret.key=STATS)
+    # An in-cluster route supplies every destination, including the model
+    # gateway. This checks manifests only. Enforcement needs a supporting CNI.
+    private=(-f "$chart/values-worker-only.yaml" --namespace builders
+        --set worker.hubQueue.tokenSecret.name=worker-auth,worker.hubQueue.tokenSecret.key=WORKER
+        --set config.airgap=true,worker.privateServices.hub=hub-proxy,worker.privateServices.git=git-internal
+        --set-json 'worker.extraEnv=[{"name":"ANTHROPIC_API_KEY","valueFrom":{"secretKeyRef":{"name":"build-auth","key":"MODEL"}}}]')
+    for mode in deployment serverless; do
+        if ! out="$(helm template ex "$chart" "${private[@]}" "${stats[@]}" --set worker.mode="$mode",worker.privateServices.model=model-proxy 2>&1)" ||
+           ! grep -q 'value: "https://hub-proxy.builders.svc.cluster.local"' <<< "$out" ||
+           ! grep -A1 'name: ANTHROPIC_BASE_URL' <<< "$out" | grep -q 'value: "https://model-proxy.builders.svc.cluster.local"' ||
+           ! grep -A1 'name: GH_HOST' <<< "$out" | grep -q 'value: "git-internal.builders.svc.cluster.local"' ||
+           ! grep -q 'k8s-app: kube-dns' <<< "$out" ||
+           [ "$(grep -Ec 'app.kubernetes.io/name: "(git-internal|hub-proxy|model-proxy)"' <<< "$out")" != 3 ] ||
+           grep -Eq 'ipBlock:|0\.0\.0\.0/0|::/0' <<< "$out"; then
+            echo "FAIL  private workers: $mode routes and isolation"
+            rc=1
+        else
+            echo "PASS  private workers: $mode renders cluster-only routes"
+        fi
+    done
+    for setting in worker.replicas=1 worker.privateServices.model=public.example \
+        worker.privateServices.model=hub-proxy worker.privateServices.model=model-proxy,config.airgap=false \
+        worker.privateServices.model=model-proxy,worker.hubQueue.externalUrl=https://hub.invalid \
+        worker.privateServices.model=model-proxy,security.networkPolicy.enabled=false \
+        'worker.privateServices.model=model-proxy,worker.extraEnv[0].valueFrom.secretKeyRef.optional=true'; do
+        if helm template ex "$chart" "${private[@]}" --set "$setting" >/dev/null 2>&1; then
+            echo "FAIL  private workers: accepted $setting"
+            rc=1
+        fi
+    done
+    for mode in Deployment ScaledObject ScaledJob; do
+        flags=("${fleet[@]}")
+        case "$mode" in
+            ScaledObject) flags+=("${stats[@]}" --set keda.enabled=true) ;;
+            ScaledJob) flags+=("${stats[@]}" --set worker.mode=serverless) ;;
+        esac
+        if ! out="$(helm template ex "$chart" "${flags[@]}" 2>&1)" ||
+           ! grep -qx "kind: $mode" <<< "$out" ||
+           grep -Eq '^kind: (Service|Secret|Pod|Job|Role|RoleBinding|PersistentVolumeClaim)$|secretRef:|controlplane|control-token|LOKI_CONTROL_DB' <<< "$out" ||
+           [ "$(grep -c 'automountServiceAccountToken: false' <<< "$out")" != 2 ] ||
+           ! grep -q 'ingress: \[\]' <<< "$out" || ! grep -q 'cidr: 192.0.2.1/32' <<< "$out" ||
+           ! grep -A1 'name: LOKI_CONTROL_URL$' <<< "$out" | grep -q 'value: "https://hub.example.internal:8443"$' ||
+           ! grep -A4 'name: LOKI_CONTROL_TOKEN$' <<< "$out" | grep -q 'key: "WORKER"$' ||
+           ! grep -q 'name: worker-auth' <<< "$out" || ! grep -q 'name: build-auth' <<< "$out" ||
+           ! grep -A1 'name: LOKI_QUEUE$' <<< "$out" | grep -q 'value: "control"'; then
+            echo "FAIL  workers: $mode isolation, network policy or credential references"
+            rc=1
+        elif [ "$mode" != Deployment ] && { ! grep -q 'url: https://hub.example.internal:8443/v1/queue/stats$' <<< "$out" ||
+             ! grep -A1 'name: scale-auth' <<< "$out" | grep -q 'key: "STATS"' ||
+             ! grep -q 'valueLocation: workers_wanted' <<< "$out"; }; then
+            echo "FAIL  workers: $mode stats URL or credential"
+            rc=1
+        elif [ "$mode" = ScaledJob ] && ! grep -q -- '- --once$' <<< "$out"; then
+            echo "FAIL  workers: ScaledJob missing --once"
+            rc=1
+        else
+            echo "PASS  workers: $mode uses the existing Hub and named Secret keys"
+        fi
+    done
+    rejected=0
+    for setting in worker.hubQueue.externalUrl=http://hub.invalid worker.hubQueue.externalUrl=https://user@hub.invalid \
+        worker.hubQueue.externalUrl=https://hub.invalid/api worker.hubQueue.tokenSecret.key= profile.workerOnly=false \
+        secrets.existingSecret=owner security.rbac.enabled=true security.networkPolicy.enabled=false \
+        worker.mode=job worker.mode=serverless keda.enabled=true worker.enabled=false 'queue.command={other}' \
+        security.containerSecurityContext.privileged=true 'worker.extraEnv[0].valueFrom.secretKeyRef.name=worker-auth' \
+        'worker.extraEnv[0].name=LOKI_CONTROL_URL' 'worker.extraEnv[0].name=GITHUB_TOKEN,worker.extraEnv[0].value=example' \
+        'worker.mode=serverless,worker.hubQueue.statsTokenSecret.name=worker-auth,worker.hubQueue.statsTokenSecret.key=WORKER'; do
+        # --set-json is processed before --set. Index overrides replace the
+        # worker.extraEnv name even when a Secret reference was already given.
+        if helm template ex "$chart" "${fleet[@]}" --set "$setting" >/dev/null 2>&1; then
+            echo "FAIL  workers: accepted $setting"
+            rc=1
+        else
+            rejected=$((rejected + 1))
+        fi
+    done
+    echo "INFO  workers: $rejected unsafe or incomplete configurations refused"
     exit "$rc"
 fi
 [ -n "$context" ] || usage

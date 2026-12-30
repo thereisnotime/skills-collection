@@ -56,8 +56,7 @@ describe("ce-work review contract", () => {
     expect(followup).not.toContain("invoke review")
     expect(followup).toContain("host catalog's listed path")
     expect(followup).toContain("skills/review/SKILL.md")
-    expect(findings).toContain("invoke `ce-code-review` only for cold callers")
-    expect(findings).not.toContain("invoke review only")
+    expect(findings).not.toContain("invoke review")
     expect(shipping).toContain("A host catalog entry named `review` is not this step")
     expect(shipping).not.toMatch(/`\/review`/)
     expect(shipping).toContain("use that entry's listed path")
@@ -114,7 +113,7 @@ describe("ce-work review contract", () => {
     const shipping = await readRepoFile("skills/ce-work/references/shipping-workflow.md")
 
     expect(shipping).toContain("`ce-commit-push-pr` skill")
-    expect(shipping).toContain("`ce-commit` skill")
+    expect(shipping).toContain("commit the work locally instead and push nothing")
     expect(shipping).toContain("`branding:on`")
 
     // Should not contain inline PR templates or attribution placeholders
@@ -172,8 +171,8 @@ describe("ce-work testing evidence contract", () => {
   test("defaults to test-first proof without duplicating regression tests", async () => {
     const content = await readCeWorkImplementationContract()
 
-    expect(content).toContain("default to test-first or characterization-first")
-    expect(content).toContain("Do not add a duplicate regression test")
+    expect(content).toContain("write or update the test first")
+    expect(content).toContain("prefer updating or strengthening one of them to adding a duplicate")
   })
 })
 
@@ -228,14 +227,9 @@ describe("verification_evidence seam parity (ce-work <-> lfg)", () => {
   test("lfg retries ce-work exactly once for evidence, then blocks rather than ships", async () => {
     const gate = await readRepoFile("skills/lfg/references/work-return.md")
 
-    // One-shot recovery on the same plan and engine binding, with the returned durable run id.
     expect(gate).toContain("invoke `ce-work` one more time in recovery mode")
-    expect(gate).toContain("same `implementation_engine:<compact-json>` carrier")
-    expect(gate).toContain("implementation_run:<safe-id>")
-    expect(gate).toContain("Do not prompt the user and do not alter the plan path or engine carrier")
-    expect(gate).toContain("When `actual_route` is `native` and `run_id` is `null`")
-    expect(gate).toContain("repeat the original ce-work invocation once without an `implementation_run:` carrier")
-    expect(gate).toContain("A non-native return without a safe run id remains blocked")
+    expect(gate).toContain("Repeat the original invocation unchanged")
+    expect(gate).toContain("Do not prompt the user and do not alter the plan path")
     // Second still-missing return stops blocked instead of continuing to ship.
     expect(gate).toContain("stop as blocked and report the missing fields")
     expect(gate).toContain("instead of continuing to simplify/review/ship")
@@ -277,15 +271,19 @@ describe("missing-owner blocked seam parity (ce-plan/ce-work -> lfg)", () => {
     expect(planBrief).toContain("the path `ce-plan` reported writing this run")
   })
 
-  test("lfg decides a require-route fallback from the return, consistent with ce-work's producer contract", async () => {
-    // 2026-08-21 eval: ce-work (cross-model-execution.md) discloses and continues natively under `require`; the consumer
-    // used to say ce-work "must not fall back", which no return could satisfy. The stop is now keyed on the return fields.
-    const [workReturn, crossModel] = await Promise.all([
+  test("an assigned model that could not run blocks lfg, and an allowed fallback is disclosed", async () => {
+    const [workReturn, returned] = await Promise.all([
       readRepoFile("skills/lfg/references/work-return.md"),
-      readRepoFile("skills/ce-work/references/cross-model-execution.md"),
+      readRepoFile("skills/ce-work/references/return-to-caller.md"),
     ])
-    expect(crossModel).toContain("continue on the current harness and session model")
-    expect(workReturn).toContain("`implementation_engine_binding.mode` is `require` and whose `actual_route` differs from `requested_route` stops the pipeline as blocked")
+    const assigned = sliceSection(
+      workReturn,
+      "## When the user assigned implementation to a model",
+      "## What `status: complete` must carry",
+    )
+    expect(assigned).toContain("`ce-work` returns `status: blocked` when the assigned model could not run")
+    expect(assigned).toContain("do not invoke `ce-work` again to write the code another way")
+    for (const text of [assigned, returned]) expect(text).toContain("`implemented_by`")
   })
 
   test("the reduced ce-work blocker matches the authoritative field inventory", async () => {
@@ -301,9 +299,9 @@ describe("missing-owner blocked seam parity (ce-plan/ce-work -> lfg)", () => {
     const lfgSection = sliceSection(
       workReturn,
       "## Missing-owner blocked return",
-      "## What each route outcome means",
+      "## When the user assigned implementation to a model",
     )
-    const required = ["status: blocked", "plan_path", "run_id", "changed_state", "blockers", "recovery_path"]
+    const required = ["status: blocked", "plan_path", "changed_state", "blockers"]
     for (const field of required) {
       expect(ceWorkSection).toContain(field)
       expect(lfgSection).toContain(field)
@@ -313,7 +311,7 @@ describe("missing-owner blocked seam parity (ce-plan/ce-work -> lfg)", () => {
   })
 })
 
-describe("cross-model execution receipt seam parity (ce-work <-> lfg)", () => {
+describe("complete-return field parity (ce-work <-> lfg)", () => {
   const COMPLETE_RETURN_FIELDS = [
     "status",
     "plan_path",
@@ -322,19 +320,9 @@ describe("cross-model execution receipt seam parity (ce-work <-> lfg)", () => {
     "u_ids_completed",
     "verification_results",
     "verification_evidence",
-    "implementation_engine_binding",
-    "requested_route",
-    "actual_route",
-    "requested_model",
-    "actual_model",
-    "fallback_reason",
-    "run_id",
     "source_kind",
-    "source_digest",
-    "unit_receipts",
-    "plan_checkpoint",
+    "implemented_by",
     "blockers",
-    "recovery_path",
     "settled_decision_conflicts",
     "behavior_change",
     "standalone_shipping_skipped",
@@ -373,14 +361,6 @@ describe("cross-model execution receipt seam parity (ce-work <-> lfg)", () => {
     expect(closeOut).toContain("`reported_decisions`")
   })
 
-  test("ce-work returns simplified_through only when a phase-boundary simplify pass ran", async () => {
-    const returned = await readRepoFile("skills/ce-work/references/return-to-caller.md")
-    const loop = await readRepoFile("skills/ce-work/references/implementation-loop.md")
-    expect(returned).toMatch(/`simplified_through`: present only when a phase-boundary `ce-simplify-code` pass ran/)
-    expect(returned).toContain("Omit the field otherwise")
-    expect(loop).toContain("record that commit's SHA (HEAD when the pass changed nothing) as `simplified_through`")
-  })
-
   test("lfg fails closed for unknown or malformed work returns", async () => {
     const lfg = await readRepoFile("skills/lfg/SKILL.md")
     const gate = sliceSection(
@@ -395,13 +375,10 @@ describe("cross-model execution receipt seam parity (ce-work <-> lfg)", () => {
     expect(gate).toContain("stops the pipeline")
   })
 
-  test("lfg keeps the binding out of plan and review inputs", async () => {
-    // Carrier grammar and sanitization live in the reference lfg's routing section
-    // names as a required read before step 1.
-    const carrier = await readRepoFile("skills/lfg/references/stage-routing.md")
-    expect(carrier).toContain("Remove every routing directive")
-    expect(carrier).toContain("Never pass")
-    expect(carrier).toContain("`ce-code-review`")
+  test("lfg keeps model assignments out of plan and review inputs", async () => {
+    const routing = await readRepoFile("skills/lfg/references/stage-routing.md")
+    expect(routing).toContain("Remove every assignment from the feature request that enters planning")
+    expect(routing).toContain("no planning or review input carries it")
   })
 })
 
@@ -457,7 +434,9 @@ describe("ce-debug regression test selection", () => {
     // to the user to type a command.
     expect(routing).toContain("via the platform's skill-invocation primitive")
     expect(routing).toContain("`ce-commit-push-pr` skill with `branding:on`")
-    expect(routing).toMatch(/invoke the `ce-commit` skill/i)
+    expect(routing).toContain("Commit locally under question 1's scope and push nothing")
+    // A bare `git commit` takes the whole index, so the user's staged work would ride along.
+    expect(routing).toContain("`git commit -- <files>`")
     expect(routing).toContain("Stop here")
     expect(routing).toContain("`ce-compound`")
 
@@ -1146,7 +1125,6 @@ describe("ce-simplify-code pipeline callers", () => {
   // report instead of applying fixes. A proof-test path passed bare would read as a
   // user-named scope and narrow the run to the one test it must not touch.
   const callsites: Array<[string, string]> = [
-    ["skills/ce-work/references/implementation-loop.md", "invoke it with `mode:pipeline` at phase boundaries"],
     ["skills/ce-work/references/shipping-workflow.md", "**`ce-simplify-code`** with `mode:pipeline`"],
     ["skills/lfg/SKILL.md", "Invoke the `ce-simplify-code` skill with `mode:pipeline`"],
     ["skills/lfg/references/debug-return.md", "pass `mode:pipeline`"],
@@ -1159,7 +1137,6 @@ describe("ce-simplify-code pipeline callers", () => {
       expect(content, file).toContain(invocation)
     }
     const proofCarriers = [
-      "skills/ce-work/references/implementation-loop.md",
       "skills/ce-work/references/shipping-workflow.md",
       "skills/lfg/references/review-followup.md",
       "skills/lfg/references/debug-return.md",
@@ -1179,7 +1156,7 @@ describe("ce-simplify-code pipeline callers", () => {
 
   // The caller owns the threshold and the callee owns the measurement. Without the
   // token, a standalone or ce-work run keeps the full team at any size.
-  test("lfg passes the size cutoff and scopes step 3 after ce-work's own pass", async () => {
+  test("lfg passes the size cutoff and leaves scope and sizing to the callee", async () => {
     const lfg = await readRepoFile("skills/lfg/SKILL.md")
     const followup = await readRepoFile("skills/lfg/references/review-followup.md")
     const debugReturn = await readRepoFile("skills/lfg/references/debug-return.md")
@@ -1188,8 +1165,7 @@ describe("ce-simplify-code pipeline callers", () => {
 
     expect(lfg).toContain("with `mode:pipeline` and `size-cutoff:30`")
     expect(lfg).toContain("roughly sub-10-line change")
-    expect(followup).toContain("`simplified_through: <sha>`")
-    expect(followup).toContain("pass only the changes after it as the scope")
+    expect(followup).toContain("Let `ce-simplify-code` resolve the branch-diff scope itself")
     expect(followup).toContain("the `size-cutoff:` token step 3 names")
     expect(debugReturn).toContain("the `size-cutoff:` token step 3 names")
 

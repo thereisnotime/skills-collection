@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { constants, existsSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { REPO_ROOT } from "./paths.ts";
 import { listProjectFiles, safeGit, tokenFreeEnv } from "./safe_git.ts";
@@ -47,11 +47,12 @@ export function blockerOf(v: unknown): PreflightBlocker | null { return typeof v
 interface Attempt {
   repoDir: string; id: string;
   seal?: { hash: string; verdict: string };
+  openedPr?: boolean;
   stage?: string;
   stop?: "budget" | "provider" | "interrupted";
   labels?: string[] | null;
 }
-interface Invocation { refusal?: PreflightBlocker; attempt?: Attempt; ambiguous?: boolean }
+interface Invocation { generated: boolean; noPr: boolean; refusal?: PreflightBlocker; attempt?: Attempt; ambiguous?: boolean }
 const active = new AsyncLocalStorage<Invocation | null>();
 export function noteRefusal(b: PreflightBlocker | null): void {
   const state = active.getStore();
@@ -87,6 +88,11 @@ export function noteLabelResult(dir: string, label: "safe" | "needs" | "ready", 
 export function noteRunStop(id: string, events: readonly EventEnvelope[], cancelled: boolean, usage: boolean): void {
   const a = active.getStore()?.attempt;
   if (a?.id !== id) return;
+  const opened = events.filter(e => e.type === "pr.opened");
+  const pr = opened[0];
+  a.openedPr = opened.length === 1 && pr?.run === id && pr.stage === "pr" &&
+    pr.data.existing === false && typeof pr.data.url === "string" &&
+    /^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/.test(pr.data.url);
   const cap = events.findLast(e => e.type === "cap.hit");
   const failed = events.findLast(e => e.type === "stage.failed");
   if (cancelled) a.stop = usage ? "provider" : "interrupted";
@@ -142,7 +148,7 @@ export const modelTier = (model: unknown, perModel?: unknown): (typeof MODEL_TIE
 const providerBucket = (v: unknown): (typeof RUN_PROVIDERS)[number] => (typeof v !== "string" ? "unknown" : VALID_PROVIDERS.has(v) ? (v as (typeof RUN_PROVIDERS)[number]) : "other");
 // listProjectFiles also sees untracked files. Ask the index only about marker
 // names already in that list. Never open a manifest or export any filename.
-const STACK_MARKERS: Record<string, string> = {
+export const STACK_MARKERS: Readonly<Record<string, string>> = {
   "package.json": "node", "pyproject.toml": "python", "requirements.txt": "python", "setup.py": "python",
   "go.mod": "go", "cargo.toml": "rust", "pom.xml": "jvm", "build.gradle": "jvm", "build.gradle.kts": "jvm",
   "gemfile": "ruby", "composer.json": "php",
@@ -180,7 +186,7 @@ function repoBuckets(cwd: string): string[] {
 }
 
 // Avoid blocking on special files or allocating an unbounded analytics read.
-async function snapshot(file: string, limit: number): Promise<string> {
+export async function snapshot(file: string, limit: number): Promise<string> {
   const f = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const st = await f.stat();
@@ -256,18 +262,54 @@ async function runFinishedArgs(code: number, { repoDir, id, seal, stage, stop, l
   return [verdict, ...pairs, `exit_code=${Math.max(0, Math.min(255, Math.trunc(code)))}`];
 }
 
+// Keep the first observation of each outcome beside the existing first-label
+// clock. Only a new PR with a bound decision can claim the decision file.
+async function recordFirstPr(state: Invocation, code: number, verdict?: string): Promise<void> {
+  if (process.env.CI || state.generated || state.noPr || state.ambiguous) return;
+  const blocked = !!state.refusal || code === 2 || code === 4;
+  const decision = !blocked && state.attempt?.openedPr && !state.attempt.stop &&
+    ((code === 0 && verdict === "VERIFIED") || (code === 6 && verdict === "NOT_PROVEN"));
+  if (!blocked && !state.attempt) return;
+  // A missing PR can mean a local-only run or an unavailable host. Only
+  // explicit interruption is evidence of an abandoned attempt.
+  const interrupted = state.attempt?.stop === "interrupted" || code === 130 || code === 143;
+  const outcome = blocked ? "blocked" : decision ? "decision" : interrupted ? "abandoned" : "unknown";
+  const home = join(process.env.HOME!, ".loki");
+  if (existsSync(join(home, "first-pr-decision.json"))) return;
+  const clock = JSON.parse(await snapshot(join(home, "first-label.json"), 128 * 1024));
+  if (!Array.isArray(clock.steps) || typeof clock.started_at !== "string") return;
+  const elapsed = Date.now() - Date.parse(clock.started_at);
+  if (!(elapsed >= 0 && elapsed < 86400000)) return;
+  const entry = {
+    outcome, minutes: Math.floor(elapsed / 60000),
+    ...(blocked ? { blocker: state.refusal ?? "other" } : {}),
+    ...(decision ? { verdict } : {}),
+  };
+  if (!await analyticsEnabled()) return;
+  await writeFile(join(home, `first-pr-${outcome}.json`), JSON.stringify(entry), { flag: "wx", mode: 0o600 });
+}
+
 /** Only an actual supervisor start counts. A preflight refusal has no run. */
 export async function withRunFunnel(args: readonly string[], invoke: () => Promise<number>): Promise<number> {
   if (args.includes("--dry-run") || !await analyticsEnabled()) return active.run(null, invoke);
-  const state: Invocation = {};
-  const code = await active.run(state, invoke);
+  const state: Invocation = { generated: !!process.env.LOKI_FIRST_RUN_FILES, noPr: args.includes("--no-pr") };
+  let code: number;
+  try {
+    code = await active.run(state, invoke);
+  } catch (err) {
+    await recordFirstPr(state, 1).catch(() => {});
+    throw err;
+  }
   try {
     if (!await analyticsEnabled()) return code;
+    let result: string | undefined;
     if (state.attempt && !state.ambiguous) {
       const [verdict, ...rest] = await runFinishedArgs(code, state.attempt);
+      result = verdict;
       emitFunnel("run_finished", verdict!, rest);
     }
     if (code !== 0 && (state.refusal || code === 2)) emitFunnel("first_run_blocked", state.refusal ?? "other");
+    await recordFirstPr(state, code, result);
   } catch { /* telemetry must not affect the engine result */ }
   return code;
 }

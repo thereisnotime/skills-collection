@@ -27,6 +27,31 @@ const TRY: readonly { text: string; inRepo: boolean }[] = [
   { text: "Explain this repository to me", inRepo: true },
 ];
 
+function StoreSample({ repos }: { repos: string[] }) {
+  const [selected, select] = useState("");
+  const repo = repos.includes(selected) ? selected : repos[0];
+  return (
+    <details className="lk-block">
+      <summary>Try the sample</summary>
+      <h2>Offline delivery tour</h2>
+      <p>Simulated results only. No checks count toward your project.</p>
+      <p>Seven items are in stock. The shelf and catalog should both subtract reservations.</p>
+      <details>
+        <summary>Inspect the staging hold</summary>
+        <p>Staging waited for a healthy preview. With four reserved, the shelf showed seven available instead of three. HTTP 200 did not prove the count was right.</p>
+        <p>After the fix, both views passed the reservation checks. In staging, five reserved left two available. Production still needed review.</p>
+      </details>
+      <p>Run the signed tour in disposable repositories with <code>loki tour --delivery</code>.</p>
+      {repos.length > 1 ? <label>Return to repository
+        <select className="lk-in" value={repo} onChange={e => select(e.target.value)}>
+          {repos.map(name => <option key={name} value={name}>{name}</option>)}
+        </select>
+      </label> : null}
+      {repo ? <a href={href.repo(repo)}>Open {repo}</a> : <a href={href.hub("repos")}>Choose a repository</a>}
+    </details>
+  );
+}
+
 export interface HomeList { rows: WorkItem[] | null; asOf: number | null; error: string | null; onRetry: () => void }
 
 function Short({ title, list, done = false, selected }: { title: string; list: HomeList; done?: boolean; selected?: boolean }) {
@@ -156,6 +181,7 @@ export function HomeView({ index, needs, running, done, total, canStart, repos, 
             {canStart && !fresh ? <Button kind={composer ? "quiet" : "main"} icon={composer ? "x" : "plus"} onClick={toggle} aria-expanded={composer}>{composer ? "Close" : "Create"}</Button> : null}
           </div>
         </header>
+        {fresh && !query.repo && !query.person ? <StoreSample repos={repos} /> : null}
         {canStart ? <div hidden={!composer}>
           <div className="lk-blocks">
             <h2 className="lk-ask">What should Loki build or fix?</h2>

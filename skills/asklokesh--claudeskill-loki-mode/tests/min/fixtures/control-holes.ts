@@ -7,7 +7,7 @@
 // cell without the formula guard; queue.ts without the scan ref check; queue.ts DEFAULT_LEASE_KINDS gaining scan (an older worker takes a scan item).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const ROOT = process.argv[2]!, T = process.argv[3]!, CP = join(ROOT, "packages/control-plane/src");
 const { createApp } = await import(join(CP, "server/app.ts"));
@@ -267,6 +267,108 @@ await leg("an admin of an organisation cannot send a secret of the Hub to a tool
   eq((await api(q, "PUT", "/v1/tools", p, { name: "near", address: "http://127.0.0.1:9/" })).json.code, "owner_only", "this machine");
   eq((await api(q, "PUT", "/v1/tools", p, { name: "plain", address: "https://tools.invalid/mcp", yes: true })).status, 200, "a server with no key");
 });
+await leg("a consented payment report creates one redacted example linked to its signed release", async () => {
+  const g = hub(true), repo = "acme/payments", org = "acme", reviewer = person(g, org, "carol", "admin"), intake = svc(g, org, "desk", "intake");
+  const old = process.env.LOKI_RECEIPT_SIGNING_KEY;
+  try {
+    const { generateKeyPairSync } = await import("node:crypto");
+    process.env.LOKI_RECEIPT_SIGNING_KEY = String(generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }));
+    const ledger = await import(join(ROOT, "loki-ts/src/ship/ledger.ts"));
+    const { paymentFinding, paymentIncidents } = await import(join(ROOT, "loki-ts/src/ship/after_ship.ts"));
+    const { repoId } = await import(join(ROOT, "loki-ts/src/util/repo_record.ts"));
+    const dir = join(T, "feedback-project");
+    mkdirSync(dir, { recursive: true });
+    spawnSync("git", ["init", "-q", dir]);
+    spawnSync("git", ["-C", dir, "remote", "add", "origin", "https://github.com/acme/payments.git"]);
+    const now = new Date(), release = "a".repeat(40), boundary = "b".repeat(64), record = ledger.shipRecordDir(dir);
+    ledger.appendShip(record, { id: ledger.newShipId(now), kind: "journey", target: "payments", environment: "staging", commit: release,
+      at: now.toISOString(), by: null, data: { act: "reported", observed_at: now.toISOString(), sha256: "c".repeat(64),
+        boundary_sha256: boundary, payment_failure: paymentFinding(boundary, "billing", ["d".repeat(64)]) } });
+    const incident = paymentIncidents(record, repoId(dir).key)[0]!.id;
+    ten.addProjectRepos(g.db, { orgId: org, repos: [repo] });
+    const sql = g.db.$client;
+    sql.query("insert into local_repos (source_id, realpath, name, discovered_at) values ('feedback', ?, 'payments', ?)").run(dir, now.toISOString());
+    eq((await api(g, "PUT", "/v1/switches/signals", reviewer, { on: true })).status, 200, "signals enabled");
+    const input = { consent: true, kind: "customer_feedback", repo, incident, release, example: "wrong_amount",
+      report_id: "private-reference", text: "customer name and private number" };
+    const submit = (change: object) => api(g, "POST", "/v1/signals", intake, { ...input, ...change });
+    eq((await submit({ consent: false })).status, 400, "consent");
+    eq((await submit({ consent: undefined })).status, 400, "missing consent");
+    eq((await api(g, "POST", "/v1/signals", intake, [input])).status, 400, "no fallthrough to raw signal intake");
+    const raw = (type: string, body: string) => fetch(g.url + "/v1/signals", { method: "POST",
+      headers: { authorization: `Bearer ${intake}`, "content-type": type }, body });
+    const disguised = { ...input, id: "generic", source: "desk", consent: false };
+    eq((await raw("text/plain", JSON.stringify([disguised]))).status, 400, "wrong type cannot bypass consent");
+    eq((await raw("text/csv", `id,source,kind,text\n1,desk,customer_feedback,${input.text}`)).status, 400, "no raw feedback in CSV");
+    const duplicateKind = JSON.stringify([disguised]).replace('"kind":"customer_feedback"', '"kind":"customer_feedback","kind":"complaint"');
+    eq((await raw("application/json", duplicateKind)).status, 400, "a second kind cannot hide feedback in an array");
+    eq((await raw("text/csv", `id,source,kind, KIND ,text\n1,desk,customer_feedback,complaint,${input.text}`)).status, 400, "duplicate CSV headers cannot hide feedback");
+    const ambiguous = JSON.stringify(input).replace('"consent":true', '"consent":false,"consent":true');
+    eq((await raw("application/json", ambiguous)).status, 400, "ambiguous consent");
+    const { signalsCmd } = await import(join(ROOT, "loki-ts/src/commands/signals.ts"));
+    const file = join(T, "feedback.json");
+    writeFileSync(file, ambiguous, { mode: 0o600 });
+    eq(await signalsCmd(["feedback", file], { LOKI_CONTROL_TOKEN: intake }, { url: g.url }), 2, "the CLI rejects ambiguous consent before redaction");
+    eq(sql.query("select count(*) n from signals").get().n, 0, "no customer text in the generic store");
+    eq((await submit({ repo: "beta/app" })).status, 403, "intake cannot cross tenants");
+    eq((await submit({ release: "e".repeat(40) })).status, 409, "wrong release");
+    const [first, copy] = await Promise.all([submit({}), submit({})]);
+    eq([first.json.added + copy.json.added, first.json.repeated + copy.json.repeated, first.json.id === copy.json.id], [1, 1, true], "duplicate");
+    const list = await api(g, "GET", "/v1/proposals", reviewer);
+    eq(list.json.proposals.length, 1, "one proposal");
+    ok(!list.text.includes(input.text) && !list.text.includes(input.report_id), "redaction");
+    const decide = (id: string, args: object) => api(g, "POST", `/v1/proposals/${id}/decide`, reviewer, args);
+    const queued = () => sql.query("select count(*) n from queue_items").get().n;
+    const restricted = person(g, org, "other-reviewer", "admin", ["acme/web"]);
+    const hidden = await api(g, "GET", "/v1/proposals", restricted);
+    eq([hidden.status, hidden.json.proposals], [403, undefined], "hidden outside the repository");
+    const reject = (actor: string) => api(g, "POST", `/v1/proposals/${first.json.id}/decide`, actor, { act: "reject" });
+    eq([(await reject(restricted)).status, (await reject(intake)).status], [403, 403], "only a scoped person may decide");
+    eq((await reject(reviewer)).status, 200, "human rejection");
+    eq([queued(), sql.query("select count(*) n from runs").get().n], [0, 0], "no queue item or run");
+    eq((await submit({})).json.repeated, 1, "original decision retained");
+    const rejected = (await api(g, "GET", "/v1/proposals", reviewer)).json.proposals[0];
+    eq([rejected.state, rejected.feedback.first_decision.state, rejected.work, rejected.work_run], ["rejected", "rejected", null, null], "replay cannot reopen a rejection");
+    const next = (await submit({ report_id: "another" })).json.id;
+    const preview = (await decide(next, { act: "accept", repo })).json;
+    ok(preview.brief.includes(incident) && preview.brief.includes(release) && !preview.brief.includes(input.text), "signed example");
+    eq((await decide(next, { act: "accept", repo: "acme/web", yes: true, seen: preview.seen })).status, 409, "the review is repository-bound");
+    eq((await decide(next, { act: "accept", repo, yes: true, seen: "wrong" })).status, 409, "explicit review");
+    const other = (await submit({ report_id: "separate-report" })).json.id;
+    eq((await decide(other, { act: "accept", repo, yes: true, seen: preview.seen })).status, 409, "identical text cannot authorize another report");
+    eq((await submit({ report_id: "another", example: "missing_payment" })).status, 409, "a report cannot replace the reviewed example");
+    eq(queued(), 0, "review alone starts nothing");
+    const approve = () => decide(next, { act: "accept", repo, yes: true, seen: preview.seen });
+    const results = await Promise.all([approve(), approve()]);
+    eq([results.map(r => r.status).sort(), queued()], [[200, 409], 1], "only one approved example");
+    const accepted = results.find(r => r.status === 200)!;
+    const acceptedRow = accepted.json.proposals.find((x: { id: string }) => x.id === next);
+    eq([acceptedRow.state, acceptedRow.feedback.incident, acceptedRow.feedback.release, acceptedRow.feedback.team,
+      acceptedRow.feedback.first_decision.work], ["accepted", incident, release, "billing", acceptedRow.work], "signed incident and first approval");
+    const item = sql.query("select id, org_id, repo, request from queue_items").get();
+    const request = JSON.parse(item.request);
+    eq([item.id, item.org_id, item.repo, request.via, request.brief], [acceptedRow.work, org, repo, `signal:${next}`, preview.brief], "approved item carries the exact reviewed example");
+    const stored = JSON.stringify(["signals", "proposals", "actions", "queue_items"].map(table => sql.query(`select * from ${table}`).all()));
+    ok(!stored.includes(input.text) && !stored.includes(input.report_id), "raw customer text and identifiers never persist");
+    const run = sql.query(`insert into runs (source_id,run_id,org_id,origin_repo,started_at,started_by,partial_usd,measured_sessions,
+      total_sessions,input_tokens,output_tokens,last_seq,tampered) values ('worker',?,?,?,?,?,0,0,0,0,0,0,0)`);
+    run.run("approved", org, repo, now.toISOString(), `queue:${item.id}`);
+    run.run("other-item", org, repo, "2030-01-01", "queue:other-item");
+    run.run("other-repo", org, "acme/web", "2030-01-01", `queue:${item.id}`);
+    run.run("other-tenant", "beta", repo, "2030-01-01", `queue:${item.id}`);
+    run.run("conflicting", org, repo, "2030-01-02", `queue:${item.id}`);
+    sql.query("update runs set conflict = 1 where run_id = 'conflicting'").run();
+    sql.query("update runs set change_id = 'unrelated', ended_at = '2030-01-03', verdict = 'VERIFIED' where run_id = 'other-repo'").run();
+    sql.query("update queue_items set change_id = 'unrelated' where id = ?").run(item.id);
+    const linked = (await api(g, "GET", "/v1/proposals", reviewer)).json.proposals.find((x: { id: string }) => x.id === next);
+    eq([linked.work_source, linked.work_run, linked.end], ["worker", "approved", null], "only the original item and authorised repository link back");
+    eq((await decide(next, { act: "withdraw" })).status, 409, "observed work cannot be withdrawn as unstarted");
+  } finally {
+    g.stop();
+    if (old === undefined) delete process.env.LOKI_RECEIPT_SIGNING_KEY;
+    else process.env.LOKI_RECEIPT_SIGNING_KEY = old;
+  }
+});
 await leg("a proposal starts only with the text the person was shown", async () => {
   const p = person(q, "acme", "sam", "admin"), I = svc(q, "acme", "a-intake", "intake"); await door(p, "signals");
   const say = "word ".repeat(100), sig = (id: string, tail: string) => [{ id, source: "desk", customer: "c1", text: `${say}${tail}`, count: 1, at: "2026-12-01T00:00:00Z" }];
@@ -519,7 +621,12 @@ await leg("with the queue off a yes in chat or in Talk starts the work on this m
     // Stop everything, between the plan and the yes
     await chat.mention(l.url, { user: "U1", text: "start main/site one more", thread: "4.4" }); await said(/^Plan: start work on main\/site: one more/);
     const { stopNow } = await import(join(CP, "server/stopper.ts")); await stopNow(sqlite, { kind: "all", target: "all", org: null, reason: null, by: "suite", driver: null });
-    await chat.mention(l.url, { user: "U1", text: "yes", thread: "4.4" }); await said(/^Nothing was started: .*stopped/); eq(begun.length, 2, "a stopped Hub starts nothing");
+    await chat.mention(l.url, { user: "U1", text: "yes", thread: "4.4" }); const refusal = await said(/^Nothing was started: .*stopped/);
+    eq(begun.length, 2, "a stopped Hub starts nothing");
+    // The stand-in receives the post before the Hub records its reply. Close only after that write.
+    const recorded = () => sqlite.query("select 1 from chat_lines where org_id = ? and thread = '4.4' and chat_user = 'loki' and kind = 'refused' and text = ?").get(org, refusal);
+    for (let i = 0; i < 500 && !recorded(); i++) await Bun.sleep(20);
+    ok(recorded(), "the Hub recorded the stop reply in the right thread");
   } finally { chat.stop(); l.stop(); env.HOME = home; }
 });
 await leg("a question from chat asks the model for a short answer with no table, and no answer names a page that is not there", async () => {

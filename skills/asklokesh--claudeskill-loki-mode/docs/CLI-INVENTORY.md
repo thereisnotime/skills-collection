@@ -11,7 +11,7 @@ Classes: KEEP (the core commands in `loki help all` and completions), HIDE (keep
 - FOLD: 42
 - REMOVED: 51
 - Total rows: 160
-- Registry paths (commands and nested subcommands): 381
+- Registry paths (commands and nested subcommands): 385
 
 ## Commands
 
@@ -101,7 +101,7 @@ Evidence (#777): real run, test suite (a passing leg in a finished log of Loki's
 | try | autonomy/loki | REMOVED |  | Onboarding: never touches your checkout | Use: loki start <repo url> --no-pr from a fresh clone |
 | factory | autonomy/loki | FOLD | code only | propose, execute, operate unchanged | loki start -v |
 | welcome | autonomy/loki | FOLD | code only | Onboarding | loki doctor |
-| onboard | bun route, bash fallthrough | HIDE | code only | ADR-0007 onboarding pull request; the codebase tour was removed |  |
+| onboard | bun route, bash fallthrough | HIDE | code only | Local stack and test hints, organization scan and opt-in setup pull request |  |
 | setup-skill | autonomy/loki | FOLD | code only | Setup | loki doctor --fix |
 | self-update | autonomy/loki | HIDE | code only | Maintenance |  |
 | self_update | autonomy/loki | HIDE | code only | Alias of self-update |  |

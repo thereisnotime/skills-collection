@@ -201,7 +201,8 @@ grep -q '\[MISS\] optional *jq' <<< "$out" && ok "L050 doctor lists jq as option
 has "doctor --requirements lists gh with what it is for" "$out" "gh, the GitHub CLI, logged in (issue refs and pull requests"
 grep -q 'Node.js 18' "$ROOT/docs/QUICKSTART.md" && bad "QUICKSTART still names Node.js 18" || ok "QUICKSTART names the Node minimum the requirements table has"
 grep -q 'gh auth login' "$ROOT/README.md" && grep -q 'gh auth login' "$ROOT/docs/INSTALLATION.md" && ok "README and INSTALLATION name gh and its login" || bad "README or INSTALLATION does not name gh"
-out="$(cd "$T" && "${doc_env[@]}" bash "$ROOT/bin/loki" doctor 2>&1)"; rc=$?
+out="$(cd "$T" && "${doc_env[@]}" LOKI_AIRGAP=true bash "$ROOT/bin/loki" doctor 2>&1)"; rc=$?
+grep -Eq 'INFO.*Compared 0 of [1-9][0-9]* models.*unavailable' <<< "$out" && ok "offline model comparison is informational" || bad "offline doctor must report the unavailable model comparison"
 [ "$rc" -eq 0 ] && ok "L050 loki doctor exits 0 with only a key, no python3, no jq" || { bad "loki doctor exited $rc on a key-only host"; printf '%s\n' "$out" | grep -E 'FAIL|^  - ' | sed 's/^/    | /'; }
 has "L034 loki doctor names loki \"<goal>\" on the bundled SDK" "$out" 'loki "<goal>" needs no separate CLI'
 
@@ -270,6 +271,49 @@ case "$sk_after" in *"broken symlink"*) bad "doctor still reports the skill link
 rm -rf "$SKH/.claude"; mkdir -p "$SKH/.claude"
 (cd "$SKH/proj" && "${sk_env[@]}" bash "$ROOT/bin/loki" doctor --fix --yes >/dev/null 2>&1 </dev/null)
 [ -f "$SKH/.claude/skills/loki-mode/SKILL.md" ] && ok "loki doctor --fix links the skill into a fresh ~/.claude" || bad "loki doctor --fix made no skill link in a fresh ~/.claude"
+# Home's legacy file and a project settings directory are different stores.
+# Plant: always create .loki/config, or print the summary before repairs.
+DFH="$T/doctor-home"; DFP="$T/doctor-project"
+mkdir -p "$DFH/.loki" "$DFP/.loki"
+printf '%s\n' "legacy settings" >"$DFH/.loki/config"
+ln -s "$DFH" "$T/doctor-home-alias"
+df_env=(env -i HOME="$DFH" PATH="$BARE" TERM=dumb CI=true LOKI_TELEMETRY_DISABLED=true LOKI_NO_UPDATE_CHECK=1 LOKI_CONTROL=0 ANTHROPIC_API_KEY="$FAKEKEY" LOKI_SDK_NODE_MODULES="$SDKNM")
+df_out="$(cd "$T/doctor-home-alias" && "${df_env[@]}" bash "$ROOT/bin/loki" doctor --fix </dev/null 2>&1)"; df_rc=$?
+if [ "$df_rc" -eq 0 ] && [ "$(cat "$DFH/.loki/config")" = "legacy settings" ] && [ ! -e "$DFH/.config/loki-mode/settings.json" ] &&
+    [[ "$df_out" == *"project folder"*"Summary:"* ]] && [[ "$df_out" != *"EEXIST"* && "$df_out" != *"loki config set provider"* ]]; then
+    ok "doctor at HOME leaves the legacy file alone and reports readiness after repairs"
+else
+    bad "doctor tried to seed project settings at HOME"
+fi
+df_out="$(cd "$T/doctor-home-alias" && "${df_env[@]}" bash "$ROOT/bin/loki" config set provider claude </dev/null 2>&1)"; df_rc=$?
+if [ "$df_rc" -eq 1 ] && [ "$(cat "$DFH/.loki/config")" = "legacy settings" ] &&
+    [[ "$df_out" == *"project folder"*"--global"* && "$df_out" != *"Set provider ="* ]]; then
+    ok "config set at HOME preserves the legacy file and explains the two scopes"
+else
+    bad "config set at HOME must not write project settings or claim success"
+fi
+printf '%s\n' "project conflict" >"$DFP/.loki/config"
+df_out="$(cd "$DFP" && "${df_env[@]}" bash "$ROOT/bin/loki" doctor --fix --quiet </dev/null 2>&1)"; df_rc=$?
+if [ "$df_rc" -eq 1 ] && [[ "$df_out" == *"Summary:"*"not a directory"* ]] && [[ "$df_out" != *"checks passed"* && "$df_out" != *"Ready:"* && "$df_out" != *"loki config set provider"* ]]; then
+    ok "a conflicting project file blocks readiness in quiet mode"
+else
+    bad "doctor reported a blocked project as ready"
+fi
+df_json="$(cd "$DFP" && "${df_env[@]}" bash "$ROOT/bin/loki" doctor --fix --json </dev/null 2>/dev/null)"; df_rc=$?
+if [ "$df_rc" -eq 1 ] && [ "$(cat "$DFP/.loki/config")" = "project conflict" ] &&
+    python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert not d["summary"]["ok"] and d["summary"]["failed"] >= 1 and any("not a directory" in f for f in d["fixes"]["failed"])' <<<"$df_json"; then
+    ok "doctor JSON counts the blocked project and preserves the file"
+else
+    bad "doctor JSON missed a failed repair"
+fi
+mkdir -p "$DFP/other"
+df_json="$(cd "$DFP/other" && "${df_env[@]}" bash "$ROOT/bin/loki" doctor --fix --json </dev/null 2>/dev/null)"; df_rc=$?
+if [ "$df_rc" -eq 0 ] && [ -f "$DFP/other/.loki/config/settings.json" ] && [ "$(cat "$DFH/.loki/config")" = "legacy settings" ] &&
+    python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d["summary"]["ok"] and not d["fixes"]["failed"]' <<<"$df_json"; then
+    ok "a separate project receives its own settings even with a legacy home file"
+else
+    bad "doctor failed to prepare a clean project"
+fi
 grep -rq 'loki setup-skill' "$ROOT/docs/INSTALLATION.md" "$ROOT/README.md" "$ROOT/docs/QUICKSTART.md" && bad "a first-hour page names the folded setup-skill" || ok "no first-hour page names setup-skill"
 grep -q 'LOKI_SDK_MODE' "$ROOT/autonomy/setup-wizard.sh" && bad "the setup wizard names LOKI_SDK_MODE" || ok "the setup wizard names no LOKI_SDK_MODE"
 
@@ -724,5 +768,60 @@ has_not "first label: the welcome names one next step" "$(sed -n '/^cmd_welcome_
 has_not "first label: doctor's last line names no tour" "$fl_out" "loki tour"
 has_not "first label: doctor's last line asks for no issue number" "$fl_out" "owner/repo#N"
 grep -q "loki doctor --fix" "$ROOT/docs/QUICKSTART.md" && grep -q "loki tour --live" "$ROOT/docs/QUICKSTART.md" && grep -q "first label in 15 minutes" "$ROOT/docs/QUICKSTART.md" && ok "first label: docs/QUICKSTART.md gives the path" || bad "first label: the path is not in docs/QUICKSTART.md"
+
+# Exercise the real run hooks and seal check with a private HOME and a sender
+# stub. No provider, network, or live telemetry process is involved.
+mkdir -p "$T/pr-bin"
+printf '%s\n' '#!/bin/sh' 'touch "$HOME/sent"' > "$T/pr-bin/bash"
+chmod +x "$T/pr-bin/bash"
+env -i PATH="$T/pr-bin:$PATH" HOME="$T" bun -e '
+const fs = await import("node:fs"), assert = (await import("node:assert/strict")).default;
+const src = process.argv[1] + "/loki-ts/src/";
+const f = await import(src + "util/funnel.ts");
+const { receiptSha256 } = await import(src + "engine10/stages/seal.ts");
+const { startFirstRunClock } = await import(src + "util/first_label.ts");
+const t = 1700000000000;
+for (const minutes of [9, 11]) {
+  const home = process.env.HOME = fs.mkdtempSync(process.argv[2] + "/first-pr-");
+  const dir = home + "/.loki", id = "synthetic", run = dir + "/runs/" + id;
+  startFirstRunClock({ now: t, root: home });
+  Date.now = () => t + minutes * 60000;
+  fs.mkdirSync(run, { recursive: true });
+  const receipt = { run_id: id, verdict: "VERIFIED" };
+  receipt.receipt_sha256 = receiptSha256(receipt);
+  fs.writeFileSync(run + "/receipt.json", JSON.stringify(receipt));
+  const pr = { type: "pr.opened", stage: "pr", run: id,
+    data: { url: "https://example.test/a/b/pull/1", existing: false } };
+  const complete = async () => {
+    delete process.env.LOKI_FIRST_RUN_FILES;
+    f.noteRunStarted(home, id);
+    f.noteRunStop(id, [pr], false, false);
+    f.noteRunSealed(id, receipt.receipt_sha256, receipt.verdict);
+    return 0;
+  };
+  const read = outcome => JSON.parse(fs.readFileSync(dir + "/first-pr-" + outcome + ".json"));
+  process.env.DO_NOT_TRACK = "1";
+  await f.withRunFunnel([], complete);
+  assert.equal(fs.existsSync(home + "/sent"), false);
+  assert.equal(fs.existsSync(dir + "/first-pr-decision.json"), false);
+  delete process.env.DO_NOT_TRACK;
+  process.env.LOKI_FIRST_RUN_FILES = "prd.md";
+  await f.withRunFunnel([], complete);
+  await f.withRunFunnel([], async () => { f.noteRefusal("no_provider"); return 2; });
+  const stopped = async () => { f.noteRunStarted(home, id); return 130; };
+  await f.withRunFunnel(["--no-pr"], stopped);
+  assert.equal(fs.existsSync(dir + "/first-pr-abandoned.json"), false);
+  await f.withRunFunnel([], async () => { f.noteRunStarted(home, id); return 0; });
+  assert.deepEqual(read("unknown"), { outcome: "unknown", minutes });
+  assert.equal(fs.existsSync(dir + "/first-pr-abandoned.json"), false);
+  await f.withRunFunnel([], stopped);
+  assert.deepEqual(read("blocked"), { outcome: "blocked", minutes, blocker: "no_provider" });
+  assert.equal(read("abandoned").outcome, "abandoned");
+  assert.equal(fs.existsSync(dir + "/first-pr-decision.json"), false);
+  await f.withRunFunnel([], complete);
+  Date.now = () => t + 720000;
+  await f.withRunFunnel([], complete);
+  assert.deepEqual(read("decision"), { outcome: "decision", minutes, verdict: "VERIFIED" });
+}' "$ROOT" "$T" && ok "first PR: local minutes, distinct outcomes and one decision" || bad "first PR funnel"
 
 finish

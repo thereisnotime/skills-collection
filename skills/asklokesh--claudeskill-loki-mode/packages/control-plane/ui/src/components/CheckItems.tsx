@@ -6,8 +6,8 @@
 import { Button, CopyButton } from "./Controls";
 import { Note, Tag } from "./Status";
 import { useEffect, useState } from "react";
-import { getDecisions, markReady, postDecision, sendBack, type CheckItem, type Decision, type DecisionItem, type DecisionRecord, type RetryRequest, type RunDecisions } from "../api";
-import { diffReading } from "../lib/detail";
+import { get, getDecisions, markReady, postDecision, sendBack, type CheckItem, type Decision, type DecisionItem, type DecisionRecord, type RunDecisions } from "../api";
+import { diffReading, type RunEvent } from "../lib/detail";
 import { adviceOf, advisedGroups, ago, findingOf, groupHolding, holdKindOf, noRunHelps, noRunLine, notRunWhy, type HoldKindGroup, type StartPhase } from "../lib/model";
 
 /** Why an item matters, in one sentence, by kind. Only a person can judge intent, so a sentence asks for a read, never for a verdict. */
@@ -198,6 +198,45 @@ export function CheckItems({ items, full }: { items: readonly CheckItem[]; full:
 export const whoWord = (by: string | null): string => (!by ? "someone" : by === "local" ? "the owner of this Control Plane" : by);
 const when = (at: string | null): string => (at ? `${ago(at)} (${at.slice(0, 16).replace("T", " ")} UTC)` : "");
 
+/** Read through the Hub client so a scoped session can inspect the seal without putting a token in the URL. */
+function NewSeal({ href, hash }: { href: string; hash: string }) {
+  const [seal, setSeal] = useState<RunEvent | null>(null);
+  const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
+  const read = async () => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      const { events } = await get<{ events: RunEvent[] }>(href, { fresh: true });
+      const e = events[0];
+      if (events.length !== 1 || e.type !== "receipt.sealed" || e.data.receipt_sha256 !== hash) throw new Error();
+      setSeal(e);
+    } catch { setFailed(true); }
+    finally { setBusy(false); }
+  };
+  return seal ? <pre className="lk-code lk-pad lk-mono">{JSON.stringify(seal, null, 2)}</pre> : <>
+    <Button busy={busy} onClick={read}>View the new seal</Button>
+    {failed ? <Note tone="bad">Could not confirm this receipt. Refresh the run and try again.</Note> : null}
+  </>;
+}
+
+/** A later receipt can remove the entire list of holding items. Its predecessor's disputes still belong to the run. */
+export function DisputeHistory({ dec }: { dec: RunDecisions }) {
+  const history = dec.decisions.filter(d => d.dispute?.status === "historical");
+  if (!history.length) return null;
+  const evidence = history[0].dispute?.evidence;
+  const sealPath = `/v1/runs/${encodeURIComponent(dec.source_id)}/${encodeURIComponent(dec.run_id)}/events?after=`;
+  return <details className="lk-sect">
+    <summary className="lk-tap">Historical disputes ({history.length})</summary>
+    {history.map(d => <p className="lk-text" key={d.id}>
+      {d.item_file ?? d.item_kind} on receipt <code title={d.receipt_sha256}>{d.receipt_sha256.slice(0, 12)}</code>.
+      {" "}Opened by {whoWord(d.by)}, {when(d.at)}.{d.dispute?.resolved_by_decision ? " Resolved before the new seal." : ""}
+      {d.note ? ` ${d.note}` : ""}
+    </p>)}
+    {evidence && evidence.receipt_sha256 === dec.receipt_sha256 && evidence.href.startsWith(sealPath) && /^\d+&limit=1$/.test(evidence.href.slice(sealPath.length))
+      ? <NewSeal key={evidence.href + evidence.receipt_sha256} href={evidence.href} hash={evidence.receipt_sha256} /> : null}
+  </details>;
+}
+
 /** The one line under an item: its decision on the current receipt, else a stale decision on an earlier receipt, else not decided. */
 export function decisionLine(it: DecisionItem, history: readonly DecisionRecord[]): { text: string; decided: boolean } {
   if (it.decision === "fair") return { text: `Decided fair by ${whoWord(it.decided_by)}, ${when(it.decided_at)}.${it.note ? ` Note: ${it.note}` : ""}`, decided: true };
@@ -240,11 +279,13 @@ export function DecisionsView({ dec, checks, busy, msg, onDecide, onReady, onSen
   const shared = sharedStep(rows.map((r) => r.ci));
   const one = ({ row: { it, ci } }: { row: { it: DecisionItem; ci: CheckItem } }) => {
     const line = decisionLine(it, dec.decisions);
+    const dispute = it.dispute;
     return (
       <div className="lk-sect" key={it.id}>
         <div>
           <ItemReading it={ci} full shared={shared} />
           <p className={line.decided ? "lk-text" : "lk-f2 lk-text"}>{line.text}</p>
+          {dispute ? <p className="lk-f3 lk-sm">Dispute {dispute.status} with {whoWord(dispute.owner)}.</p> : null}
           {dec.decidable ? (
             <div className="lk-line">
               <Button active={it.decision === "fair"} disabled={busy} aria-pressed={it.decision === "fair"} onClick={() => onDecide(it.id, "fair")}>It is fair</Button>
@@ -261,6 +302,7 @@ export function DecisionsView({ dec, checks, busy, msg, onDecide, onReady, onSen
   const openNotes = g.notes.filter((x) => x.row.it.decision === null).length, undecided = dec.items.filter((i) => i.decision === null).length;
   return (
     <div data-testid="decisions">
+      <DisputeHistory dec={dec} />
       {shared ? <p className="lk-f2">{shared}</p> : null}
       {dec.decidable && onAll && undecided > 1 ? <div className="lk-line"><Button disabled={busy} onClick={onAll}>{`Mark all ${undecided} fair`}</Button></div> : null}
       {g.fix.length > 0 ? (
@@ -301,9 +343,8 @@ export function Decisions({ source, run, checks, initial, onAbsent, fix = null, 
   const [dec, setDec] = useState<RunDecisions | null>(initial ?? null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ t: string; bad: boolean } | null>(null);
-  const [retry, setRetry] = useState<Record<string, RetryRequest>>({});
   const reload = (): Promise<void> => getDecisions(source, run).then((d) => setDec(d));
-  useEffect(() => { setMsg(null); setRetry({}); reload().catch(() => { setDec(null); onAbsent?.(); }); }, [source, run]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setMsg(null); reload().catch(() => { setDec(null); onAbsent?.(); }); }, [source, run]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!dec) return null;
   const act = async (f: () => Promise<string>): Promise<void> => {
     setBusy(true);
@@ -312,13 +353,18 @@ export function Decisions({ source, run, checks, initial, onAbsent, fix = null, 
     setBusy(false);
   };
   return <DecisionsView dec={dec} checks={checks} busy={busy} msg={msg} fix={fix} primaryFix={primaryFix} start={start}
-    onDecide={(id, d) => void act(async () => { const r = await postDecision(source, run, id, d); if (r.retry) setRetry((o) => ({ ...o, [id]: r.retry! })); return d === "fair" ? "Recorded: it is fair." : `Recorded: not fair. ${r.no_send_back ?? "You can send the work back."}`; })}
-    onAll={() => void act(() => markAllFair(dec.items, (id, d) => postDecision(source, run, id, d)))}
-    onReady={() => void act(async () => { const r = await markReady(source, run); return r.existing ? "This pull request was already marked ready on this receipt." : `The pull request is marked ready for review.${r.comment_posted ? " A comment on it names the accepted items." : ""}`; })}
+    onDecide={(id, d) => void act(async () => {
+      const r = await postDecision(source, run, id, d, undefined, dec.receipt_sha256);
+      if (r.decision.decision !== d) return "The existing decision stands. Review the latest item.";
+      return d === "fair" ? "Recorded: it is fair." : `Recorded: not fair. ${r.no_send_back ?? "You can send the work back."}`;
+    })}
+    onAll={() => void act(() => markAllFair(dec.items, (id, d) => postDecision(source, run, id, d, undefined, dec.receipt_sha256)))}
+    onReady={() => void act(async () => { const r = await markReady(source, run, dec.receipt_sha256); return r.existing ? "This pull request was already marked ready on this receipt." : `The pull request is marked ready for review.${r.comment_posted ? " A comment on it names the accepted items." : ""}`; })}
     onSendBack={(id) => void act(async () => {
-      // The retry request comes with a not_fair decision; after a reload it is asked for again by re-sending the same decision (a no-op on the server).
-      let r = retry[id];
-      if (!r) { const it = dec.items.find((x) => x.id === id); r = (await postDecision(source, run, id, "not_fair", it?.note ?? undefined)).retry as RetryRequest; }
+      // Never reuse a retry offer across a new seal or a later resolution.
+      const it = dec.items.find(x => x.id === id);
+      if (it?.decision !== "not_fair") throw new Error("Refresh this item before sending it back.");
+      const r = (await postDecision(source, run, id, "not_fair", it.note ?? undefined, dec.receipt_sha256)).retry;
       if (!r) throw new Error("The server did not return a retry request for this item, so nothing was sent.");
       const sent = await sendBack(r);
       return `Sent back: a new run started from the same issue or task.${sent.tries_note ? ` ${sent.tries_note}` : ""}`;

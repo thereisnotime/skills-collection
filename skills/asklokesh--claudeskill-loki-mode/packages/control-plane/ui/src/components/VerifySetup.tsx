@@ -28,6 +28,19 @@ export function ownerName(text: string): string | null {
   return /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[\w.-]+$/.test(t) ? t : null;
 }
 
+/** Preserve the selection on the repository page without starting a check. */
+export function setupLocation(text: string): string | null {
+  const value = text.trim();
+  const found = /^(?:https:\/\/(?:www\.)?github\.com\/)?([a-z\d-]+\/[\w.-]+)(?:\/pull\/|#)([1-9]\d{0,15})(?:\/(?:files|commits|checks))?\/?(?:[?#].*)?$/i.exec(value);
+  if (found) {
+    const repo = ownerName(found[1]!);
+    return repo && Number.isSafeInteger(Number(found[2])) ? withQuery(href.repo(repo, "checks"), { pr: found[2] }) : null;
+  }
+  if (/\/pull(?:\/|$)|#\d/i.test(value) || (value.includes("://") && !/^https?:\/\/(?:www\.)?github\.com\//i.test(value))) return null;
+  const repo = ownerName(value);
+  return repo ? href.repo(repo, "checks") : null;
+}
+
 /** Why the card cannot say, in words with a next step. 403 without a code, or a page opened from another machine that gets a 404, means the Hub
  *  was not opened on the machine that serves it (the route exists only for that machine). */
 export function setupError(e: unknown, host: string): ReactNode {
@@ -57,11 +70,11 @@ function Fit({ lines }: { lines: readonly string[] }) {
   );
 }
 
-export interface SetupViewProps { repo: string; st: SetupState; noAction: boolean; onNoAction: (on: boolean) => void; onRefresh: () => void; onOpen?: () => void; /** draw it with the panel open */ startOpen?: boolean }
+export interface SetupViewProps { selectedPr?: string; repo: string; st: SetupState; noAction: boolean; onNoAction: (on: boolean) => void; onRefresh: () => void; onOpen?: () => void; /** draw it with the panel open */ startOpen?: boolean }
 
 /** The row, pure in its props: one line with the state (On, Off) and the act that opens the panel with the file. repo is what the page calls the repository; a name with no owner is said plainly
  *  and nothing is asked of GitHub. onOpen: the person went to GitHub with one of the panel's links. */
-export function VerifySetupView({ repo, st, noAction, onNoAction, onRefresh, onOpen, startOpen = false }: SetupViewProps) {
+export function VerifySetupView({ selectedPr, repo, st, noAction, onNoAction, onRefresh, onOpen, startOpen = false }: SetupViewProps) {
   const d = st.data, on = d?.installed ?? null, slug = ownerName(repo);
   const [panel, setPanel] = useState(startOpen);
   const file = d ? (noAction ? d.file_no_action : d.file) : "";
@@ -107,6 +120,7 @@ export function VerifySetupView({ repo, st, noAction, onNoAction, onRefresh, onO
       {!slug ? <PickRepo /> : null}
       {d && st.err ? <p className="lk-text lk-f2">This is from the last time GitHub answered. {st.err}</p> : null}
       {none ? <Note tone="warn">{none.trim()}</Note> : null}
+      {slug && d && !st.err && !st.loading ? <Preview key={slug + ":" + (selectedPr ?? "")} repo={slug} selectedPr={selectedPr} /> : null}
       {d && on ? <div><Button small className="lk-tap" href={checks}>See its results on Pull request checks</Button></div> : null}
       {panel && d ? (
         <SidePanel label="Loki verify on pull requests" title="Loki verify on pull requests" onClose={() => setPanel(false)} foot={on ? <Button href={checks}>See its results</Button> : undefined}>
@@ -142,6 +156,90 @@ export function VerifySetupView({ repo, st, noAction, onNoAction, onRefresh, onO
   );
 }
 
+interface PullPreview {
+  repo: string; number: number; head: string; base: string; branch: string; files: number;
+  preflight?: { ready: boolean; missing_tools: string[]; docker_daemon: string };
+  handoff?: string;
+}
+
+export function previewCommand({ repo, number, head, base }: PullPreview): string {
+  return `loki verify-pr 'https://github.com/${repo}/pull/${number}' --json --expect-head ${head} --expect-base ${base}`;
+}
+
+function Preview({ repo, selectedPr }: { repo: string; selectedPr?: string }) {
+  const [pr, setPr] = useState(selectedPr ?? ""), [preview, setPreview] = useState<PullPreview | null>(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState<ReactNode>(null);
+  const [command, setCommand] = useState("");
+  const [manual, setManual] = useState(false);
+  const [retried, setRetried] = useState(false);
+  const blocked = preview?.preflight?.ready === false;
+  const shown = preview?.handoff && !manual ? command + " --from-hub=" + preview.handoff : command;
+  const read = async (pins?: PullPreview) => {
+    if (busy || (pins && blocked && retried)) return;
+    setRetried(!!pins && blocked);
+    setBusy(true);
+    setError(null);
+    setCommand("");
+    setManual(false);
+    if (!pins) setPreview(null);
+    const query = new URLSearchParams({ repo, pr });
+    if (pins) {
+      query.set("head", pins.head);
+      query.set("base", pins.base);
+      query.set("preflight", "1");
+    }
+    try {
+      const p = await hubGet<PullPreview>(`/v1/verify-pr/preview?${query}`, { fresh: true });
+      if (p.repo !== repo || !/^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/.test(repo) || !Number.isSafeInteger(p.number) ||
+          String(p.number) !== pr || ![p.head, p.base].every(s => /^[0-9a-f]{40}$/.test(s)) ||
+          (p.handoff !== undefined && (typeof p.handoff !== "string" || !/^[0-9a-f]{32}$/.test(p.handoff))) ||
+          (pins && (pins.head !== p.head || pins.base !== p.base || pins.branch !== p.branch))) {
+        throw new Error("Could not confirm the selected pull request. Preview it again.");
+      }
+      const setup = p.preflight;
+      if (pins && (!setup || typeof setup.ready !== "boolean" || !Array.isArray(setup.missing_tools) ||
+          !setup.missing_tools.every(t => ["git", "gh", "docker"].includes(t)) ||
+          (setup.ready && (setup.missing_tools.length > 0 || setup.docker_daemon !== "running")))) {
+        throw new Error("The Hub could not confirm local setup. Check the Hub version and preview again.");
+      }
+      setPreview(p);
+      if (pins && setup?.ready) setCommand(previewCommand(p));
+    } catch (e) {
+      if (!(e instanceof HttpError && e.status === 502)) setPreview(null);
+      setError(setupError(e, location.hostname));
+    }
+    finally { setBusy(false); }
+  };
+  return (
+    <form onSubmit={e => { e.preventDefault(); if (!busy) void read(); }}>
+      <TextField label="Open pull request number" required pattern="[1-9][0-9]*" inputMode="numeric" disabled={busy}
+        value={pr} onChange={e => { setPr(e.target.value); setPreview(null); setCommand(""); setError(null); }} />
+      <Button type="submit" busy={busy} disabled={busy}>Preview pull request</Button>
+      {error && <p role="alert">{error}</p>}
+      {preview && <>
+        <p className="lk-text">{repo} #{preview.number} changes {preview.files} files. Loki checks the pull request's tests and the merge result against {preview.branch}.</p>
+        <p className="lk-long">Base <code>{preview.base}</code><br />Head <code>{preview.head}</code></p>
+        <p className="lk-text">Run the command locally with Git, a running Docker engine and <code>gh</code> signed in to GitHub.com. Private repositories require Git 2.31 or later.</p>
+        <p className="lk-text">Each test run times out after 15 minutes by default. Setup and multiple runs can take longer. The command may download container images and dependencies.</p>
+        {blocked && <p role="alert">
+          {preview.preflight?.missing_tools.length ? `Install or restore ${preview.preflight.missing_tools.join(", ")} on this machine.`
+            : preview.preflight?.docker_daemon === "unsupported_context" ? "Select the default local Docker context with a Unix socket."
+            : "Start Docker on this machine."} {retried ? "Preview the pull request again after setup." : "Your selection is saved. Retry after setup."}
+        </p>}
+        {!blocked || !retried ? <Button type="button" disabled={busy} onClick={() => void read(preview)}>
+          {blocked ? "Retry local setup and recheck revisions" : "Recheck revisions for local verification"}
+        </Button> : null}
+        {command && <>
+          {preview.handoff && <p className="lk-text">{manual ? "Run the pinned command directly." : "Run this once in a terminal on the Hub computer within ten minutes."}</p>}
+          <pre className="lk-code lk-long">{shown}</pre>
+          <CopyButton text={shown} />
+          {preview.handoff && <Button type="button" onClick={() => setManual(!manual)}>{manual ? "Use local Hub selection" : "Use manual command"}</Button>}
+        </>}
+      </>}
+    </form>
+  );
+}
+
 /** Loads the card on mount, on Refresh, and when the person comes back from GitHub after opening one of the card's links (refresh=1: past the answer the server
  *  keeps for a minute; each read asks GitHub twice, so never on a timer). An answer for another repository is dropped. */
 export function VerifySetup({ repo }: { repo: string }) {
@@ -160,16 +258,17 @@ export function VerifySetup({ repo }: { repo: string }) {
   useEffect(() => { setSt({ data: null, err: null, loading: true }); setPick(null); away.current = false; load(); return () => { seq.current++; }; }, [load]);
   // Only after one of the card's links was opened; the interval is the longest a timer takes, because a read asks GitHub and is never on a timer.
   useLive(() => { if (away.current && !busy.current) load(true); }, 2_147_483_647);
-  return <VerifySetupView repo={repo} st={st} noAction={pick ?? st.data?.installed?.no_action ?? false} onNoAction={setPick} onRefresh={() => load(true)} onOpen={() => { away.current = true; }} />;
+  const pr = new URLSearchParams(location.hash.split("?")[1]).get("pr");
+  return <VerifySetupView selectedPr={pr && /^[1-9]\d{0,15}$/.test(pr) && Number.isSafeInteger(Number(pr)) ? pr : undefined} repo={repo} st={st} noAction={pick ?? st.data?.installed?.no_action ?? false} onNoAction={setPick} onRefresh={() => load(true)} onOpen={() => { away.current = true; }} />;
 }
 
 /** Names a repository on GitHub and opens its page, where the check is set up. For a first visit, when the Hub knows no repository yet, or another one. */
 export function PickRepo() {
   const [text, setText] = useState(""), [bad, setBad] = useState(false);
-  const go = (e: FormEvent): void => { e.preventDefault(); const slug = ownerName(text); if (slug) location.hash = href.repo(slug, "checks"); else setBad(true); };
+  const go = (e: FormEvent): void => { e.preventDefault(); const target = setupLocation(text); if (target) location.hash = target; else setBad(true); };
   return (
     <form onSubmit={go}>
-      <TextField label="Repository on GitHub, as owner/name" kind="code" autoComplete="off" value={text} aria-invalid={bad} error={bad ? "Give it as owner/name, or paste its GitHub address." : undefined} onChange={(e) => { setText(e.target.value); setBad(false); }} />
+      <TextField label="Repository on GitHub, as owner/name" help="You can also paste a GitHub.com pull request link or owner/name#123." kind="code" autoComplete="off" value={text} aria-invalid={bad} error={bad ? "Give it as owner/name, or paste its GitHub address." : undefined} onChange={(e) => { setText(e.target.value); setBad(false); }} />
       <div><Button type="submit" kind="main">Set it up</Button></div>
     </form>
   );

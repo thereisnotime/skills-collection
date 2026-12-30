@@ -30,6 +30,8 @@ imagePullSecrets: []
 profile:
   enterprise: false
   airgap: false
+  # For a separate worker fleet, use values-worker-only.yaml and its required
+  # settings. Never enable workerOnly on a release that owns a Hub.
   # Recorded exceptions: each turns off exactly one guarantee a profile checks.
   allow:
     networkPolicyOff: false
@@ -81,6 +83,8 @@ controlplane:
   # The store of a team: a Postgres database that several Hubs write to at once. Create the Secret yourself:
   #   kubectl create secret generic loki-hub-db --from-literal=LOKI_CONTROL_DB='postgres://user:password@host/database'
   # Empty: a SQLite file on the volume below, and one replica.
+  # A configured Secret requires Postgres. With several Hubs, updates start
+  # one extra pod and wait for readiness before retiring an existing pod.
   database:
     existingSecret: ""
 
@@ -120,10 +124,18 @@ controlplane:
   tolerations: []
   affinity: {}
 
+  # Multiple Hubs prefer distinct nodes and zones within this release.
+  # These are scheduling preferences. Use affinity for hard placement rules.
+  # Set [] to leave placement entirely to your scheduler and affinity rules.
+  # Defaults live in the template to keep the values hash of existing Jobs.
+  # spreadKeys:
+  #   - kubernetes.io/hostname
+  #   - topology.kubernetes.io/zone
+
   # Pod-level annotations (e.g. Prometheus scrape)
   podAnnotations: {}
 
-  # Readiness / liveness probe overrides.
+  # /ready checks the store. /live checks the process without querying the store.
   # port: empty = probe the named container port "http" (tracks config.controlPort
   # automatically). Set a numeric value only to override.
   probes:
@@ -135,7 +147,7 @@ controlplane:
       timeoutSeconds: 5
       failureThreshold: 3
     liveness:
-      path: /health
+      path: /live
       port: ""
       initialDelaySeconds: 15
       periodSeconds: 20
@@ -302,6 +314,8 @@ worker:
   # the model credential (ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN) in the
   # worker secret.
   hubQueue:
+    # workerOnly requires externalUrl, an HTTPS origin, plus tokenSecret
+    # name and key. It never falls back to a local Hub or an owner token.
     enabled: true
     anyRepo: true
     # Secret holding the token the workers use (LOKI_CONTROL_TOKEN). Empty name:
@@ -729,7 +743,12 @@ security:
 # Pod Disruption Budget
 # ---------------------------------------------------------------------------
 pdb:
+  # Protect the Hub and any long-running worker Deployment.
   enabled: false
+  # Also protect multiple Postgres Hubs when enabled is false, including
+  # Hub-only installs. Set both switches to false to opt out. The template
+  # supplies this default to keep the values hash of existing Jobs.
+  # multiHub: true
   # minAvailable: 1
   maxUnavailable: 1
 

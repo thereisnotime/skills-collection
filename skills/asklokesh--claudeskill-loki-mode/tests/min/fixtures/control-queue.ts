@@ -70,7 +70,9 @@ const Q = await import(join(CP, "server/routes/queue.ts"));
 const { createApp } = await import(join(CP, "server/app.ts"));
 const auth = await import(join(CP, "server/auth.ts"));
 const ten = await import(join(CP, "db/tenancy.ts"));
+const people = await import(join(CP, "db/people.ts"));
 const { dbOf, openDb } = await import(join(CP, "db/migrate.ts"));
+const { PgDatabase } = await import(join(CP, "db/pg.ts"));
 
 const out: string[] = [];
 // A leg that never finishes (a planted defect can leave a worker polling forever) fails by name: after 240 s the legs so far are printed with one
@@ -87,12 +89,56 @@ process.stderr.write = ((s: string | Uint8Array) => { captured.push(String(s)); 
 const GUARD_STDERR = (pid: number, dir: string) => `\x1b[0;31mError: another loki run (pid ${pid}) is active in this checkout (${dir}).\x1b[0m\n\x1b[1;33mRunning several issues at once from ONE checkout + shared .loki/ collides on worktrees and branches.\x1b[0m\n\x1b[1;33mGive each issue its own worktree AND state dir, e.g.:\x1b[0m\n\x1b[1;33m  git worktree add ../repo-issue-N -b loki/issue-N && (cd ../repo-issue-N && LOKI_DIR="$PWD/.loki" loki start owner/repo#N --pr --detach)\x1b[0m\n\x1b[1;33mSee 'skills/github-integration.md' (Multiple issues at once). Override with LOKI_ALLOW_SHARED_CHECKOUT=1.\x1b[0m\n`;
 let n = 0;
 const store = () => { const dir = join(T, `s-${++n}`); mkdirSync(dir, { recursive: true }); return openDb(join(dir, "control.db")).sqlite; };
+// Check the indexes actually visited on the populated fixture. Refresh statistics
+// for the bulk load without changing planner settings or forcing index scans.
+function plans(db: ReturnType<typeof store>, table: "queue_items" | "campaign_items") {
+  if (!(db instanceof PgDatabase)) return (sql: string, ...args: string[]) => JSON.stringify(db.query(`explain query plan ${sql}`).all(...args));
+  db.exec(`analyze ${table}`);
+  type Node = { "Node Type": string; "Index Name"?: string; "Actual Loops": number; Plans?: Node[] };
+  return (sql: string, ...args: string[]) => {
+    const row = db.query(`explain (analyze, format json) ${sql}`).get(...args) as { "QUERY PLAN": { Plan: Node }[] };
+    const plan = row["QUERY PLAN"][0]!.Plan, indexes: string[] = [];
+    const visit = (node: Node) => {
+      if (!node["Actual Loops"]) return;
+      ok(node["Node Type"] !== "Seq Scan", `sequential scan: ${sql}`);
+      if (node["Index Name"]) indexes.push(node["Index Name"]);
+      node.Plans?.forEach(visit);
+    };
+    visit(plan);
+    return indexes.join(" ");
+  };
+}
 const at = (s: number) => new Date(Date.UTC(2026, 11, 9, 10, 0, 0) + s * 1000);
 const LIM = { maxActive: 4, maxActivePerRepo: 2, maxOpen: 10_000, retentionDays: 30 };
 const add = (db: unknown, ref: string, o: Record<string, unknown> = {}, s = 0) => Q.enqueue(db, { kind: "start", ref, repo: ref.includes("#") && ref.includes("/") ? ref.split("#")[0] : null, ...o }, { now: at(s), limits: LIM });
 const actions = (db: { query: (s: string) => { all: () => unknown[] } }) => db.query("select kind, target, result from actions where kind like 'queue.%' order by id").all() as { kind: string; target: string; result: string }[];
 
 // ---------- store ----------
+await leg("Restart preserves long leases and shared deadlines, and fences a replaced worker", async () => {
+  const { PgDatabase } = await import(join(CP, "db/pg.ts"));
+  const db = store(), shared = db instanceof PgDatabase;
+  const take = (owner: string, time: number, seconds: number) =>
+    Q.lease(db, { owner, lease_seconds: seconds }, { now: at(time), limits: LIM }).body;
+  add(db, "acme/api#81");
+  const long = take("long", 0, 3600);
+  add(db, "acme/api#82");
+  const first = take("first", 0, 5);
+  eq(Q.standStill(db, at(1)), shared ? 0 : 1, "only SQLite grants grace");
+  eq(Q.standStill(db, at(6)), shared ? 0 : 1, "second startup");
+  const deadline = (id: string) => db.query("select lease_expires_at from queue_items where id = ?").get(id).lease_expires_at;
+  eq(deadline(long.item.id), at(3600).toISOString(), "long deadline preserved");
+  const expires = shared ? 5 : 306;
+  eq(deadline(first.item.id), at(expires).toISOString(), "original shared deadline or standalone grace");
+  eq(take("early", expires - 1, 60).item, null, "no premature lease");
+  const second = take("second", expires + 1, 60);
+  eq(second.item.id, first.item.id, "expired work reissued");
+  eq(second.lease_epoch, first.lease_epoch + 1, "new lease epoch");
+  const stale = { lease_token: first.lease_token, lease_epoch: first.lease_epoch };
+  eq(Q.heartbeat(db, first.item.id, stale, { now: at(expires + 2) }).status, 409, "stale renewal refused");
+  eq(Q.finish(db, first.item.id, "complete", stale, { now: at(expires + 2) }).status, 409, "stale completion refused");
+  eq(deadline(second.item.id), at(expires + 61).toISOString(), "new lease intact");
+});
+
 await leg("Q1 enqueue: the server mints the id, the item is queued, change_id comes from the issue (A1 rule), one queue.enqueue actions row", async () => {
   const db = store();
   const r = add(db, "acme/api#7", { request: { pr: true } });
@@ -103,6 +149,42 @@ await leg("Q1 enqueue: the server mints the id, the item is queued, change_id co
   eq(r.body.item.change_id, changeIdFor({ issueRef: "https://github.com/ACME/api/issues/7", runId: "x" }), "the change id a run of this issue records");
   eq(actions(db).map((a) => [a.kind, a.target]), [["queue.enqueue", r.body.item.id]], "actions");
   ok(!("lease_token_sha256" in r.body.item), "item shows no lease hash");
+});
+await leg("Q83 a lost provider reply holds the operation for reconciliation without a second charge", async () => {
+  for (const ending of ["expiry", "release", "wait", "fail", "complete", "hold", "cancel"]) {
+    const db = store();
+    const op = { request: { provider_operation_id: "order-42" } };
+    const ref = "acme/api#42";
+    const { id, max_attempts } = add(db, ref, op).body.item;
+    eq(max_attempts, 1, "single-use budget");
+    eq(add(db, ref, { ...op, max_attempts: 2 }).status, 400, "reject retries");
+    eq(add(db, "acme/api#43", op).status, 409, "same operation, new issue");
+    eq(Q.lease(db, { owner: "legacy" }, { now: at(1) }).body.item, null, "legacy worker cannot take it");
+    const take = (owner: string, time: number) => Q.lease(db, { owner, can: ["provider_operation"], lease_seconds: 1 }, { now: at(time) }).body;
+    const lease = take("first", 1);
+    const charges: string[] = [lease.item.request.provider_operation_id];
+    const auth = { lease_token: lease.lease_token };
+    if (ending === "release" || ending === "wait") Q.release(db, id, { ...auth, provider_wait: ending === "wait" }, { now: at(1) });
+    if (ending === "fail" || ending === "complete") Q.finish(db, id, ending, { ...auth, result: { receipt: "untrusted" } }, { now: at(1) });
+    if (ending === "hold") Q.hold(db, id, { ...auth, reason: "lost", cause: "unknown_act" }, { now: at(1) });
+    if (ending === "cancel") Q.cancel(db, id, { now: at(1) });
+    const other = take("second", 3);
+    if (other.item) charges.push(other.item.request.provider_operation_id);
+    eq(charges, ["order-42"], ending);
+    eq([Q.unhold(db, id).body.code, Q.finish(db, id, "complete", auth).status], ["reconciliation_required", 409], "no blind replay");
+    eq((await Q.reconcileOperation(db, id, async () => null)).status, 409, "receipt unavailable");
+    eq((await Q.reconcileOperation(db, id, async () => { throw new Error("offline"); })).status, 409, "lookup failed");
+    eq((await Q.reconcileOperation(db, id, async () => ({ operation: "other", receipt: "r1" }))).status, 409, "wrong operation");
+    eq([take("third", 4).item, add(db, ref, op).body.item.held_cause], [null, "unknown_act"], "review persists");
+    const result = await Q.reconcileOperation(db, id, async (repo: string, operation: string) =>
+      repo === "acme/api" && charges.includes(operation) ? { operation, receipt: "r1" } : null);
+    eq([result.body.item.state, result.body.item.result.receipt], ["done", "r1"], "provider confirmed");
+    const future = Math.ceil((Date.now() - at(0).getTime()) / 1000) + 90 * 86400;
+    eq(add(db, ref, op, future).body.code, "operation_reserved", "operation identity survives retention");
+    eq(db.query("select request from queue_items where id = ?").get(id), null, "request expired");
+    eq(db.query("select length(digest) n from queue_operation_keys").get(), { n: 64 }, "only a digest remains");
+    db.close();
+  }
 });
 await leg("Q2 dedupe: a retried enqueue returns the item (200, deduped), also after it finished (review M3); another ref under the key is 409; one open item per issue", () => {
   const db = store();
@@ -328,6 +410,69 @@ await leg("Q9 bounds: enqueue past LOKI_QUEUE_MAX_OPEN is 429 queue_full; finish
   eq((db2.query("select count(*) n from actions where kind like 'queue.%' and ts < ?").get(at(86_400).toISOString()) as { n: number }).n, 4, "the audit rows of the queue are all kept");
   eq(Q.queueLimits({ LOKI_QUEUE_MAX_ACTIVE: "0", LOKI_QUEUE_MAX_ACTIVE_PER_REPO: "x" }), { maxActive: 4, maxActivePerRepo: 1, maxOpen: 10000, retentionDays: 30, maxReleases: 20 }, "bad env keeps defaults (one run per repository: review S4)");
 });
+await leg("Q92 PostgreSQL lost COMMIT reply invalidates the writer without a retry", async () => {
+  const { PgDatabase } = await import(join(CP, "db/pg.ts"));
+  const calls: string[] = [];
+  const pg = Object.assign(Object.create(PgDatabase.prototype), {
+    depth: 0,
+    raw(sql: string) {
+      calls.push(sql.split(" ")[0]!);
+      if (sql === "commit") throw new Error("reply lost");
+    },
+    disconnect() { calls.push("disconnect"); },
+  });
+  let code = "";
+  try { pg.transaction(() => calls.push("write")).immediate(); }
+  catch (e) { code = (e as { code: string }).code; }
+  eq(code, "commit_unknown", "unknown outcome");
+  eq(calls, ["begin", "select", "write", "commit", "disconnect"], "no retry or rollback on another session");
+});
+
+await leg("Q92 uncertain transaction boundaries discard the PostgreSQL session", async () => {
+  const { PgDatabase } = await import(join(CP, "db/pg.ts"));
+  const detached = Object.assign(Object.create(PgDatabase.prototype), { depth: 1, active: null });
+  let error = "";
+  try { detached.send("select 1", []); }
+  catch (e) { error = (e as Error).message; }
+  eq(error, "Database session lost inside a transaction.", "no reconnect in outer transaction");
+  for (const lost of ["begin", "rollback"]) {
+    let discarded = false;
+    const pg = Object.assign(Object.create(PgDatabase.prototype), {
+      depth: 0, active: {},
+      raw(sql: string) { if (sql === lost) throw new Error("reply lost"); },
+      disconnect() { discarded = true; },
+    });
+    try { pg.transaction(() => { throw new Error("write failed"); }).immediate(); }
+    catch { /* the caller receives the original failure */ }
+    ok(discarded, "discard after lost " + lost);
+    eq(pg.depth, 0, "no lingering transaction");
+  }
+});
+
+await leg("Q92 writer replacement after a committed lease and completion lose their replies", () => {
+  const path = join(T, "handoff.db");
+  let db = openDb(path).sqlite;
+  const id = add(db, "acme/api#92").body.item.id;
+  add(db, "acme/other#92");
+  const take = { owner: "worker", operation_id: "lease-handoff-001", lease_seconds: 1 };
+  const old = Q.lease(db, take, { now: at(1) }).body;
+  db.close();
+  db = openDb(path).sqlite;
+  eq(Q.lease(db, take, { now: at(2) }).body.code, "lease_ack_lost", "no second assignment");
+  const current = Q.lease(db, { ...take, operation_id: "lease-handoff-002" }, { now: at(3) }).body;
+  eq(current.item.id, id, "successor takes expired lease");
+  const finish = { operation_id: "finish-handoff-001", lease_token: current.lease_token, lease_epoch: current.lease_epoch, result: { ok: true } };
+  eq(Q.finish(db, id, "complete", { ...finish, lease_token: old.lease_token, lease_epoch: old.lease_epoch }, { now: at(3) }).status, 409, "stale worker");
+  eq(Q.finish(db, id, "complete", finish, { now: at(3) }).status, 200, "commit");
+  db.close();
+  db = openDb(path).sqlite;
+  eq(Q.finish(db, id, "complete", finish, { now: at(4) }).body.replayed, true, "confirm after lost reply");
+  eq(Q.finish(db, id, "complete", { ...finish, result: {} }).status, 409, "changed payload");
+  eq(Q.finish(db, id, "complete", { ...finish, lease_epoch: old.lease_epoch }).status, 409, "changed generation");
+  eq(actions(db).filter(a => a.kind === "queue.complete").length, 1, "one terminal record");
+  db.close();
+});
+
 await leg("Q10 cost at 5000 queued and 5000 finished items: lease in a saturated repository with one eligible item at the end, list, enqueue, key lookup; each uses its index", () => {
   const db = store(), lim = { ...LIM, maxActive: 10, maxActivePerRepo: 1, maxOpen: 10_000 };
   db.transaction(() => { for (let i = 1; i <= 5000; i++) Q.enqueue(db, { kind: "start", ref: `acme/big#${i}`, repo: "acme/big" }, { now: at(i), limits: lim }); })();
@@ -344,11 +489,11 @@ await leg("Q10 cost at 5000 queued and 5000 finished items: lease in a saturated
   t = performance.now(); const byKey = Q.listItems(db, { kind: "trigger.job", dedupe_key: "trigger:j4321", limit: 1 }); const keyMs = performance.now() - t;
   eq(byKey.body.total, 1, "dedupe key lookup among finished rows");
   eq([p.body.items.length, p.body.total], [200, 4999], "list page");
-  const plan = (sql: string) => JSON.stringify(db.query(`explain query plan ${sql}`).all());
+  const plan = plans(db, "queue_items");
   ok(/queue_items_pick/.test(plan("select * from queue_items where state = 'queued' and kind in ('start') and (repo is null or repo not in ('acme/big')) order by priority desc, created_at, rowid limit 1")), "pick uses queue_items_pick");
   ok(/queue_items_lease/.test(plan("select id from queue_items where state = 'leased' and lease_expires_at <= '2027'")), "sweep uses queue_items_lease");
   ok(/queue_items_finished/.test(plan("select id from queue_items where state in ('done', 'failed', 'cancelled') and finished_at < '2026' limit 100")), "retention delete uses queue_items_finished");
-  ok(/queue_items_dedupe/.test(plan("select count(*) n from queue_items where kind = 'trigger.job' and dedupe_key = 'k'")), "dedupe key lookup uses queue_items_dedupe");
+  ok(/queue_items_dedupe/.test(plan("select count(*) n from queue_items where kind = 'trigger.job' and dedupe_key = ?", "trigger:j4321")), "dedupe key lookup uses queue_items_dedupe");
   ok(leaseMs < 500 && listMs < 500 && enqMs < 500 && keyMs < 500, `too slow: lease ${leaseMs.toFixed(1)} ms, list ${listMs.toFixed(1)} ms, enqueue ${enqMs.toFixed(1)} ms, key ${keyMs.toFixed(1)} ms`);
   out.push(`COST 5000 queued + 5000 finished items: lease ${leaseMs.toFixed(1)} ms (worst case: 4999 capped rows passed over), list page ${listMs.toFixed(1)} ms, enqueue ${enqMs.toFixed(1)} ms (with the retention delete), GET /jobs dedupe lookup ${keyMs.toFixed(1)} ms`);
 });
@@ -707,25 +852,51 @@ await leg("C22 review 2 item 2: the checkout lock is taken over when empty or un
   const dir = join(T, "c22"), p = join(dir, "queue-work.lock"); mkdirSync(dir, { recursive: true });
   const { symlinkSync, utimesSync: ut, rmSync: rm } = await import("node:fs");
   const old = (sec: number) => { const t = new Date(Date.now() - sec * 1000); ut(p, t, t); };
-  const myStart = (await import(join(ROOT, "loki-ts/src/util/run_pid.ts"))).processStartTime(process.pid);
+  const { processStartTime } = await import(join(ROOT, "loki-ts/src/util/run_pid.ts"));
+  const myStart = processStartTime(process.pid, "UTC");
+  const ended = Bun.spawn([process.execPath, "-e", "process.exit(0)"], { stdout: "ignore", stderr: "ignore" });
+  eq(await ended.exited, 0, "the previous worker has exited");
   queueCmd.takeCheckoutLock(dir, "probe"); const host = JSON.parse(readFileSync(p, "utf8")).host as string; rm(p);
-  const cases: [string, () => void, boolean][] = [
+  const lock = (start: string | null) => writeFileSync(p, JSON.stringify({ pid: process.pid, start, zone: "UTC", host, id: "z" }));
+  const cases: [string, () => void, boolean, ((pid: number) => string | null)?][] = [
     ["empty, 10 s old", () => { writeFileSync(p, ""); old(10); }, true],
     ["empty, fresh", () => { writeFileSync(p, ""); }, false],
     ["not JSON, 10 s old", () => { writeFileSync(p, "garbage"); old(10); }, true],
     ["another host, 1 min old", () => { writeFileSync(p, JSON.stringify({ pid: 1, start: "x", host: "elsewhere/boot", id: "z" })); old(60); }, false],
     ["another host, 11 min old", () => { writeFileSync(p, JSON.stringify({ pid: 1, start: "x", host: "elsewhere/boot", id: "z" })); old(660); }, true],
-    ["this pid after a restart (start differs)", () => { writeFileSync(p, JSON.stringify({ pid: process.pid, start: "Mon Jan  1 00:00:00 2001", host, id: "z" })); }, true],
-    ["a live unrelated pid (reused: start differs)", () => { writeFileSync(p, JSON.stringify({ pid: process.ppid, start: "Mon Jan  1 00:00:00 2001", host, id: "z" })); }, true],
-    ["a dead pid", () => { writeFileSync(p, JSON.stringify({ pid: 999_999, start: "x", host, id: "z" })); }, true],
+    ["this pid after a restart (start differs)", () => { writeFileSync(p, JSON.stringify({ pid: process.pid, start: "Mon Jan  1 00:00:00 2001", zone: "UTC", host, id: "z" })); }, myStart !== null],
+    ["a live unrelated pid (reused: start differs)", () => { writeFileSync(p, JSON.stringify({ pid: process.ppid, start: "Mon Jan  1 00:00:00 2001", zone: "UTC", host, id: "z" })); }, processStartTime(process.ppid, "UTC") !== null],
+    ["known reuse even without system ps", () => lock("earlier"), true, () => "later"],
+    ["old local time is ambiguous", () => writeFileSync(p, JSON.stringify({ pid: process.pid, start: "earlier", host, id: "old" })), false, () => "later"],
+    ["restricted reader", () => { lock("earlier"); old(660); }, false, () => null],
+    ["restricted writer", () => lock(null), false, () => "later"],
+    ["both restricted", () => lock(null), false, () => null],
+    ["expired invalid pid", () => { writeFileSync(p, JSON.stringify({ pid: -1, host })); old(10); }, true],
+    ["a dead pid", () => { writeFileSync(p, JSON.stringify({ pid: ended.pid, start: "x", host, id: "z" })); }, true],
     ["a dangling symlink", () => { symlinkSync(join(dir, "nowhere"), p); }, true],
-    ["a live worker of this process", () => { writeFileSync(p, JSON.stringify({ pid: process.pid, start: myStart, host, id: "other" })); }, false],
+    ["a live worker of this process", () => { writeFileSync(p, JSON.stringify({ pid: process.pid, start: myStart, zone: "UTC", host, id: "other" })); }, false],
   ];
-  for (const [name, plant, taken] of cases) {
+  for (const [name, plant, taken, startOf] of cases) {
     rm(p, { force: true }); plant();
-    const r = queueCmd.takeCheckoutLock(dir, "me");
+    const original = taken ? null : readFileSync(p, "utf8");
+    const r = queueCmd.takeCheckoutLock(dir, "me", new Date(), startOf);
     eq(r === null, taken, `${name}: ${r}`);
     if (taken) eq(JSON.parse(readFileSync(p, "utf8")).id, "me", `${name}: ours now`);
+    else eq(readFileSync(p, "utf8"), original, "a refused takeover leaves the holder intact");
+  }
+  rm(p, { force: true });
+  const priorTZ = process.env.TZ;
+  try {
+    process.env.TZ = "America/Chicago";
+    eq(queueCmd.takeCheckoutLock(dir, "one"), null, "first worker takes the checkout");
+    const original = readFileSync(p, "utf8");
+    eq([JSON.parse(original).zone, JSON.parse(original).start], ["UTC", myStart], "lock clock");
+    process.env.TZ = "Asia/Kolkata";
+    ok(queueCmd.takeCheckoutLock(dir, "two") !== null, "time zone alone cannot prove reuse");
+    eq(readFileSync(p, "utf8"), original, "same owner's lock");
+  } finally {
+    if (priorTZ === undefined) delete process.env.TZ; else process.env.TZ = priorTZ;
+    queueCmd.dropCheckoutLock(dir, "one");
   }
   // a worker facing a fresh lock of another host waits and says who holds it; against an old empty lock it runs the item
   const a = mk({ queue: true }), co = checkout("c22w"), c = cli(a, co);
@@ -1057,9 +1228,9 @@ await leg("K10 cost at 5000 items: create and seal, the pump inside a lease, sta
   t = performance.now(); const st = K.campaignStatus(db, id); const stMs = performance.now() - t;
   t = performance.now(); const pg = K.campaignItems(db, id, { cursor: "4800", limit: 200 }); const pgMs = performance.now() - t;
   eq([st.body.total, pg.body.items.length], [5000, 200], "sizes");
-  const plan = (sql: string) => JSON.stringify(db.query(`explain query plan ${sql}`).all());
-  ok(/campaign_items_state/.test(plan("select * from campaign_items where campaign_id = 'x' and state = 'pending' order by seq limit 50")), "pending pick uses campaign_items_state");
-  ok(/campaign_items_queue/.test(plan("select campaign_id from campaign_items where queue_item_id = 'q' limit 1")), "finish hook uses campaign_items_queue");
+  const plan = plans(db, "campaign_items");
+  ok(/campaign_items_state/.test(plan("select * from campaign_items where campaign_id = ? and state = 'pending' order by seq limit 50", id)), "pending pick uses campaign_items_state");
+  ok(/campaign_items_queue/.test(plan("select campaign_id from campaign_items where queue_item_id = ? limit 1", l.body.item.id)), "finish hook uses campaign_items_queue");
   ok(leaseMs < 500 && finMs < 500 && stMs < 1000 && pgMs < 500, `too slow: lease ${leaseMs.toFixed(1)} finish ${finMs.toFixed(1)} status ${stMs.toFixed(1)} page ${pgMs.toFixed(1)}`);
   out.push(`COST campaign of 5000 items: create and seal in 25 batches ${createMs.toFixed(0)} ms, lease with the pump ${leaseMs.toFixed(1)} ms, finish with the pump ${finMs.toFixed(1)} ms, status ${stMs.toFixed(1)} ms, items page ${pgMs.toFixed(1)} ms`);
 });
@@ -1513,6 +1684,355 @@ await leg("F4c the settings routes are the owner's: declared machine, a halted H
   eq(((await call(a, "GET", "/v1/queue/settings", { tok: "own" })).body.settings as { reason: string }).reason, "stop now", "read back");
   a.close();
 });
+await leg("SCIM upgrade fences an unattributed lease and preserves known actors", async () => {
+  const { Database } = await import("bun:sqlite");
+  const { PgDatabase } = await import(join(CP, "db/pg.ts"));
+  const store = (globalThis as any).lokiTestStore;
+  const db = process.env.LOKI_TEST_PG ? new PgDatabase(store(join(T, "lease-upgrade"))) : new Database(":memory:");
+  try {
+    db.exec("create table actions (id integer, actor text, kind text, target text)");
+    db.exec(`create table queue_items (id text, state text, lease_token_sha256 text, lease_expires_at text,
+      leased_at text, lease_owner text, held_reason text, held_cause text, held_at text, updated_at text)`);
+    db.exec("insert into queue_items (id, state, lease_token_sha256, lease_owner) values ('old','leased','hash','pool'), ('known','leased','hash','pool')");
+    db.exec("insert into actions values (1,'user:ada@acme','queue.lease','known')");
+    const sql = readFileSync(join(ROOT, "packages/control-plane/drizzle/0057_lease_actor.sql"), "utf8");
+    if (db instanceof PgDatabase) db.migrate([{ sql, when: 1799334212205 }], []);
+    else for (const statement of sql.split("--> statement-breakpoint")) db.exec(statement);
+    eq(db.query("select id,state,lease_actor,lease_token_sha256,held_cause from queue_items order by id").all(), [
+      { id: "known", state: "leased", lease_actor: "user:ada@acme", lease_token_sha256: "hash", held_cause: null },
+      { id: "old", state: "queued", lease_actor: null, lease_token_sha256: null, held_cause: "unknown_act" },
+    ], "legacy lease recovery");
+    eq(Q.unhold(db, "old").body.code, "reconciliation_required", "no blind replay");
+  } finally { db.close(); }
+});
+
+await leg("Q84 automatic review skips missing exports, binds the signed order and closes a permanent void only once", async () => {
+  const { createHash, generateKeyPairSync, sign } = await import("node:crypto");
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const dir = join(T, "exported");
+  mkdirSync(dir, { mode: 0o700 });
+  const account = "orders", repo = "acme/api", amount_minor = 375, currency = "USD";
+  const key = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+  const settings = { LOKI_QUEUE_SETTLEMENT_ACCOUNT: account, LOKI_QUEUE_SETTLEMENT_PUBLIC_KEY: key,
+    LOKI_QUEUE_RECEIPTS_DIR: dir, LOKI_QUEUE_AUTO_RECONCILE: "1" };
+  const saved = Object.keys(settings).map(k => [k, process.env[k]] as const);
+  const a = mk({ queue: true, token: "own" }), db = a.db.$client;
+  const sha = (x: unknown) => createHash("sha256").update(JSON.stringify(x)).digest("hex");
+  const pin = sha([account, key]);
+  try {
+    Object.assign(process.env, settings);
+    const orders = Array.from({ length: 33 }, (_, i) => {
+      const operation = "order-void-" + i;
+      const item = Q.enqueue(db, { kind: "start", repo, ref: repo + "#" + (i + 1),
+        request: { provider_operation_id: operation, provider_payment: { amount_minor, currency } } }).body.item.id;
+      const lease = Q.lease(db, { owner: "adapter", kinds: ["payment"], can: ["provider_operation", "provider_payment_v1"],
+        repo, payment: { item, operation, amount_minor, currency, pin } }).body;
+      eq(lease.item?.id, item, "payment lease");
+      const release = Q.release(db, item, { lease_token: lease.lease_token, lease_epoch: lease.lease_epoch, payment_pin: pin });
+      eq(release.body.dispatch_reserved, true, "reserved once before submission");
+      return { account, item, repo, operation, amount_minor, currency };
+    }).sort((a,b) => a.item < b.item ? -1 : 1);
+    const state = (n: number) => db.query("select state from queue_items where id = ?").get(orders[n]!.item).state;
+    const write = (n: number, value: unknown) => writeFileSync(join(dir, sha([repo, orders[n]!.operation]) + ".json"),
+      JSON.stringify(value), { mode: 0o600 });
+    const proof = (n: number, receipt: string, amount = amount_minor) => {
+      const order = orders[n]!, time = new Date().toISOString();
+      const message = JSON.stringify(["loki.queue.permanent_void.v1", account, order.item, repo, order.operation, amount,
+        currency, "permanently_voided", receipt, time, time, "never_settled", true, "delayed_execution_blocked", true]);
+      return { ...order, amount_minor: amount, receipt, status: "permanently_voided", never_settled: true,
+        delayed_execution_blocked: true, observed_at: time, voided_at: time, signature: sign(null, Buffer.from(message), privateKey).toString("hex") };
+    };
+    write(0, { repo, operation: orders[0]!.operation, status: "settled", receipt: "unsigned" });
+    write(1, proof(1, "other-order", 376));
+    write(2, { ...proof(2, "temporary"), delayed_execution_blocked: false });
+    write(3, { ...proof(3, "altered"), receipt: "modified" });
+    write(32, proof(32, "void-id"));
+    const tick = Q.paymentReconciler(db);
+    process.env.LOKI_QUEUE_SETTLEMENT_ACCOUNT = "rotated";
+    await tick();
+    eq(state(32), "queued", "account rotation blocks recovery");
+    process.env.LOKI_QUEUE_SETTLEMENT_ACCOUNT = account;
+    const interrupted = tick();
+    process.env.LOKI_QUEUE_AUTO_RECONCILE = "0";
+    await interrupted;
+    eq(actions(db).filter(x => x.kind === "queue.reconcile").length, 0, "revoking the switch stops the pass");
+    process.env.LOKI_QUEUE_AUTO_RECONCILE = "1";
+    await Promise.all([tick(), tick()]);
+    eq(state(32), "cancelled", "valid void past 32 missing or invalid proofs");
+    write(0, proof(0, "void-id"));
+    write(1, proof(1, "another-void"));
+    await Promise.all([Q.paymentReconciler(db)(), Q.paymentReconciler(db)()]);
+    eq([state(0), state(1), state(2), state(3)], ["queued", "cancelled", "queued", "queued"], "receipt reservation survives other passes");
+    eq(actions(db).filter(x => x.kind === "queue.reconcile").length, 2, "one close per proof across readers");
+    eq(Q.unhold(db, orders[0]!.item).status, 409, "unconfirmed order cannot be resubmitted");
+  } finally {
+    a.close();
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+await leg("Q83 owner reconciliation reads a private provider export and never accepts a submitted receipt", async () => {
+  const a = mk({ queue: true, token: "own" });
+  const dir = join(T, "receipts"), old = process.env.LOKI_QUEUE_RECEIPTS_DIR;
+  mkdirSync(dir, { mode: 0o700 });
+  process.env.LOKI_QUEUE_RECEIPTS_DIR = dir;
+  try {
+    const db = a.db.$client, repo = "acme/api", operation = "order-7";
+    const { id } = add(db, repo + "#7", { request: { provider_operation_id: operation } }).body.item;
+    const lease = Q.lease(db, { owner: "worker", can: ["provider_operation"] }, { now: at(1) }).body;
+    Q.release(db, id, lease, { now: at(2) });
+    const check = (body: unknown, tok = "own") => call(a, "POST", "/v1/queue/items/" + id + "/unhold", { tok, body });
+    eq((await check({ reconcile: true, receipt: "forged" })).status, 403, "reject submitted receipt");
+    eq((await check({ reconcile: true })).status, 409, "missing provider export");
+    const { createHash } = await import("node:crypto");
+    const path = join(dir, createHash("sha256").update(JSON.stringify([repo, operation])).digest("hex") + ".json");
+    const row = { status: "settled", repo, operation, receipt: "receipt-7" };
+    writeFileSync(path, JSON.stringify({ ...row, repo: "acme/other" }), { mode: 0o600 });
+    eq((await check({ reconcile: true })).status, 409, "wrong repository");
+    writeFileSync(path, JSON.stringify(row));
+    eq((await check({ reconcile: true }, "wrong")).status, 401, "owner token required");
+    eq((await check({ reconcile: true })).body.item.state, "done", "settled");
+    eq((await check({ reconcile: true })).status, 409, "no second close");
+  } finally {
+    if (old === undefined) delete process.env.LOKI_QUEUE_RECEIPTS_DIR;
+    else process.env.LOKI_QUEUE_RECEIPTS_DIR = old;
+    a.close();
+  }
+});
+
+await leg("Q83 payment socket loses its reply after one durable charge, restart cannot replay", async () => {
+  const { createHash, generateKeyPairSync, sign } = await import("node:crypto");
+  const { createServer } = await import("node:http");
+  const { chmodSync, fsyncSync, closeSync, openSync, realpathSync } = await import("node:fs");
+  const dir = join(realpathSync(T), "pay");
+  mkdirSync(dir, { mode: 0o700 });
+  const socket = join(dir, "s"), ledger = join(dir, "ledger"), approval = join(dir, "approval.json");
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const public_key = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+  const account = "fixture", repo = "acme/api", operation = "order-socket";
+  const payment = { amount_minor: 125, currency: "USD" };
+  const settings = { LOKI_QUEUE_SETTLEMENT_ACCOUNT: account, LOKI_QUEUE_SETTLEMENT_PUBLIC_KEY: public_key,
+    LOKI_QUEUE_RECEIPTS_DIR: dir, LOKI_QUEUE_AUTO_RECONCILE: "0" };
+  const saved = Object.entries(settings).map(([key]) => [key, process.env[key]] as const);
+  const open = () => createApp({ dbPath: join(dir, "control.db"), repoDir: dir, answerDir: join(dir, "answers"),
+    loopbackOnly: true, queue: true, token: "own" });
+  let app: ReturnType<typeof open> | undefined;
+  const adapter = createServer((req) => {
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", chunk => { body += chunk; });
+    req.on("end", () => {
+      const fd = openSync(ledger, "a", 0o600);
+      try {
+        writeFileSync(fd, JSON.stringify({ method: req.method, path: req.url, key: req.headers["idempotency-key"],
+          order: JSON.parse(body), settled_at: new Date().toISOString() }) + "\n");
+        fsyncSync(fd);
+      } finally { closeSync(fd); }
+      req.socket.destroy();
+    });
+  });
+  try {
+    Object.assign(process.env, settings);
+    app = open();
+    const item = Q.enqueue(app.db.$client, { kind: "start", repo, ref: repo + "#81",
+      request: { provider_operation_id: operation, provider_payment: payment } }).body.item.id;
+    const order = { account, item, repo, operation, ...payment };
+    await new Promise<void>((resolve, reject) => {
+      adapter.once("error", reject);
+      adapter.listen(socket, resolve);
+    });
+    chmodSync(socket, 0o600);
+    writeFileSync(approval, JSON.stringify({ ...order, public_key, socket, hub: "http://127.0.0.1:9",
+      expires_at: new Date(Date.now() + 60_000).toISOString() }), { mode: 0o600 });
+    const run = () => {
+      const worker = cli(app!, dir, { LOKI_CONTROL_TOKEN: "own" });
+      return worker.run(["work", "--once", "--payment", approval]).then(rc => ({ rc, error: worker.errs.join("") }));
+    };
+    const first = await run();
+    ok(first.rc === 1 && first.error.includes("submission unconfirmed"), first.error);
+    app.close();
+    app = undefined;
+    app = open();
+    const replay = await run();
+    ok(replay.rc === 1 && replay.error.includes("No eligible payment lease"), replay.error);
+    const entries = readFileSync(ledger, "utf8").trim().split("\n");
+    eq(entries.length, 1, "one durable provider charge");
+    const charge = JSON.parse(entries[0]!);
+    eq([charge.method, charge.path, charge.key, charge.order], ["POST", "/v1/payments", operation, order], "exact order");
+    const reconcile = () => call(app!, "POST", "/v1/queue/items/" + item + "/unhold", { tok: "own", body: { reconcile: true } });
+    eq((await reconcile()).status, 409, "no independent proof yet");
+    const receipt = "socket-receipt", observed_at = new Date().toISOString();
+    const message = JSON.stringify(["loki.queue.settlement.v1", account, item, repo, operation,
+      payment.amount_minor, payment.currency, "settled", receipt, charge.settled_at, observed_at]);
+    const signature = sign(null, Buffer.from(message), privateKey).toString("hex");
+    const name = createHash("sha256").update(JSON.stringify([repo, operation])).digest("hex");
+    writeFileSync(join(dir, name + ".json"), JSON.stringify({ ...charge.order, status: "settled", receipt,
+      settled_at: charge.settled_at, observed_at, signature }), { mode: 0o600 });
+    const status = () => app!.db.$client.query("select state, attempts from queue_items where id = ?").get(item);
+    await Q.paymentReconciler(app.db.$client)();
+    eq(status(), { state: "queued", attempts: 1 }, "automatic settlement disabled by default");
+    app.close();
+    process.env.LOKI_QUEUE_AUTO_RECONCILE = "1";
+    app = open();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    eq(status(), { state: "done", attempts: 1 }, "startup closes from signed evidence without another worker");
+    const audit = app.db.$client.query("select detail from actions where target = ? and kind = 'queue.reconcile'").all(item);
+    eq(audit.map((row: any) => JSON.parse(row.detail).automatic), [true], "one automatic close recorded");
+    eq((await reconcile()).status, 409, "no second close");
+    eq(readFileSync(ledger, "utf8").trim().split("\n"), entries, "recovery never contacts the adapter");
+  } finally {
+    if (adapter.listening) await new Promise<void>(resolve => adapter.close(() => resolve()));
+    app?.close();
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+await leg("SCIM deactivation cancels pending work and fences only the affected leases", () => {
+  const a = mk({ queue: true, tenancy: true, token: "own" }), db = a.db.$client, orgId = "acme";
+  ten.createOrg(a.db, { id: orgId });
+  ten.addProjectRepos(a.db, { orgId, repos: ["acme/api", "acme/web"] });
+  for (const userId of ["ada", "bea"]) people.putPerson(a.db, orgId, { userId, active: true });
+  const take = (repo: string, by: string) => {
+    const id = add(db, repo + "#1", { request: { by } }).body.item.id;
+    const l = Q.lease(db, { owner: "pool", repo }, { limits: LIM });
+    return { id, lease_token: l.body.lease_token };
+  };
+  const ada = take("acme/api", "ada"), bea = take("acme/web", "bea");
+  const pending = add(db, "acme/api#2", { request: { by: "ada" } }).body.item.id;
+  people.putPerson(a.db, orgId, { userId: "ada", active: false });
+  eq(Q.heartbeat(db, ada.id, ada).body.code, "lease_lost", "heartbeat fenced");
+  eq(Q.finish(db, ada.id, "complete", ada).body.code, "lease_lost", "result fenced");
+  eq(Q.heartbeat(db, bea.id, bea).status, 200, "same pool continues");
+  eq(Q.finish(db, bea.id, "complete", bea).status, 200, "other result accepted");
+  eq(db.query("select state from queue_items where id = ?").get(pending), { state: "cancelled" }, "pending stopped");
+  eq(db.query("select kind from actions where target = ? order by id").all(ada.id),
+    ["queue.enqueue", "queue.lease", "queue.cancel"].map(kind => ({ kind })), "audit retained");
+  eq(add(db, "acme/api#3", { request: { by: "ada" } }).status, 403, "no new work");
+  a.close();
+});
+
+await leg("SCIM removal fences a user lease across two Hubs after the lease audit expires", () => {
+  const dir = join(T, "offboard-shared");
+  mkdirSync(dir, { recursive: true });
+  const launch = () => createApp({ dbPath: join(dir, "control.db"), repoDir: dir, answerDir: join(dir, "answers"),
+    loopbackOnly: true, queue: true, tenancy: true, token: "own" });
+  const a = launch(), b = launch();
+  try {
+    const db = a.db.$client, orgId = "acme";
+    ten.createOrg(a.db, { id: orgId });
+    ten.addProjectRepos(a.db, { orgId, repos: ["acme/api"] });
+    for (const userId of ["ada", "bea"]) people.putPerson(a.db, orgId, { userId, active: true });
+    const { actorStore } = require(join(CP, "server/actor.ts"));
+    const actor = { kind: "user", orgId, userId: "ada", label: "user:ada@acme", repos: ["acme/api"] };
+    const own = add(db, "acme/api#1", { request: { by: "bea" } }).body.item;
+    const other = add(db, "acme/api#2", { request: { by: "bea" } }).body.item;
+    const narrow = { ...actor, repos: ["acme/other"] };
+    eq(actorStore.run(narrow, () => Q.lease(db, { owner: "pool" }, { org: orgId })).status, 403, "repository outside scope");
+    const first = actorStore.run(actor, () => Q.lease(db, { owner: "pool" }, { org: orgId, limits: LIM })).body;
+    eq(actorStore.run(narrow, () => Q.heartbeat(db, own.id, first)).status, 404, "restricted heartbeat");
+    const second = Q.lease(db, { owner: actor.label }, { org: orgId, limits: LIM }).body;
+    eq([first.item.id, second.item.id], [own.id, other.id], "two leases");
+    eq(db.query("select lease_actor from queue_items where id = ?").get(own.id), { lease_actor: actor.label }, "actor persisted");
+    db.query("delete from actions where target = ? and kind = 'queue.lease'").run(own.id);
+    eq(people.removePerson(b.db, orgId, "ada"), true, "removed on other Hub");
+    eq(Q.heartbeat(db, own.id, first).body.code, "lease_lost", "lost heartbeat");
+    eq(Q.finish(db, own.id, "complete", first).body.code, "lease_lost", "late completion");
+    eq(Q.heartbeat(db, other.id, second).status, 200, "worker name is not identity");
+    eq(actorStore.run(actor, () => add(db, "acme/api#3")).status, 403, "stale authenticated enqueue");
+    eq(actorStore.run(actor, () => Q.lease(db, { owner: "pool" }, { org: orgId })).status, 403, "stale authenticated lease");
+    eq(db.query("select kind from actions where target = ? order by id").all(own.id),
+      [{ kind: "queue.enqueue" }, { kind: "queue.cancel" }], "audit survives removal");
+  } finally { b.close(); a.close(); }
+});
+
+await leg("regional placement binds worker enrollment to authenticated tokens and keeps jobs waiting on pool loss", async () => {
+  const a = mk({ queue: true, tenancy: true, token: "own" });
+  try {
+    const org = "acme", db = a.db.$client;
+    ten.createOrg(a.db, { id: org });
+    ten.addProjectRepos(a.db, { orgId: org, repos: ["acme/orders", "acme/store"] });
+    const worker = (name: string) => ten.createToken(a.db, { orgId: org, name, role: "worker" });
+    const east = worker("east"), west = worker("west"), peer = worker("peer");
+    const regions = [{ region: "east", workers: [east.id, peer.id], repos: ["acme/orders"] },
+      { region: "west", workers: [west.id], repos: ["acme/store"] }];
+    const settings = (value: unknown) => call(a, "POST", "/v1/queue/settings", { tok: "own", body: { org, regions: value } });
+    eq((await settings([regions[0], { ...regions[1], workers: [east.id] }])).status, 400, "duplicate enrollment");
+    eq((await settings(regions)).status, 200, "owner enrolls workers");
+    const many = Array.from({ length: 80 }, (_, i) => "acme/customer-orders-region-" + i);
+    ten.addProjectRepos(a.db, { orgId: org, repos: many });
+    eq((await settings([{ ...regions[0], repos: many }])).status, 400, "cannot truncate placement in the audit store");
+    eq(Q.queueSettings(db, org).regions, regions, "oversized policy preserves earlier enrollment");
+    eq(add(db, "acme/orders#1", { request: { region_org: "acme" } }).status, 403, "the tenant pin belongs to the Hub");
+    eq(add(db, "acme/orders#1", { request: { region: "west" } }).status, 403, "wrong placement");
+    const item = add(db, "acme/orders#1").body.item;
+    eq(item.request.region, "east", "region pinned by Hub");
+    const stats = async (tok: string) => (await call(a, "GET", "/v1/queue/stats", { tok })).body.workers_wanted;
+    const lease = async (tok: string) => (await call(a, "POST", "/v1/queue/lease", { tok, body: { owner: "east", region: "east" } })).body;
+    eq([await stats(east.token), await stats(west.token), await stats("own")], [1, 0, 0], "regional autoscaling");
+    eq((await settings([{ ...regions[0], region: "north" }, regions[1]])).status, 409, "existing work prevents reassignment");
+    eq((await settings([regions[1]])).status, 409, "queued work prevents policy deletion");
+    eq((await lease(west.token)).item, null, "worker cannot choose a different region");
+    eq((await lease("own")).item, null, "owner cannot bypass placement");
+    const first = await lease(east.token);
+    eq(first.item.id, item.id, "approved worker");
+    const heartbeat = (tok: string) => call(a, "POST", "/v1/queue/items/" + item.id + "/heartbeat", { tok, body: { lease_token: first.lease_token } });
+    eq((await settings([])).status, 409, "leased work prevents policy deletion");
+    eq((await heartbeat(west.token)).status, 409, "foreign heartbeat");
+    eq((await heartbeat(peer.token)).status, 409, "a different worker in the same pool cannot renew the lease");
+    eq((await heartbeat("own")).status, 409, "an owner cannot use a worker lease");
+    db.query("update queue_items set request = ? where id = ?").run("{}", item.id);
+    eq((await heartbeat(east.token)).status, 409, "an unpinned legacy lease cannot renew on a restricted repository");
+    eq([await stats("own"), await stats(east.token)], [0, 0], "legacy work cannot increase autoscaler demand");
+    db.query("update queue_items set request = ? where id = ?").run(JSON.stringify(item.request), item.id);
+    eq((await heartbeat(east.token)).status, 200, "current enrollment");
+    eq((await settings([{ ...regions[0], workers: [] }, regions[1]])).status, 200, "pool removed");
+    eq((await heartbeat(east.token)).status, 409, "revoked enrollment");
+    db.query("update queue_items set lease_expires_at = ? where id = ?").run("2020-01-01", item.id);
+    eq((await lease(west.token)).item, null, "no cross-region failover");
+    db.query("update queue_items set request = ? where id = ?").run("{}", item.id);
+    eq((await lease("own")).item, null, "no unpinned lease for owner");
+    eq((await lease(peer.token)).item, null, "no unpinned lease for previously enrolled worker");
+    db.query("update queue_items set request = ? where id = ?").run(JSON.stringify(item.request), item.id);
+    eq([await stats(west.token), await stats(east.token)], [0, 0], "no eligible worker");
+    eq(db.query("select state from queue_items where id = ?").get(item.id), { state: "queued" }, "waiting");
+    eq((await settings(regions)).status, 200, "restore approved pool");
+    const other = item;
+    const assigned = await lease(east.token);
+    const finish = { operation_id: "finish-regional-001", lease_token: assigned.lease_token, lease_epoch: assigned.lease_epoch };
+    const complete = () => call(a, "POST", "/v1/queue/items/" + other.id + "/complete", { tok: east.token, body: finish });
+    eq((await complete()).status, 200, "regional completion");
+    eq((await complete()).body.replayed, true, "current worker confirms completion");
+    eq((await settings([{ ...regions[0], workers: [peer.id] }, regions[1]])).status, 200, "remove worker from pool");
+    eq((await complete()).status, 409, "removed worker cannot read receipt");
+    eq((await settings(regions)).status, 200, "restore pool");
+    const pending = add(db, "acme/orders#3").body.item;
+    const next = await lease(east.token);
+    eq(next.item.id, pending.id, "approved failover");
+    db.query("update api_tokens set revoked_at = ? where id = ?").run(new Date().toISOString(), east.id);
+    const { actorStore } = await import(join(CP, "server/actor.ts"));
+    const stale = { kind: "service", orgId: org, role: "worker", tokenId: east.id, repos: null, label: "service:east@acme" };
+    eq(actorStore.run(stale, () => Q.finish(db, other.id, "complete", finish)).status, 409, "revocation between auth and replay");
+    eq(actorStore.run(stale, () => Q.heartbeat(db, pending.id, next)).status, 409, "revocation between auth and renewal");
+    ten.createOrg(a.db, { id: "beta" });
+    const beta = ten.createToken(a.db, { orgId: "beta", name: "east", role: "worker" });
+    db.query("delete from project_repos where repo = ?").run("acme/orders");
+    eq(await stats(peer.token), 0, "stale tenant stamp does not count toward demand");
+    ten.addProjectRepos(a.db, { orgId: "beta", repos: ["acme/orders"] });
+    eq(Q.setQueueSettings(db, { org: "beta", regions: [{ region: "east", repos: ["acme/orders"], workers: [beta.id] }] }).status, 200, "new tenant with same region");
+    db.query("update queue_items set lease_expires_at = ? where id = ?").run("2020-01-01", pending.id);
+    eq((await lease(beta.token)).item, null, "restamping cannot transfer a regional job");
+    eq(await stats(beta.token), 0, "restamped item contributes no demand");
+    const fresh = add(db, "acme/orders#2").body.item;
+    eq((await lease(beta.token)).item.id, fresh.id, "only newly approved work reaches the new tenant");
+  } finally { a.close(); }
+});
+
 await leg("F4d worker token (#828): role worker holds only queue:work and queue:stats; it leases and completes its organisation's items, never another's, and cannot enqueue, cancel or change settings; an admin token gains nothing", async () => {
   eq(ten.ROLE_SCOPES.worker, ["queue:work", "queue:stats"], "the worker role");
   for (const r of ["owner", "admin", "member", "viewer"]) ok(!(ten.ROLE_SCOPES[r] as string[]).some((s) => s.startsWith("queue:")), `${r} holds no queue scope`);
@@ -1529,15 +2049,20 @@ await leg("F4d worker token (#828): role worker holds only queue:work and queue:
   eq((await call(a, "POST", "/v1/queue/items", { tok: "own", body: { kind: "start", ref: "beta/web#1", repo: "beta/web" } })).status, 201, "beta item");
   eq((await call(a, "POST", "/v1/queue/lease", { tok: w.token, body: { owner: "pool-1" } })).body.item, null, "another organisation's item is not leased");
   eq((await call(a, "POST", "/v1/queue/items", { tok: "own", body: { kind: "start", ref: "acme/api#1", repo: "acme/api" } })).status, 201, "acme item");
+  const depth = async () => (await call(a, "GET", "/v1/queue/stats", { tok: w.token })).body;
+  eq(await depth(), { queued: 1, leased: 0, workers_wanted: 1, halted: false }, "only the pool's organisation contributes to demand");
+  eq((await call(a, "GET", "/v1/queue/stats", { tok: "own" })).body.workers_wanted, 2, "the owner sees both queues");
+  eq((Q.queueStats(a.db.$client, undefined, { org: "acme", repos: [] }).body.states as Record<string, number>).queued, 0, "an empty repository allowlist counts nothing");
   const l = await call(a, "POST", "/v1/queue/lease", { tok: w.token, body: { owner: "pool-1" } });
   const item = l.body.item as { id: string; repo: string };
+  eq(await depth(), { queued: 0, leased: 1, workers_wanted: 1, halted: false }, "the pool keeps its own running worker");
   eq(item?.repo, "acme/api", "its own organisation's item");
   eq((await call(a, "POST", `/v1/queue/items/${item.id}/heartbeat`, { tok: w.token, body: { lease_token: l.body.lease_token } })).status, 200, "heartbeat");
   eq(((await call(a, "POST", `/v1/queue/items/${item.id}/complete`, { tok: w.token, body: { lease_token: l.body.lease_token, result: { rc: 0 } } })).body.item as { state: string }).state, "done", "complete");
   const st = await call(a, "GET", "/v1/queue/stats", { tok: w.token });
-  eq([st.status, st.body], [200, { queued: 1, leased: 0, workers_wanted: 1, halted: false }], "depth only for a scoped token");
+  eq([st.status, st.body], [200, { queued: 0, leased: 0, workers_wanted: 0, halted: false }], "other organisations cannot keep this pool awake");
   await call(a, "POST", "/v1/queue/lease", { tok: "own", body: { owner: "pool-2" } });
-  eq([(await call(a, "GET", "/v1/queue/stats", { tok: w.token })).body.workers_wanted, (await call(a, "GET", "/v1/queue/stats", { tok: "own" })).body.workers_wanted], [1, 1], "#793 a leased item still wants its worker, and both tokens read the same figure");
+  eq([(await call(a, "GET", "/v1/queue/stats", { tok: w.token })).body.workers_wanted, (await call(a, "GET", "/v1/queue/stats", { tok: "own" })).body.workers_wanted], [0, 1], "#793 only the owner counts the other organisation’s active lease");
   ok("runners" in (await call(a, "GET", "/v1/queue/stats", { tok: "own" })).body, "the owner gets the full body");
   for (const [m, p, body] of [["POST", "/v1/queue/items", { kind: "start", ref: "acme/api#2", repo: "acme/api" }], ["POST", "/v1/queue/settings", { halt: true }], ["GET", "/v1/queue/settings", undefined], ["POST", `/v1/queue/items/${item.id}/cancel`, {}], ["GET", "/v1/queue/items", undefined]] as [string, string, unknown][])
     eq((await call(a, m, p, { tok: w.token, body })).status, 403, `worker refused on ${m} ${p}`);

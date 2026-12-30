@@ -6,7 +6,7 @@
 // else reviewed is judged: one the check would have failed is then a wrong hold, unless a later pull request reverted it. A merge without such a review
 // is counted and not judged. History cannot show the other error, a wrong change labelled VERIFIED: nobody planted one. So no number for that is ever printed.
 
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { LABEL_DEFINITION_VERSION } from "../engine10/types.ts";
@@ -14,7 +14,7 @@ import { originRepo } from "../integrations/delivery.ts";
 import { SAFE_BUN_FLAGS } from "../runner/worker_proc.ts";
 import { UNSAFE_TERMINAL_CHARS_RE } from "../util/redact.ts";
 import { byOthers } from "../util/pr_lessons.ts";
-import { ghText, parsePrRef, type PrRef, type VerifyPrResult } from "./verify_pr.ts";
+import { ghText, parsePrRef, prRoute, type PrRef, type VerifyPrResult, type VprKind } from "./verify_pr.ts";
 
 /** The time one pull request takes: the mean of R1 (#870, 40 public pull requests, 2026-12-25, 13.92.1; median 107 seconds, longest stopped at 5400). The mean, because
  *  it is multiplied into a total and a few long ones hold most of the time. A repository that has been replayed before uses its own mean instead. */
@@ -28,6 +28,8 @@ export interface HistoryJob { schema: "loki.verify-pr-history/1"; repo: string; 
 export type HistoryLabel = "VERIFIED" | "TESTED" | "NOT PROVEN" | "FAILED" | "BLOCKED";
 export interface HistoryRow { number: number; label: HistoryLabel; no_proof: boolean; reason: string; seconds: number; label_definition_version: number; result: VerifyPrResult }
 export interface HistorySummary {
+  pending: number;
+  by_runner: { runner: VprKind | "unknown"; attempted: number; blocked: number; no_proof: number; by_basis: Record<string, number> }[];
   repo: string; asked: number; not_judged: { count: number; prs: number[] }; judged: number; blocked: number; reverted: number; counts: Record<HistoryLabel, number>;
   wrong_holds: { count: number; of: number; prs: number[] }; not_proven: { count: number; of: number; nothing_to_run: number };
 }
@@ -37,7 +39,7 @@ const writeWhole = (file: string, text: string): void => { writeFileSync(`${file
 const readJson = <T>(file: string): T | null => { try { return JSON.parse(readFileSync(file, "utf8")) as T; } catch { return null; } };
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const words = (seconds: number): string => (seconds < 90 ? `${Math.round(seconds)} seconds` : seconds < 5400 ? `${Math.round(seconds / 60)} minutes` : `${(seconds / 3600).toFixed(1)} hours`);
-const share = (n: number, of: number): string => (of === 0 ? "none to count" : `${n} of ${of} (${((100 * n) / of).toFixed(0)}%)`);
+const share = (n: number, of: number): string => (of === 0 ? "unknown (no eligible examples)" : `${n} of ${of} (${((100 * n) / of).toFixed(0)}%)`);
 
 export const historyDir = (cwd: string, repo: string): string => join(cwd, ".loki", "verify-pr", "history", repo.replace("/", "__").toLowerCase());
 
@@ -68,7 +70,13 @@ export function pickMerged(list: readonly MergedPr[], n: number, repo: string): 
   return { prs, reverted: prs.filter((p) => undone.has(p)), not_judged: window.filter((p) => !isReviewed(p)).map((p) => p.number) };
 }
 
-export const labelOfResult = (r: VerifyPrResult): HistoryLabel => (r.blocked ? "BLOCKED" : r.failed ? "FAILED" : r.verdict);
+function historyLabel(r: VerifyPrResult, outcome: ReturnType<typeof prRoute>["outcome"]): HistoryLabel {
+  if (outcome === "blocked" || outcome === "stalled") return "BLOCKED";
+  return r.failed ? "FAILED" : r.verdict;
+}
+
+export const labelOfResult = (r: VerifyPrResult): HistoryLabel => historyLabel(r, prRoute(r).outcome);
+const rowLabel = (r: HistoryRow): HistoryLabel => r.result ? labelOfResult(r.result) : r.label;
 
 function rowsOf(dir: string, prs: readonly number[]): HistoryRow[] {
   return prs.flatMap((n) => readJson<HistoryRow>(join(dir, `pr-${n}.json`)) ?? []);
@@ -77,12 +85,32 @@ function rowsOf(dir: string, prs: readonly number[]): HistoryRow[] {
 /** Only what history can show: how many reviewed, merged pull requests the check would have failed, and how many it could not prove. */
 export function summarize(repo: string, asked: number, reverted: readonly number[], rows: readonly HistoryRow[], notJudged: readonly number[] = []): HistorySummary {
   const counts: Record<HistoryLabel, number> = { VERIFIED: 0, TESTED: 0, "NOT PROVEN": 0, FAILED: 0, BLOCKED: 0 };
-  for (const r of rows) counts[r.label]++;
-  const judged = rows.filter((r) => r.label !== "BLOCKED");
+  const byRunner = new Map<string, HistorySummary["by_runner"][number]>();
+  const judged: HistoryRow[] = [];
+  for (const r of rows) {
+    const route = r.result ? prRoute(r.result) : undefined;
+    const label = route ? historyLabel(r.result, route.outcome) : r.label;
+    counts[label]++;
+    // Old records and jobs blocked before image selection have no observed runner.
+    const observed = r.result?.runner;
+    const runner = observed === "node" || observed === "python" || observed === "go" ? observed : "unknown";
+    const basis = route?.basis ?? "unknown";
+    let group = byRunner.get(runner);
+    if (!group) {
+      group = { runner, attempted: 0, blocked: 0, no_proof: 0, by_basis: {} };
+      byRunner.set(runner, group);
+    }
+    group.attempted++;
+    if (label === "BLOCKED") group.blocked++;
+    else judged.push({ ...r, label });
+    if (r.no_proof) group.no_proof++;
+    group.by_basis[basis] = (group.by_basis[basis] ?? 0) + 1;
+  }
   const kept = judged.filter((r) => !reverted.includes(r.number));
   const wrong = kept.filter((r) => r.label === "FAILED");
   const open = judged.filter((r) => r.label === "NOT PROVEN");
   return {
+    pending: Math.max(0, asked - rows.length - notJudged.length), by_runner: [...byRunner.values()],
     repo, asked, not_judged: { count: notJudged.length, prs: [...notJudged] }, judged: judged.length, blocked: counts.BLOCKED, reverted: judged.length - kept.length, counts,
     wrong_holds: { count: wrong.length, of: kept.length, prs: wrong.map((r) => r.number) },
     not_proven: { count: open.length, of: judged.length, nothing_to_run: open.filter((r) => r.no_proof).length },
@@ -92,7 +120,9 @@ export function summarize(repo: string, asked: number, reverted: readonly number
 export function summaryLines(s: HistorySummary, running: boolean): string[] {
   const done = s.judged + s.blocked + s.not_judged.count;
   return [
-    `${s.repo}: ${done} of ${s.asked} merged pull requests replayed${running ? ", still running" : ""}`,
+    `${s.repo}: ${done} of ${s.asked} merged pull requests accounted for${running ? ", still running" : ""}`,
+    ...(s.pending ? [`  Awaiting a result for ${s.pending}.`] : []),
+    ...s.by_runner.map(r => `  ${r.runner}: ${r.attempted} attempted, ${r.blocked} blocked, ${r.no_proof} without runnable proof. ${Object.entries(r.by_basis).map(([k, v]) => k.replace(/_/g, " ") + " " + v).join(", ")}.`),
     ...(s.not_judged.count ? [`  ${s.judged} judged, ${s.not_judged.count} merged without review, not judged.`] : []),
     `  Labels: ${(["VERIFIED", "TESTED", "NOT PROVEN", "FAILED"] as const).map((l) => `${l} ${s.counts[l]}`).join(", ")}`,
     `  Wrong holds: ${share(s.wrong_holds.count, s.wrong_holds.of)}${s.wrong_holds.prs.length ? `: ${s.wrong_holds.prs.map((n) => `#${n}`).join(", ")}` : ""}.${s.wrong_holds.count ? " Somebody else reviewed these, they merged, nobody reverted them, and the check would have failed them." : ""}`,
@@ -109,7 +139,7 @@ export async function replay(dir: string, job: HistoryJob, judge: (ref: PrRef) =
   for (const n of job.prs) {
     const file = join(dir, `pr-${n}.json`);
     const had = readJson<HistoryRow>(file);
-    if (had && had.label !== "BLOCKED" && had.label_definition_version === LABEL_DEFINITION_VERSION) continue;
+    if (had && rowLabel(had) !== "BLOCKED" && had.label_definition_version === LABEL_DEFINITION_VERSION) continue;
     const t0 = now();
     const result = await judge({ repo: job.repo, number: n, ...(job.host ? { host: job.host } : {}) });
     const row: HistoryRow = { number: n, label: labelOfResult(result), no_proof: result.noProof === true, reason: result.reasons[0] ?? "", seconds: Math.round((now() - t0) / 100) / 10, label_definition_version: LABEL_DEFINITION_VERSION, result };
@@ -125,16 +155,83 @@ export async function replay(dir: string, job: HistoryJob, judge: (ref: PrRef) =
 /** Seconds a pull request takes here: the mean of the ones replayed before in this repository, else SECONDS_PER_PR. */
 export function secondsPerPr(dir: string): { seconds: number; basis: string } {
   const old = readJson<HistoryJob>(join(dir, "job.json"));
-  const times = old ? rowsOf(dir, old.prs).filter((r) => r.label !== "BLOCKED").map((r) => r.seconds) : [];
+  const times = old ? rowsOf(dir, old.prs).filter((r) => rowLabel(r) !== "BLOCKED").map((r) => r.seconds) : [];
   if (times.length < 3) return SECONDS_PER_PR;
   return { seconds: Math.max(1, times.reduce((a, b) => a + b, 0) / times.length), basis: `the mean of the ${times.length} pull requests of this repository replayed before; single ones took from ${words(Math.min(...times))} to ${words(Math.max(...times))}` };
 }
 
 export const defaultN = (perPr: number): number => Math.min(HISTORY_MAX, Math.max(1, Math.floor(DEFAULT_BUDGET_S / perPr)));
 
+// This export scores supplied synthetic observations only. Never infer ground truth from a merge or authorize delivery.
+const risks = ["low", "medium", "high"] as const;
+interface SyntheticCase {
+  id: string; risk: typeof risks[number]; expected?: "approve" | "hold" | null;
+  outcome: ReturnType<typeof prRoute>["outcome"]; seconds: number; cost_usd?: number | null;
+}
+interface SyntheticSet { schema: string; source: string; label_definition_version: number; cases: SyntheticCase[] }
+
+function scores(rows: SyntheticCase[]) {
+  const wrong_approvals = { count: 0, of: 0 }, wrong_holds = { count: 0, of: 0 };
+  const expected_approvals = { of: 0, not_approved: 0, undecided: 0 };
+  let approvals = 0, holds = 0, unlabeled = 0, labeled_undecided = 0, seconds = 0, measured = 0, missing = 0;
+  for (const r of rows) {
+    seconds += r.seconds;
+    if (r.cost_usd == null) missing++;
+    else measured += r.cost_usd;
+    const approve = r.outcome === "verified", hold = r.outcome === "failed";
+    if (approve) approvals++;
+    if (hold) holds++;
+    if (r.expected == null) { unlabeled++; continue; }
+    if (r.expected === "approve") {
+      expected_approvals.of++;
+      if (!approve) expected_approvals.not_approved++;
+      if (!approve && !hold) expected_approvals.undecided++;
+    }
+    if (!approve && !hold) { labeled_undecided++; continue; }
+    // Denominators are decided cases in each truth class, not all attempts or all predicted approvals.
+    const error = r.expected === "hold" ? wrong_approvals : wrong_holds;
+    error.of++;
+    if (approve !== (r.expected === "approve")) error.count++;
+  }
+  return {
+    attempted: rows.length, approvals, holds, undecided: rows.length - approvals - holds,
+    unlabeled, labeled_undecided, labeled_decided: wrong_approvals.of + wrong_holds.of, wrong_approvals, wrong_holds, expected_approvals,
+    seconds, cost_usd: { measured, missing, total: missing ? null : measured },
+  };
+}
+
+function scoreFile(file: string) {
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.size > 4 * 1024 * 1024) return null;
+  const data = readJson<SyntheticSet>(file);
+  if (data?.schema !== "loki.verify-pr-cases/1" || data.source !== "public_synthetic" ||
+      data.label_definition_version !== LABEL_DEFINITION_VERSION || !Array.isArray(data.cases) || !data.cases.length) return null;
+  const ids = new Set<string>();
+  for (const r of data.cases) {
+    if (typeof r?.id !== "string" || !r.id.trim() || ids.has(r.id.trim()) || !risks.includes(r.risk) ||
+        (r.expected != null && r.expected !== "approve" && r.expected !== "hold") ||
+        !["verified", "failed", "unproven", "stalled", "stale", "blocked"].includes(r.outcome) ||
+        !Number.isFinite(r.seconds) || r.seconds < 0 || (r.cost_usd != null && (!Number.isFinite(r.cost_usd) || r.cost_usd < 0))) return null;
+    ids.add(r.id.trim());
+  }
+  const overall = scores(data.cases);
+  if (!Number.isFinite(overall.seconds) || !Number.isFinite(overall.cost_usd.measured)) return null;
+  return { schema: "loki.verify-pr-score/1", source: data.source, label_definition_version: data.label_definition_version,
+    overall, by_risk: risks.map((risk) => ({ risk, ...scores(data.cases.filter((r) => r.risk === risk)) })).filter((g) => g.attempted) };
+}
+
+const SCORE_USAGE = `Usage: loki verify-pr --history score FILE   score a local public synthetic JSON file offline (up to 4 MiB)
+{"schema":"loki.verify-pr-cases/1","source":"public_synthetic","label_definition_version":${LABEL_DEFINITION_VERSION},"cases":[{"id":"a","risk":"high","expected":"hold","outcome":"verified","seconds":1,"cost_usd":null}]}
+Use unique case IDs and low, medium or high risk. Expected is approve, hold or null for unlabeled.
+Only verified and failed decide. Unproven, blocked, stalled and stale (lowercase) stay undecided.
+Error denominators count labeled decisions by expected outcome. Missing cost leaves the total unknown.
+For expected approvals, not_approved includes both incorrect holds and undecided cases.
+`;
+
 const USAGE = `Usage: loki verify-pr --history [N] [owner/repo]     start the replay in the background
        loki verify-pr --history status [owner/repo]   how far it is, and the summary so far
-Judges the last N merged pull requests of the repository (this folder's origin when none is named) as the check would have when they were merged, and
+       loki verify-pr --history score FILE            score synthetic JSON offline (omit FILE for the format)
+Replay judges the last N merged pull requests of the repository (this folder's origin when none is named) as the check would have when they were merged, and
 writes one result for each. With no N, as many as fit in an hour. Needs Docker and gh, makes no model call, and posts nothing.
 `;
 
@@ -176,6 +273,14 @@ export function productionHistoryDeps(env: NodeJS.ProcessEnv, host: string): His
 
 export function runHistory(args: readonly string[], cwd: string, host: string, deps: HistoryDeps, out: (s: string) => void, err: (s: string) => void): number {
   const rest = args.filter((a) => a !== "--history");
+  if (rest[0] === "score") {
+    if (rest.length !== 2) return (err(SCORE_USAGE), 2);
+    let report;
+    try { report = scoreFile(resolve(cwd, rest[1]!)); } catch { report = null; }
+    if (!report) return (err(`loki verify-pr: unreadable or invalid synthetic cases\n${SCORE_USAGE}`), 2);
+    out(`${JSON.stringify(report)}\n`);
+    return 0;
+  }
   const status = rest[0] === "status";
   if (status) rest.shift();
   const asked = !status && /^\d+$/.test(rest[0] ?? "") ? Number(rest.shift()) : null;

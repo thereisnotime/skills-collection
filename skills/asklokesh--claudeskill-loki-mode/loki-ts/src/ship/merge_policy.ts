@@ -11,30 +11,32 @@
 //   no commit of anybody else under it (13.23.1): the receipts reach down to the base without a gap
 //   a confirmed journey passes on this commit (13.23.0): a check that runs, not a case a reader judges
 // The delivery switch lives here too: off unless the newest signed deliver line of a person says on. Anything that cannot be read is off.
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { githubAppId } from "../integrations/adapter.ts";
 import { safeGit } from "../util/safe_git.ts";
-import { readOutcomes, recordDir as recordDirOf, repoId, writeAtomic, type RunOutcome } from "../util/repo_record.ts";
+import { readOutcomes, recordDir as recordDirOf, repoId, withGate, writeAtomic, type RunOutcome } from "../util/repo_record.ts";
 import { isSettled, kept, settledOf, takenBack } from "../measures/kept.ts";
 import type { CardRow } from "../metrics/scorecard.ts";
 import { actIds, appendShip, newShipId, personOf, readShip, sessionProblem, shipFile, shipRecordDir, type ActIds, type ReadLine } from "./ledger.ts";
-import { deliveryJournal, readRecords, UNREADABLE_DELIVERIES } from "./deliver.ts";
+import { deliveryJournal, deliveryReview, UNREADABLE_DELIVERIES, type DeliveryRecord } from "./deliver.ts";
 import { CATEGORIES, categoryOf, changeOf, type Category } from "./change.ts";
-import { uncovered, verifiedReceipt, yesTo, type Place } from "./environments.ts";
+import { mergeEvidence, yesTo, type Place } from "./environments.ts";
 import { judgeDir } from "./after_deploy.ts";
 import { holdsOf, holdStates, moreHolds, waitingFor } from "./holds.ts";
-import { POLICY_FILE, productionPolicy } from "./targets.ts";
+import { judgeOff } from "../features/opus_consult.ts";
+import { POLICY_FILE, productionPolicy, distinctRehearsals } from "./targets.ts";
 import { customerProof, journeysAnswer } from "./journeys.ts";
 
 export const STATUS_NAME = "Loki merge policy";
-export interface MergeAnswer { customer_pin?: string; may: boolean; category: Category; head: string; reasons: string[] }
+export interface MergeAnswer { receipt_pin?: string; customer_pin?: string; may: boolean; category: Category; head: string; reasons: string[] }
 
 export const EARN_BAR = { window: 10, kept: 9, taken_back: 0 } as const; // of the newest 10 settled changes of the kind by Loki here
 export const NEVER_ALONE: readonly Category[] = ["schema"];
 const NEVER_SAY = "A change to data always needs a person.";
 export interface EarnRecord { category: Category; settled: number; kept: number; taken_back: number; meets: boolean; say: string }
-export interface AloneKind { category: Category; github_app_id?: number | null; allowed: boolean; by: string | null; at: string | null; taken_back: { at: string; why: string; pr_url: string | null; by: string | null } | null; record: EarnRecord; can: ("allow" | "take_back")[]; say: string }
+export interface AloneKind { category: Category; queue?: QueueGrant; github_app_id?: number | null; allowed: boolean; by: string | null; at: string | null; taken_back: { at: string; why: string; pr_url: string | null; by: string | null } | null; record: EarnRecord; can: ("allow" | "take_back")[]; say: string }
 export interface AloneLine { at: string; github_app_id?: number | null; act: "allow" | "take_back"; category: string; by: string | null; why: string | null; pr_url: string | null; record: EarnRecord | null }
 export interface AloneState { repo: string; kinds: AloneKind[]; say: string; log: AloneLine[] }
 
@@ -74,8 +76,10 @@ export async function historyHold(repoDir: string, category: string | null, env:
 /** The signed lines about one kind or all, in file order. A line whose signature does not hold is not here. */
 const aloneLines = (lines: readonly ReadLine[], category?: string): ReadLine[] => lines.filter((l) => l.kind === "alone" && l.trusted && (category === undefined || l.data["category"] === category));
 const newestAct = (lines: readonly ReadLine[], category: string): ReadLine | null => aloneLines(lines, category).at(-1) ?? null;
-/** An allow signed before reviews were counted: no longer in force, and nothing is written about it. */
-const olderAllow = (line: ReadLine | null): boolean => line?.data["act"] === "allow" && line.data["rule"] !== 2;
+/** Rule 3 is queue-only. Earlier clients reject unknown rules instead of treating the grant as direct permission. */
+const olderAllow = (line: ReadLine | null): boolean => line?.data["act"] === "allow" &&
+  !(line.data.rule === 2 && line.data.queue === undefined ||
+    line.data.rule === 3 && !!line.data.queue && validGrant(line.data.queue as QueueGrant));
 /** Allowed now: the policy file names it and its newest signed line is an allow by the present rule. */
 const allowedNow = (named: readonly string[], lines: readonly ReadLine[], category: string): boolean =>
   !(NEVER_ALONE as readonly string[]).includes(category) && named.includes(category) && newestAct(lines, category)?.data["act"] === "allow" && !olderAllow(newestAct(lines, category));
@@ -111,6 +115,7 @@ export async function aloneState(repoDir: string, env: NodeJS.ProcessEnv = proce
     const last = newestAct(lines, category);
     const allowed = allowedNow(named, lines, category);
     const app = allowed ? appOf(last, repoId(repoDir).key) : null;
+    const queue = allowed && last?.data.rule === 3 ? last.data.queue as QueueGrant : null;
     const never = NEVER_ALONE.includes(category);
     const back = last?.data["act"] === "take_back" ? { at: last.at, why: String(last.data["why"]), pr_url: textOr(last.data["pr_url"]), by: last.by } : null;
     const counts = record.say.slice(category.length + 2); // the sentence names the kind already
@@ -118,7 +123,7 @@ export async function aloneState(repoDir: string, env: NodeJS.ProcessEnv = proce
       ? `${category} always needs a reviewer. ${NEVER_SAY}`
       : allowed
         ? record.meets
-          ? `${category} meets the policy allowed by ${last!.by} on ${last!.at.slice(0, 10)}. ${app ? `Requires GitHub App ${app} for unattended merging.` : "A person merges until a GitHub App ID is signed."} ${counts}`
+          ? `${category} meets the policy allowed by ${last!.by} on ${last!.at.slice(0, 10)}. ${app ? `Requires GitHub App ${app} for unattended merging.${queue ? ` Queue only on ${queue.branch} with ${queue.policy_source} group policy. Loki verify must come from App ${queue.check_app_id}.` : ""}` : "A person merges until a GitHub App ID is signed."} ${counts}`
           : `${category} needs a reviewer: allowed by ${last!.by}, but the record is under the bar now. ${counts}`
         : olderAllow(last)
           ? `${category}: allowed before reviews were counted. It must earn it again: ${record.kept} of the newest ${record.settled} were reviewed or checked and stood.`
@@ -127,24 +132,57 @@ export async function aloneState(repoDir: string, env: NodeJS.ProcessEnv = proce
           : named.includes(category)
             ? `${category} needs a reviewer: the policy file names it, but no person allowed it here. ${counts}`
             : `${category} needs a reviewer. ${counts}`;
-    return { category, allowed, github_app_id: app, by: allowed ? last!.by : null, at: allowed ? last!.at : null, taken_back: back, record, can: allowed ? ["take_back"] : !never && record.meets ? ["allow"] : [], say };
+    return { category, allowed, ...(queue ? { queue } : {}), github_app_id: app, by: allowed ? last!.by : null, at: allowed ? last!.at : null, taken_back: back, record, can: allowed ? ["take_back"] : !never && record.meets ? ["allow"] : [], say };
   });
   const on = kinds.filter((k) => k.allowed && k.record.meets && k.github_app_id).map((k) => k.category);
   const log = aloneLines(lines).map((l): AloneLine => ({ at: l.at, github_app_id: githubAppId(l.data["github_app_id"]), act: l.data["act"] as AloneLine["act"], category: String(l.data["category"]), by: l.by, why: textOr(l.data["why"]), pr_url: textOr(l.data["pr_url"]), record: (l.data["record"] as EarnRecord | null) ?? null }));
   return { repo: repoId(repoDir).key, kinds, say: on.length ? `${on.join(", ")} changes may merge unattended when VERIFIED, free of holds and protected by the matching GitHub App rule.` : "Every change needs a reviewer here.", log };
 }
 
-const aloneLine = (repoDir: string, env: NodeJS.ProcessEnv, by: string | null, data: { act: AloneLine["act"]; category: string; why: string | null; pr_url: string | null; record: EarnRecord | null; rule?: 2; github_app_id?: number; repo?: string }): void => {
+const aloneLine = (repoDir: string, env: NodeJS.ProcessEnv, by: string | null, data: { act: AloneLine["act"]; category: string; why: string | null; pr_url: string | null; record: EarnRecord | null; rule?: 2 | 3; github_app_id?: number; repo?: string; queue?: QueueGrant }): void => {
   appendShip(shipRecordDir(repoDir, env), { id: newShipId(new Date()), kind: "alone", at: new Date().toISOString(), target: null, environment: null, commit: null, by, data: { ...data, ids: actIds(env), trace_id: null } });
 };
 
-export async function allowAlone(repoDir: string, category: string, by: string, env: NodeJS.ProcessEnv = process.env, app?: number): Promise<{ ok: boolean; say: string }> {
+export interface QueueGrant { branch: string; check_app_id: number; policy_source: "external" | "worker"; public_key: string }
+export function queueGrant(repoDir: string, category: string | null, env: NodeJS.ProcessEnv): QueueGrant | null {
+  if (!category) return null;
+  const lines = linesOf(repoDir, env), permit = newestAct(lines, category);
+  if (!permit || !allowedNow(namedIn(repoDir), lines, category) || !appOf(permit, repoId(repoDir).key)) return null;
+  const grant = permit.data.queue as QueueGrant | undefined;
+  if (grant === undefined) return null;
+  if (!grant || !validGrant(grant)) throw new Error("Invalid signed queue permission.");
+  return grant;
+}
+/** Revocation can consult the signer of the original queue request even
+ * after a policy change. Never substitute a newer key or use this to grant. */
+export function originalQueueGrant(lines: readonly ReadLine[], r: DeliveryRecord): QueueGrant | null {
+  const q = r.queue_request, binding = q?.github;
+  if (!q || !binding || !r.category || !r.status_app_id) return null;
+  let ids: unknown;
+  try { ids = JSON.parse(binding.authority); } catch { return null; }
+  if (!Array.isArray(ids) || ids.length !== 2 || typeof ids[1] !== "string") return null;
+  const permitId = ids[1];
+  const permit = aloneLines(lines, r.category).filter(line => line.id === permitId);
+  const line = permit[0], grant = line?.data.queue as QueueGrant | undefined;
+  return permit.length === 1 && line && line.data.act === "allow" && line.data.rule === 3 &&
+    appOf(line, q.repo) === r.status_app_id && grant && validGrant(grant) && grant.branch === q.base &&
+    grant.policy_source === binding.policy_source ? grant : null;
+}
+
+function validGrant(grant: QueueGrant): boolean {
+  return (grant.policy_source === "external" || grant.policy_source === "worker") && !!githubAppId(grant.check_app_id) && typeof grant.branch === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,199}$/.test(grant.branch) &&
+    !grant.branch.includes("..") && grant.branch.split("/").every(p => p && !p.startsWith(".") && !p.endsWith(".lock") && !p.endsWith(".")) &&
+    typeof grant.public_key === "string" && /^[0-9a-f]{64}$/.test(grant.public_key) && !/^0+$/.test(grant.public_key);
+}
+
+export async function allowAlone(repoDir: string, category: string, by: string, env: NodeJS.ProcessEnv = process.env, app?: number, queue?: QueueGrant): Promise<{ ok: boolean; say: string }> {
   const no = (say: string): { ok: boolean; say: string } => ({ ok: false, say });
   const session = sessionProblem(env);
   if (session) return no(session);
   const who = personOf(by, env);
   if (who.startsWith("error:")) return no(who.slice(7));
   if (!(CATEGORIES as readonly string[]).includes(category)) return no(`unknown kind of change: ${category} (there are: ${CATEGORIES.join(", ")})`);
+  if (queue && (!app || !validGrant(queue))) return no("A queue grant needs a branch, policy and verification App IDs, and a public verification key.");
   if (app !== undefined && !githubAppId(app)) return no("Supply a positive GitHub App ID.");
   const kind = category as Category;
   if (NEVER_ALONE.includes(kind)) return no(NEVER_SAY);
@@ -154,10 +192,11 @@ export async function allowAlone(repoDir: string, category: string, by: string, 
   try {
     if (repoId(repoDir).key !== repo) return no("The repository changed while its history was being checked.");
     setCategories(repoDir, [...productionPolicy(repoDir).merge_without_review, kind]);
-    aloneLine(repoDir, env, who, { act: "allow", category: kind, why: null, pr_url: null, record, rule: 2, ...(app ? { github_app_id: app, repo } : {}) });
+    aloneLine(repoDir, env, who, { act: "allow", category: kind, why: null, pr_url: null, record, rule: queue ? 3 : 2, ...(app ? { github_app_id: app, repo } : {}), ...(queue ? { queue } : {}) });
   } catch (e) {
     return no((e as Error).message);
   }
+  if (queue) return { ok: true, say: `${kind} allowed only through the ${queue.branch} merge queue with GitHub App ${app}. ${record.say}` };
   return { ok: true, say: `${kind} allowed. ${app ? `Unattended merging requires GitHub App ${app}.` : "A person merges until a GitHub App ID is signed."} ${record.say}` };
 }
 
@@ -251,16 +290,22 @@ function checkReasons(c: HeadChecks): string[] {
 const runtimeFiles = (files: readonly { path: string }[]) => files.map(f => f.path).filter(p => !["docs","tests"].includes(categoryOf([p])));
 
 /** Re-read the customer's signed decision after asynchronous host calls, also when restoring an older delivery. */
-export function customerHold(repoDir: string, base: string, head: string, pin: string | undefined, env: NodeJS.ProcessEnv): string | null {
+export function approvedCustomer(repoDir: string, base: string, head: string, pin: string | undefined, env: NodeJS.ProcessEnv): ReturnType<typeof customerProof> {
   const j = journeysAnswer(repoDir, head, env);
-  if (!j.may) return j.reasons[0] ?? "The customer checks could not be confirmed.";
+  if (!j.may) return { why: j.reasons[0] ?? "The customer checks could not be confirmed." };
   const changed = changeOf(repoDir, base, head);
-  if (!changed.files.length) return "The changed files could not be confirmed.";
+  if (!changed.files.length) return { why: "The changed files could not be confirmed." };
   const proof = customerProof(repoDir, head, runtimeFiles(changed.files), env);
-  return proof.why ?? (proof.pin !== pin ? "Customer approval changed. Run the checks again before automatic merge." : null);
+  return proof.why || proof.pin === pin ? proof : { why: "Customer approval changed. Run the checks again before automatic merge." };
 }
 
-export async function mergeAnswer(p: Place, base: string, head: string, checks?: HeadChecks): Promise<MergeAnswer> {
+export function customerHold(repoDir: string, base: string, head: string, pin: string | undefined, env: NodeJS.ProcessEnv): string | null {
+  return approvedCustomer(repoDir, base, head, pin, env).why ?? null;
+}
+
+export const RECEIPT_CHANGED = "The verified receipts or the target commit changed. Verify the change again before automatic merge.";
+
+export async function mergeAnswer(p: Place, base: string, head: string, checks?: HeadChecks, queueBranch?: string): Promise<MergeAnswer> {
   const from = safeGit(p.repoDir, ["merge-base", base, head]).trim();
   const change = changeOf(p.repoDir, from, head);
   const category = categoryOf(change.files.map((f) => f.path));
@@ -268,6 +313,9 @@ export async function mergeAnswer(p: Place, base: string, head: string, checks?:
   if (from !== safeGit(p.repoDir, ["rev-parse", "--verify", `${base}^{commit}`]).trim()) reasons.push("The branch is behind its target. Update it and verify the result before merging.");
   if (!change.files.length) reasons.push("the change is empty");
   const named = p.policy.merge_without_review;
+  const permit = newestAct(p.lines, category);
+  if (permit?.data.rule === 3 && (!queueBranch || queueGrant(p.repoDir, category, p.env)?.branch !== queueBranch))
+    reasons.push("This permission only covers the signed GitHub merge queue branch.");
   if (NEVER_ALONE.includes(category)) reasons.push(NEVER_SAY);
   else if (!named.includes(category)) reasons.push(`${category} changes need a reviewer: your policy lets ${named.filter((k) => allowedNow(named, p.lines, k)).join(", ") || "no kind of change"} merge without one`);
   else if (olderAllow(newestAct(p.lines, category))) reasons.push(`${category} changes need a reviewer: allowed before reviews were counted. It must earn it again (loki merge policy allow ${category} --by NAME)`);
@@ -278,13 +326,9 @@ export async function mergeAnswer(p: Place, base: string, head: string, checks?:
   }
   const guarded = guardedFile(p.repoDir, from, head, change.files);
   if (guarded) reasons.push(guarded);
-  const receipt = await verifiedReceipt(p.repoDir, p.recordDir, head);
-  if ("why" in receipt) reasons.push(`only a VERIFIED change may merge without a reviewer: ${receipt.why}`);
-  else {
-    const gap = await uncovered(p.repoDir, p.recordDir, base, head);
-    if (gap) reasons.push(gap);
-  }
-  const asked = "why" in receipt ? "" : receipt.asked;
+  const evidence = await mergeEvidence(p.repoDir, p.recordDir, base, head);
+  if (evidence.why) reasons.push(evidence.why);
+  const asked = evidence.asked;
   const found = holdsOf(change, asked);
   // the same reading a production deploy gets, asked only when nothing else already needs a reviewer
   const more = reasons.length ? [] : await moreHolds({ runDir: judgeDir(p.recordDir, head.slice(0, 12)), repoDir: p.repoDir }, change, asked, found, p.env);
@@ -294,26 +338,29 @@ export async function mergeAnswer(p: Place, base: string, head: string, checks?:
   if (!j.may) reasons.push(...j.reasons);
   const customer = j.may ? customerProof(p.repoDir, head, runtimeFiles(change.files), p.env) : {};
   if (customer.why) reasons.push(customer.why);
-  return { may: reasons.length === 0, category, head, reasons, ...(customer.pin && !reasons.length ? { customer_pin: customer.pin } : {}) };
+  if (!reasons.length && !evidence.current?.()) reasons.push(RECEIPT_CHANGED);
+  return { may: reasons.length === 0, category, head, reasons, ...(!reasons.length ? { receipt_pin: evidence.pin } : {}), ...(customer.pin && !reasons.length ? { customer_pin: customer.pin } : {}) };
 }
 
 // ---------- the delivery switch ----------
 
-export interface DeliverState { on: boolean; by: string | null; targets: string[]; until: string | null; limit_usd: number | null; spent_usd: number; unmeasured?: true /* a run since then has no measured cost */ }
-type DeliverAct = "on" | "off" | "pause" | "spent" | "arm" | "disarm" | "answer" | "revert" | "wrong_call";
+export interface DeliverState { auto_rehearse?: { switch_id: string; decision_id: string; by: string }; on: boolean; by: string | null; targets: string[]; until: string | null; limit_usd: number | null; spent_usd: number; unmeasured?: true /* a run since then has no measured cost */ }
+type DeliverAct = "on" | "off" | "pause" | "spent" | "arm_request" | "arm" | "disarm" | "answer" | "revert" | "wrong_call";
 
 const SWITCH_ACTS: readonly string[] = ["on", "off", "pause"];
+export const lastSwitch = (lines: readonly ReadLine[]) => lines.findLast(l => l.kind === "deliver" && SWITCH_ACTS.includes(String(l.data["act"]))) ?? null;
 const deliverOffState = (): DeliverState => ({ on: false, by: null, targets: [], until: null, limit_usd: null, spent_usd: 0 });
 /** A date alone runs to the end of that day, UTC. NaN when it is no date, so it never reads as still running. */
 const endOf = (until: string): number => Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(until) ? `${until}T23:59:59.999Z` : until);
 
 /** The lines and the newest one that turned delivery on, off or paused. Null: the record cannot be read, its last line is torn, or a line that would decide is not signed. */
-function deliverSwitch(repoDir: string, env: NodeJS.ProcessEnv): { lines: ReadLine[]; last: ReadLine | null } | null {
+function deliverSwitch(repoDir: string, env: NodeJS.ProcessEnv) {
   try {
-    const { lines, complete } = deliveryJournal(recordDirOf(repoId(repoDir), env));
+    const repo = repoId(repoDir), record = recordDirOf(repo, env);
+    const { lines, complete } = deliveryJournal(record);
     if (!complete) return null;
-    const last = lines.findLast((l) => l.kind === "deliver" && SWITCH_ACTS.includes(String(l.data["act"]))) ?? null;
-    return { lines, last };
+    const last = lastSwitch(lines);
+    return { lines, last, repo: repo.key, record };
   } catch {
     return null;
   }
@@ -336,9 +383,18 @@ function targetProblem(repoDir: string, d: ReadLine["data"]): string | null {
   } catch { return review(names); }
 }
 
-export function deliverState(repoDir: string, env: NodeJS.ProcessEnv = process.env, now: Date = new Date()): DeliverState {
-  const s = deliverSwitch(repoDir, env);
-  if (!s?.last || s.last.data["act"] !== "on" || s.last.by === null) return deliverOffState();
+// Rehearsal consent is independent of the code host switch. Its lifetime cannot span a stop,
+// a new activation or an intervening decision. It never starts a run or resets spending.
+function lastRehearsal(lines: readonly ReadLine[], on: ReadLine): ReadLine | undefined {
+  return lines.findLast(l => l.kind === "deliver" && l.data["act"] === "rehearsal" && l.data["switch_id"] === on.id);
+}
+
+export function deliverState(repoDir: string, env: NodeJS.ProcessEnv = process.env, now: Date = new Date(), expectedSwitch?: string): DeliverState {
+  return stateOf(repoDir, deliverSwitch(repoDir, env), now, expectedSwitch);
+}
+
+function stateOf(repoDir: string, s: ReturnType<typeof deliverSwitch>, now: Date, expectedSwitch?: string): DeliverState {
+  if (!s?.last || s.last.data["act"] !== "on" || s.last.by === null || (expectedSwitch && s.last.id !== expectedSwitch)) return deliverOffState();
   const d = s.last.data;
   const until = textOr(d["until"]);
   if (until !== null && !(endOf(until) > now.getTime())) return deliverOffState();
@@ -346,7 +402,25 @@ export function deliverState(repoDir: string, env: NodeJS.ProcessEnv = process.e
   const spends = s.lines.slice(s.lines.lastIndexOf(s.last) + 1).filter((l) => l.kind === "deliver" && l.trusted && l.data["act"] === "spent");
   const spent = spends.reduce((sum, l) => sum + (typeof l.data["usd"] === "number" && l.data["usd"] > 0 ? l.data["usd"] : 0), 0);
   const targets = Array.isArray(d["targets"]) ? d["targets"].filter((t): t is string => typeof t === "string") : [];
-  return { on: true, by: s.last.by, targets, until, limit_usd: typeof d["limit_usd"] === "number" ? d["limit_usd"] : null, spent_usd: spent, ...(spends.some((l) => typeof l.data["usd"] !== "number") ? { unmeasured: true as const } : {}) };
+  const decision = lastRehearsal(s.lines, s.last);
+  const auto = decision?.trusted && decision.by && decision.data["enabled"] === true &&
+    decision.data["repo"] === s.repo && targets.length === 1 && decision.target === targets[0] &&
+    Array.isArray(d["target_sha256"]) && decision.data["target_sha256"] === d["target_sha256"][0] &&
+    s.lines.indexOf(decision) > s.lines.indexOf(s.last);
+  return { on: true, by: s.last.by, targets, until, ...(auto ? { auto_rehearse: { switch_id: s.last.id, decision_id: decision.id, by: decision.by! } } : {}), limit_usd: typeof d["limit_usd"] === "number" ? d["limit_usd"] : null, spent_usd: spent, ...(spends.some((l) => typeof l.data["usd"] !== "number") ? { unmeasured: true as const } : {}) };
+}
+
+/** A signed switch and the current named category permit are prerequisites
+ * for inspecting a previously approved PR. Neither authorizes a queue write. */
+export function queueAuthority(repoDir: string, env: NodeJS.ProcessEnv, r: DeliveryRecord): string | null {
+  const s = deliverSwitch(repoDir, env);
+  if (!s?.last || !r.category || r.repo !== s.repo || !r.head || !r.customer_base ||
+      !r.receipt_pin || !r.status_app_id || !r.targets.length || !r.done.includes(`may:${r.base}:${r.head}`)) return null;
+  const state = stateOf(repoDir, s, new Date());
+  const permit = newestAct(s.lines, r.category);
+  if (!state.on || !state.by || !permit || !allowedNow(namedIn(repoDir), s.lines, r.category) ||
+      appOf(permit, s.repo) !== r.status_app_id || JSON.stringify(state.targets) !== JSON.stringify(r.targets)) return null;
+  return JSON.stringify([s.last.id, permit.id]);
 }
 
 /** The day on the clock of this machine, as the person who reads it counts days. */
@@ -372,10 +446,30 @@ export function deliverSay(repoDir: string, env: NodeJS.ProcessEnv = process.env
   if (until !== null && !(endOf(until) > Date.now())) return `Delivery is off: it ended on ${until.slice(0, 10)}. ${l.by} had turned it on.`;
   const problem = targetProblem(repoDir, l.data);
   if (problem) return problem;
-  return `Delivery is on, turned on by ${l.by} since ${day}${until === null ? "" : `, until ${until.slice(0, 10)}`}.`;
+  const rehearsal = stateOf(repoDir, s, new Date()).auto_rehearse ? " Eligible builds can finish a local production rehearsal automatically. Real production still needs approval." : "";
+  return `Delivery is on, turned on by ${l.by} since ${day}${until === null ? "" : `, until ${until.slice(0, 10)}`}.${rehearsal}`;
 }
 
-function appendDeliver(repoDir: string, env: NodeJS.ProcessEnv, by: string | null, data: { act: DeliverAct; targets?: string[]; target_sha256?: string[]; until?: string | null; limit_usd?: number | null; why?: string | null; change?: string; head?: string | null; usd?: number | null; about?: string; ids?: ActIds; trace_id?: string | null }): void {
+interface RecoveryPause { repo: string; change: string; commit: string | null; run_id: string | null; at: string; intent_at?: string }
+
+/** A completed recovery may hand off to the Hub after a crash. Never infer that authority from the pause sentence. */
+export function recoveryPause(record: string, r: DeliveryRecord): string | null {
+  if (r.recovery?.ok !== true || !r.merge_commit) return null;
+  const journal = deliveryJournal(record), pause = journal.complete && lastSwitch(journal.lines);
+  if (!pause || pause.by !== null || pause.data["act"] !== "pause") return null;
+  const prior = lastSwitch(journal.lines.slice(0, journal.lines.indexOf(pause)));
+  const proof = pause.data["recovery"] as RecoveryPause | undefined;
+  if (!prior?.by || prior.data["act"] !== "on" || !proof?.intent_at || proof.repo !== r.repo ||
+      proof.change !== r.change || proof.run_id !== r.run_id || proof.commit !== r.merge_commit || proof.at !== r.recovery.at ||
+      !(Date.parse(prior.at) <= Date.parse(proof.at) && Date.parse(proof.at) <= Date.parse(proof.intent_at) &&
+        Date.parse(proof.intent_at) <= Date.parse(pause.at))) return null;
+  if (r.intent) {
+    if (r.intent.act !== "pause" || r.intent.key !== `pause:${r.change}` || r.intent.press || r.intent.at !== proof.intent_at) return null;
+  } else if (r.state !== "taken_back" || r.steps.at(-1)?.act !== "pause") return null;
+  return pause.id;
+}
+
+function appendDeliver(repoDir: string, env: NodeJS.ProcessEnv, by: string | null, data: { act: DeliverAct; recovery?: RecoveryPause; targets?: string[]; target_sha256?: string[]; until?: string | null; limit_usd?: number | null; why?: string | null; change?: string; head?: string | null; usd?: number | null; about?: string; ids?: ActIds; trace_id?: string | null }): void {
   const record = shipRecordDir(repoDir, env), file = shipFile(record);
   const stat = lstatSync(file, { throwIfNoEntry: false });
   if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error(UNREADABLE_DELIVERIES);
@@ -385,24 +479,70 @@ function appendDeliver(repoDir: string, env: NodeJS.ProcessEnv, by: string | nul
   appendShip(record, { id: newShipId(now), kind: "deliver", at: now.toISOString(), target: null, environment: null, commit: null, by, data: { targets: [], until: null, limit_usd: null, usd: null, about: null, why: null, change: null, head: null, ...data, ids: data.ids ?? actIds(env), trace_id: data.trace_id ?? null } });
 }
 
+function rehearsalOffer(repoDir: string, by: string, env: NodeJS.ProcessEnv) {
+  if (sessionProblem(env) || personOf(by, env) !== by) return null;
+  const journal = deliverSwitch(repoDir, env);
+  if (!journal?.last || journal.last.data["act"] !== "on") return null;
+  const { repo, record, last: on } = journal;
+  const state = stateOf(repoDir, journal, new Date());
+  if (!state.on || state.targets.length !== 1) return null;
+  const policy = productionPolicy(repoDir), target = policy.targets.find(t => t.name === state.targets[0]);
+  if (!distinctRehearsals(target)) return null;
+  const enabled = !!state.auto_rehearse;
+  // Revoking a permission must remain possible during a hold or after removal from the approver list.
+  if (!enabled && (!judgeOff(env) || !policy.approvers.some(a => a.name === by) || deliveryReview(record).hold)) return null;
+  const target_sha256 = yesTo(target).setup;
+  const prior = lastRehearsal(journal.lines, on)?.id ?? null;
+  const review = createHash("sha256").update(JSON.stringify(["local-rehearsal/1", repo, on.id, prior, by,
+    target.name, target_sha256, policy.approvers, policy.team, enabled])).digest("hex");
+  return { control: { target: target.name, target_sha256, enabled, review }, record, repo, switch_id: on.id };
+}
+
+export function rehearsalControl(repoDir: string, by: string, env: NodeJS.ProcessEnv = process.env) {
+  try { return rehearsalOffer(repoDir, by, env)?.control ?? null; } catch { return null; }
+}
+
+export function decideRehearsal(repoDir: string, by: string, enabled: boolean, review: string, env: NodeJS.ProcessEnv = process.env) {
+  const stale = { ok: false, say: "Rehearsal settings or permissions changed. Refresh and review them again." };
+  if (sessionProblem(env) || !/^[a-f0-9]{64}$/.test(review)) return stale;
+  const record = recordDirOf(repoId(repoDir), env);
+  if (!existsSync(shipFile(record))) return stale;
+  return withGate(join(record, "rehearsal.gate"), () => {
+    const offer = rehearsalOffer(repoDir, by, env);
+    if (!offer || offer.record !== record || offer.control.review !== review || enabled === offer.control.enabled) return stale;
+    const { target, target_sha256 } = offer.control, now = new Date();
+    const stat = lstatSync(shipFile(record));
+    if (!stat.isFile() || stat.nlink !== 1 || !readFileSync(shipFile(record), "utf8").endsWith("\n")) return stale;
+    // Use the reviewed record even if the checkout is repointed. A different switch cannot consume this decision.
+    const decision = appendShip(record, { id: newShipId(now), kind: "deliver", at: now.toISOString(), target, environment: null,
+      commit: null, by, data: { act: "rehearsal", enabled, review, switch_id: offer.switch_id, repo: offer.repo, target_sha256, ids: actIds(env) } });
+    const after = deliverSwitch(repoDir, env);
+    if (!after?.last || after.last.id !== offer.switch_id || lastRehearsal(after.lines, after.last)?.id !== decision.id) return stale;
+    return { ok: true, say: enabled ? "Automatic local rehearsals are on for eligible future changes. Merge settings are unchanged."
+      : "Automatic local rehearsals are off. Delivery and merge settings are unchanged." };
+  });
+}
+
 export async function deliverOn(repoDir: string, a: { by: string; targets?: string[]; target_sha256?: string[]; until?: string | null; limit_usd?: number | null }, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: boolean; say: string }> {
   const no = (say: string): { ok: boolean; say: string } => ({ ok: false, say });
   const session = sessionProblem(env);
   if (session) return no(session);
   const who = personOf(a.by, env);
   if (who.startsWith("error:")) return no(who.slice(7));
+  if ("auto_rehearse" in a) return no("Review automatic local rehearsal separately. Delivery was not enabled.");
   const limit = a.limit_usd ?? null;
   if (limit !== null && !(Number.isFinite(limit) && limit > 0)) return no("The money limit must be a positive number.");
   const until = a.until ?? null;
   if (until !== null && !(endOf(until) > Date.now())) return no(`The end date must be a date that has not passed: ${until}`);
   try {
-    const configured = productionPolicy(repoDir).targets;
+    const policy = productionPolicy(repoDir), configured = policy.targets;
     const targets = a.targets?.length ? [...new Set(a.targets)] : configured.map((t) => t.name);
     const unknown = targets.filter((n) => !configured.some((t) => t.name === n));
     if (unknown.length) return no(`Not a target of the policy file (${POLICY_FILE}): ${unknown.join(", ")}`);
     const target_sha256 = targets.map((n) => yesTo(configured.find((t) => t.name === n)!).setup);
     if (a.target_sha256 && JSON.stringify(a.target_sha256) !== JSON.stringify(target_sha256)) return no("The targets differ from those reviewed. Review the current destinations before enabling delivery.");
-    if (readRecords(recordDirOf(repoId(repoDir), env)).unreadable) return no(UNREADABLE_DELIVERIES);
+    const { hold } = deliveryReview(recordDirOf(repoId(repoDir), env));
+    if (hold) return no(hold.say);
     appendDeliver(repoDir, env, who, { act: "on", targets, target_sha256, until, limit_usd: limit });
   } catch (e) {
     return no((e as Error).message);
@@ -412,7 +552,7 @@ export async function deliverOn(repoDir: string, a: { by: string; targets?: stri
 }
 
 /** by null: Loki paused it. */
-export function deliverOff(repoDir: string, a: { by: string | null; why: string; act?: "off" | "pause" }, env: NodeJS.ProcessEnv = process.env): { ok: boolean; say: string; unwritten?: true } {
+export function deliverOff(repoDir: string, a: { by: string | null; why: string; act?: "off" | "pause"; recovery?: RecoveryPause }, env: NodeJS.ProcessEnv = process.env): { ok: boolean; say: string; unwritten?: true } {
   let who: string | null = null;
   if (a.by !== null) {
     const session = sessionProblem(env);
@@ -421,14 +561,15 @@ export function deliverOff(repoDir: string, a: { by: string | null; why: string;
     if (who.startsWith("error:")) return { ok: false, say: who.slice(7) };
   }
   try {
-    appendDeliver(repoDir, env, who, { act: a.by === null ? "pause" : (a.act ?? "off"), why: a.why });
+    appendDeliver(repoDir, env, who, { act: a.by === null ? "pause" : (a.act ?? "off"), why: a.why,
+      ...(a.by === null && a.recovery ? { recovery: a.recovery } : {}) });
   } catch (e) {
     return { ok: false, unwritten: true, say: "The stop could not be recorded. " + (e as Error).message };
   }
   return { ok: true, say: deliverSay(repoDir, env) };
 }
 
-export function deliverLine(repoDir: string, by: string | null, data: { act: "spent" | "arm" | "disarm" | "answer" | "revert" | "wrong_call"; customer_pin?: string; customer_base?: string; status_app_id?: number; targets?: string[]; change?: string; head?: string | null; usd?: number | null; about?: string; ids?: ActIds; trace_id?: string | null }, env: NodeJS.ProcessEnv = process.env): void {
+export function deliverLine(repoDir: string, by: string | null, data: { act: Exclude<DeliverAct, "on" | "off" | "pause">; base?: string; target_sha?: string; branch?: string; repo?: string; run_id?: string | null; receipt_pin?: string; customer_pin?: string; customer_base?: string; status_app_id?: number; targets?: string[]; change?: string; head?: string | null; usd?: number | null; about?: string; ids?: ActIds; trace_id?: string | null }, env: NodeJS.ProcessEnv = process.env): void {
   // the type keeps on, off and pause out; a caller past the type does not turn delivery on either
   if (SWITCH_ACTS.includes(data.act)) throw new Error("this line cannot turn delivery on or off");
   appendDeliver(repoDir, env, by, data);

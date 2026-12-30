@@ -468,6 +468,54 @@ for (const [who, token] of askers) {
   say("M9 this checkout with no Hub counts the same ship record", JSON.stringify(["deploys", "rollbacks", "deploys_held"].map((x) => comp.rowsOf(x, lf, {}, per).length)) === JSON.stringify([5, 2, 1]), lf.deploys);
 }
 
+// Two isolated team histories. Use the existing signed ship fixture and seed
+// the run projection's attestation flags to exercise the metrics read alone.
+{
+  const { a: h, tokens } = hub();
+  const ledger = await import(`${root}/loki-ts/src/ship/ledger.ts`), rr = await import(`${root}/loki-ts/src/util/repo_record.ts`);
+  const put = async (org: string, team: string, lead: number[], failure: number) => {
+    const repo = org + "/baseline", dir = join(scratch, org + "-baseline");
+    mkdirSync(dir, { recursive: true });
+    execFileSync("git", ["-C", dir, "init", "-q"]);
+    execFileSync("git", ["-C", dir, "remote", "add", "origin", "https://github.com/" + repo + ".git"]);
+    const rec = rr.repoRecord(dir).dir;
+    tn.addProjectRepos(h.db, { orgId: org, repos: [repo] });
+    tn.createTeam(h.db, { orgId: org, id: team, name: team, at: new Date(at(60)) });
+    tn.addTeamRepos(h.db, { orgId: org, teamId: team, repos: [repo] });
+    for (const [i, day] of [15, 5].entries()) {
+      const id = org + "-run-" + i, source = org + "-worker";
+      const events = eventsOf(id, repo, "verified_no_pr", day);
+      events.splice(2, 0, ev(id, 2, at(day, 5), "stage.completed", { risk: { tier: "high" } }, "verify"));
+      await ingest(h, source, id, events.map((e, seq) => ({ ...e, seq })));
+      h.db.$client.query("update runs set attested=1, sig_checked=1 where source_id=? and run_id=?").run(source, id);
+      const commit = (i ? "a" : "b").repeat(40), bad = i === failure;
+      ledger.appendShip(rec, { id: org + "-deploy-" + i, at: at(day, lead[i]!), kind: "deploy", target: "web", environment: "production",
+        commit, by: null, data: { end: bad ? "held" : "accepted", verified: true, ids: { run: id },
+          now: { commit, state: bad ? "held" : "live", healthy: !bad, url: null } } });
+    }
+  };
+  await put("red", "alpha", [45, 15], 0);
+  await put("blue", "beta", [15, 45], 1);
+  const read = async (team: string, token: string) => (await call(h, "GET",
+    `/v1/montrics?team=${team}&from=${at(10)}&to=${at(1)}`, token)).body.delivery_baseline;
+  const a = (await read("alpha", tokens.ann!))?.comparisons[0], b = (await read("beta", tokens.cat!))?.comparisons[0];
+  say("team baseline keeps opposite trends separate", a?.delta?.delivery_minutes === -30 && b?.delta?.delivery_minutes === 30 &&
+    a?.cohort.repo === "red/baseline" && b?.cohort.repo === "blue/baseline", [a, b]);
+  say("an unfinished incident supplies no recovery time", b?.current.recovery_minutes.missing === 1 &&
+    b?.current.recovery_minutes.value === null && b?.delta?.recovery_minutes === null, b);
+  say("no foreign comparison", await read("beta", tokens.ann!) === null && await read("alpha", tokens.bob!) === null);
+  const collision = await ingest(h, "blue-worker", "blue-run-0",
+    [ev("blue-run-0", 1, at(15, 1), "stage.completed", { title: "Different intake" }, "intake")]);
+  const conflicted = await read("beta", tokens.cat!);
+  say("conflicting source events invalidate the team comparison without changing another team",
+    collision === 409 && conflicted?.missing.links === 1 && conflicted.comparisons[0]?.delta === null &&
+    (await read("alpha", tokens.ann!))?.comparisons[0]?.delta?.delivery_minutes === -30, [collision, conflicted]);
+  h.db.$client.query("update runs set sig_checked=0 where run_id='red-run-0'").run();
+  const partial = await read("alpha", tokens.ann!);
+  say("no inference from an unchecked baseline", partial?.missing.links === 1 && partial.comparisons[0]?.delta === null, partial);
+  h.close();
+}
+
 // ---- a removal is told in the period it happened in ----
 {
   const { a: h } = hub();
@@ -554,4 +602,60 @@ for (const [who, token] of askers) {
   const { prs, outcomes } = prSnapshot(h.a.db, [...urls, first]), empty = prSnapshot(h.a.db, []);
   say("M5 PR state wins over history, a missing merge date and a missing PR both use history", prs.size === 2 && prs.get(first)?.state === "open" && prs.get(first)?.draft && prs.get(first)?.merged_at === at(4) && prs.get(last)?.state === "merged");
   say("M5 the ledger contains each requested URL once and never widens an empty selection", outcomes.length === 2 && outcomes.every((o: any) => urls.includes(o.prUrl)) && !empty.prs.size && !empty.outcomes.length);
+}
+
+{
+  const { a, tokens } = hub();
+  const path = `/v1/montrics/accepted-cost?from=${at(7)}&to=${at(0)}`;
+  const read = async (token: string) => (await call(a, "GET", path, token)).body;
+  const issue = { issue_ref: "red/api#95" };
+  await ingest(a, "src-cost", "first", eventsOf("first", "red/api", "failed", 10, issue));
+  const empty = await read(tokens.ann!);
+  say("9.5 failed work alone has no unit cost", empty.accepted === 0 && empty.per_accepted_usd === null, empty);
+
+  const retry = eventsOf("retry", "red/api", "running", 3, issue);
+  const invoice = { session_id: "build", invoice_id: "bill-1", usd: 2 };
+  const pr = "https://github.com/red/api/pull/95";
+  retry.push(
+    ev("retry", 2, at(3, 2), "cost", invoice, "implement"),
+    ev("retry", 3, at(3, 3), "cost", invoice, "implement"),
+    ev("retry", 4, at(3, 4), "cost", { session_id: "read", usd: 1 }, "review"),
+    ev("retry", 5, at(3, 5), "review.cost", { cost_iteration: "read", usd: 1 }),
+    ev("retry", 6, at(3, 6), "cost", { session_id: "repair", usd: null }, "fix"),
+    ev("retry", 7, at(3, 7), "receipt.sealed", { verdict: "VERIFIED", signed: false, receipt_sha256: "c".repeat(64), path: null, not_proven: [] }, "seal"),
+    ev("retry", 8, at(3, 8), "run.completed", { verdict: "VERIFIED", pr_url: pr, cost_usd: 5 }),
+  );
+  await ingest(a, "src-cost", "retry", retry);
+  a.db.insert(schema.prOutcomes).values({ prUrl: pr, repo: "red/api", state: "merged", mergedAt: at(2), checkedAt: at(1) }).run();
+  (await import(`${cp}/server/montrics_facts.ts`)).forgetFacts(a.db);
+  const result = await read(tokens.ann!);
+  say("9.5 one merge includes the earlier failure, one invoice and one review, with repair unpriced",
+    result.accepted === 1 && result.tries === 2 && result.known_usd === 3.5 && result.missing === 1 &&
+    result.total_usd === null && result.per_accepted_usd === null && result.stages.some((s: any) => s.stage === "Repair" && s.missing === 1), result);
+  const { a: isolated, tokens: users } = hub();
+  const partial = eventsOf("partial", "red/api", "running", 3, issue);
+  partial.push(
+    ev("partial", 2, at(3, 2), "cost", invoice, "implement"),
+    ev("partial", 3, at(3, 3), "receipt.sealed", { verdict: "VERIFIED", signed: false, receipt_sha256: "c".repeat(64), path: null, not_proven: [] }, "seal"),
+    ev("partial", 4, at(3, 4), "run.completed", { verdict: "VERIFIED", pr_url: pr }),
+  );
+  await ingest(isolated, "src-cost", "partial", partial);
+  isolated.db.update(schema.runs).set({ costUsd: null, partialUsd: 2 }).run();
+  isolated.db.insert(schema.prOutcomes).values({ prUrl: pr, repo: "red/api", state: "merged", mergedAt: at(2), checkedAt: at(1) }).run();
+  const incomplete = (await call(isolated, "GET", path, users.ann!)).body;
+  say("9.5 a priced stage with an incomplete run has no unit cost",
+    incomplete.accepted === 1 && incomplete.known_usd === 2 && incomplete.missing === 1 &&
+    incomplete.total_usd === null && incomplete.per_accepted_usd === null, incomplete);
+  const collision = await ingest(a, "src-cost", "retry",
+    [ev("retry", 2, at(3, 2), "cost", { ...invoice, usd: 20 }, "implement")]);
+  const disputed = await read(tokens.ann!);
+  say("a conflicting invoice contributes no trusted dollars and preserves the earlier attempt",
+    collision === 409 && disputed.accepted === 1 && disputed.tries === 2 && disputed.known_usd === 0.5 &&
+    disputed.missing === 1 && disputed.per_accepted_usd === null, [collision, disputed]);
+  const other = await read(tokens.cat!);
+  say("9.5 costs stay inside the caller's organisation", other.accepted === 0 && other.known_usd === 0, other);
+  const invalid = await call(a, "GET", "/v1/montrics/accepted-cost", tokens.ann!);
+  say("9.5 a missing period is rejected", invalid.status === 400, invalid.body);
+  const earlier = (await call(a, "GET", `/v1/montrics/accepted-cost?from=${at(12)}&to=${at(4)}`, tokens.ann!)).body;
+  say("9.5 a period before the merge has no accepted work", earlier.accepted === 0 && earlier.per_accepted_usd === null, earlier);
 }

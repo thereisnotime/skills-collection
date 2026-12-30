@@ -8,6 +8,7 @@
 // unreadable.ts look without `age >= 0` (damaged records and dates).
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { Database } from "bun:sqlite";
 const [, , ROOT, T, PG] = process.argv as [string, string, string, string, string];
 const CP = join(ROOT, "packages/control-plane/src");
@@ -31,7 +32,7 @@ const TOKEN = "store-suite-owner-token", J = { "content-type": "application/json
 const ev = (run: string, seq: number, type = seq === 0 ? "run.started" : "stage.started") => ({ v: 1, seq, ts: new Date(Date.UTC(2026, 11, 1, 0, 0, seq)).toISOString(), run, type, stage: null, data: seq === 0 ? { origin_repo: "acme/api", provider: "claude" } : { n: seq } });
 
 await leg("two Hub servers on one database, both written to at once: no event is lost, none is kept twice, and every run's row is up to date", async () => {
-  const store = database(), dir = join(T, "two"), env = { PATH: process.env.PATH ?? "", HOME: dir, TMPDIR: dir, LOKI_NO_UPDATE_CHECK: "1", LOKI_TELEMETRY_DISABLED: "true", PORT: "0", LOKI_CONTROL_DB: store, LOKI_CONTROL_TOKEN: TOKEN, LOKI_QUEUE: "control", LOKI_QUEUE_MAX_ACTIVE: "100", LOKI_QUEUE_MAX_ACTIVE_PER_REPO: "100", LOKI_CONTROL: "0" };
+  const store = database(), dir = join(T, "two"), env = { PATH: process.env.PATH ?? "", HOME: dir, TMPDIR: dir, LOKI_NO_UPDATE_CHECK: "1", LOKI_TELEMETRY_DISABLED: "true", PORT: "0", LOKI_CONTROL_DB: store, LOKI_CONTROL_REQUIRE_POSTGRES: "1", LOKI_CONTROL_TOKEN: TOKEN, LOKI_QUEUE: "control", LOKI_QUEUE_MAX_ACTIVE: "100", LOKI_QUEUE_MAX_ACTIVE_PER_REPO: "100", LOKI_CONTROL: "0" };
   mkdirSync(dir, { recursive: true });
   const servers = [1, 2].map(() => Bun.spawn(["bun", join(CP, "server/serve.ts")], { cwd: dir, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" })); // both make the empty database's tables at once
   try {
@@ -90,6 +91,10 @@ await leg("no Hub statement holds a function only SQLite has that toPg leaves in
   eq([...sent, ...literal].filter(left), [], "statements Postgres cannot read");
   for (const store of [":memory:", database()]) {
     const { sqlite, db } = openDb(store), at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    const row = sqlite.query("select json_set(?, '$.revision', ?, '$.last_unstarted', ?) as updated")
+      .get('{"revision":"old","keep":1}', "fresh", "item-42") as { updated: string };
+    const { revision, last_unstarted, keep } = JSON.parse(row.updated);
+    eq([revision, last_unstarted, keep], ["fresh", "item-42", 1], "both feedback updates preserve the other fields");
     const put = (run: string, seq: number, ts: string, data: string) => sqlite.query("insert into events (source_id, run_id, seq, ts, type, stage, data, line_sha256, received_at) values ('s', ?, ?, ?, 'network.summary', null, ?, '', '')").run(run, seq, ts, data);
     put("good", 1, at(9), JSON.stringify({ refused: [{ host: "a.example", count: 2 }, { host: "b.example" }] })); put("good", 2, at(5), JSON.stringify({ refused: [{ host: "b.example", count: 4 }] }));
     put("bad", 1, at(4), "{\"refused\": [{"); put("none", 1, at(3), JSON.stringify({ refused: [] })); put("odd", 1, at(2), JSON.stringify({ refused: "x" })); put("old", 1, at(31 * 1440), JSON.stringify({ refused: [{ host: "a.example", count: 1 }] }));
@@ -100,10 +105,14 @@ await leg("no Hub statement holds a function only SQLite has that toPg leaves in
 // red when wentOn orders by rowid again, or reconcileDeadRuns asks SQLite how many rows it changed
 await leg("going on after a restart is read on both stores: its rows are ordered by a column Postgres has, and no Hub statement asks SQLite's changes()", async () => {
   const { wentOn } = await import(join(CP, "server/reconcile.ts"));
+  const { recordAction } = await import(join(CP, "server/audit.ts"));
   eq(/\bchanges\(\)/.test(readFileSync(join(CP, "server/reconcile.ts"), "utf8")), false, "a function Postgres does not have");
   for (const store of [":memory:", database()]) {
     const { sqlite, db } = openDb(store);
-    for (const result of ["intent", "ok"]) sqlite.query("insert into actions (ts, actor, kind, target, result, detail) values ('2026-12-01T00:00:00Z', 'test', 'run.went_on', 's/r', ?, 'settled 1')").run(result);
+    for (const result of ["intent", "ok"]) {
+      const id = recordAction(sqlite, { ts: "2026-12-01T00:00:00Z", actor: "test", kind: "run.went_on", target: "s/r", result, detail: "settled 1" });
+      eq(sqlite.query("select result from actions where id = ?").get(id), { result }, "the exact action inserted");
+    }
     eq(wentOn(db, "s", "r")?.result, "ok", `the newest row on ${storeLabel(store).slice(0, 12)}`);
     sqlite.close();
   }
@@ -169,6 +178,69 @@ await leg("a database URL connects or refuses with one line that holds no passwo
   }
   eq(readdirSync(dir), ["home"], "no file named after the URL");
 });
+await leg("a Hub requiring Postgres refuses missing or mistaken Secrets before opening a file, including a CLI override", () => {
+  const dir = join(T, "required"); mkdirSync(dir, { recursive: true });
+  const cli = ["bun", join(ROOT, "loki-ts/src/cli.ts"), "control", "serve"];
+  for (const cmd of [cli, ["bun", join(CP, "server/serve.ts")]]) {
+    for (const value of [undefined, "", "pgsecret.db", "postgres://user:pgsecret@localhost", "bad-flag", ...(cmd === cli ? ["override"] : [])]) {
+      const env = { PATH: process.env.PATH ?? "", HOME: dir, TMPDIR: dir, LOKI_NO_UPDATE_CHECK: "1", LOKI_TELEMETRY_DISABLED: "true", LOKI_CONTROL_PORT: "0", PORT: "0",
+        LOKI_CONTROL_REQUIRE_POSTGRES: value === "bad-flag" ? "pgsecret" : "1", ...(value !== undefined ? { LOKI_CONTROL_DB: value === "override" ? `${PG}/postgres` : value } : {}) };
+      const p = Bun.spawnSync(value === "override" ? [...cmd, "--db", "pgsecret.db"] : cmd, { cwd: dir, env, stdin: "ignore", timeout: 10_000 });
+      const text = `${p.stdout}${p.stderr}`;
+      eq([p.exitCode, text.includes("LOKI_CONTROL_REQUIRE_POSTGRES"), text.includes("pgsecret")], [2, true, false], cmd === cli ? "CLI" : "server");
+    }
+  }
+  eq([join(dir, "pgsecret.db"), join(dir, "control.db"), join(dir, ".loki/control/control.db")].some((f) => existsSync(f)), false, "no fallback database");
+});
+await leg("a local store can serve a standalone Hub but never replace the configured Postgres writer", async () => {
+  const local = createApp({ dbPath: ":memory:", loopbackOnly: true, repoDir: T });
+  const shared = { db: local.db, sqlite: local.db.$client };
+  const remote = createApp({ dbPath: "postgres://u:pgsecret@writer.invalid/hub", far: { names: ["localhost"], public_url: null, shared }, repoDir: T });
+  try {
+    for (const [server, status] of [[local, 200], [remote, 503]] as const) {
+      const res = await server.app.request("http://localhost/ready", { headers: { host: "localhost" } });
+      eq([res.status, await res.json()], [status, { ready: status === 200 }], "only the standalone listener is ready");
+    }
+  } finally { remote.close(); local.close(); }
+});
+await leg("readiness rejects another database, a read-only session and a blocked table, then reconnects without restarting the Hub", async () => {
+  const url = database(), lock = new PgDatabase(url);
+  const hub = createApp({ dbPath: url, loopbackOnly: true, tenancy: true, queue: true, token: TOKEN, repoDir: T });
+  const probe = async (p: string) => {
+    const r = await hub.app.request(`http://localhost${p}`, { headers: { host: "localhost" } });
+    eq(r.headers.get("cache-control"), "no-store", "probe cannot be served from cache");
+    return [r.status, await r.json()];
+  };
+  try {
+    eq(await probe("/ready"), [200, { ready: true }], "writer");
+    // Keep the actual session and SQL probe. Simulate a relay sending a
+    // healthy connection to a different named database on the same host.
+    Object.assign(hub.db.$client, { expectedDatabase: "other_writer" });
+    eq(await probe("/ready"), [503, { ready: false }], "wrong writer");
+    Object.assign(hub.db.$client, { expectedDatabase: new URL(url).pathname.slice(1) });
+    eq(await probe("/ready"), [200, { ready: true }], "correct writer restored");
+    hub.db.$client.exec("set default_transaction_read_only = on");
+    eq(await probe("/ready"), [503, { ready: false }], "read-only connection");
+    eq(await probe("/ready"), [200, { ready: true }], "new writer connection");
+    hub.db.$client.exec("set statement_timeout = 6000");
+    const { pid } = hub.db.$client.query("select pg_backend_pid() as pid").get();
+    lock.exec("begin"); lock.exec("lock table sources in access exclusive mode");
+    const start = Date.now();
+    eq(await probe("/ready"), [503, { ready: false }], "blocked query");
+    ok(Date.now() - start < 4000, "readiness must beat the shorter chart timeout");
+    eq(await probe("/live"), [200, { live: true }], "a blocked store cannot fail liveness");
+    lock.exec("rollback");
+    eq(await probe("/ready"), [200, { ready: true }], "after unblock");
+    const oldSession = () => lock.query("select 1 from pg_stat_activity where pid = ?").get(pid);
+    for (let i = 0; i < 40 && oldSession(); i++) await Bun.sleep(50);
+    ok(!oldSession(), "the timed-out database session was retired");
+    hub.db.$client.close();
+    eq(await probe("/live"), [200, { live: true }], "process is alive without the store");
+    eq(await probe("/ready"), [503, { ready: false }], "store closed");
+    const [status, health] = await probe("/health");
+    eq([status, "db" in health, "install_path" in health, health.sign_in], [200, false, false, null], "unknown tenancy hides owner details");
+  } finally { lock.close(); hub.close(); }
+});
 await leg("a connection the database drops is made again: the next call answers, and /ready says so", async () => {
   const url = database(), dir = join(T, "drop"); mkdirSync(join(dir, "repo"), { recursive: true });
   const app = createApp({ dbPath: url, repoDir: join(dir, "repo"), answerDir: join(dir, "a"), loopbackOnly: false, token: TOKEN, tenancy: true });
@@ -178,6 +250,35 @@ await leg("a connection the database drops is made again: the next call answers,
   admin.query("select pg_terminate_backend(pid) from pg_stat_activity where datname = ?").all(name); await Bun.sleep(200);
   eq([await get("/v1/runs"), await get("/ready")], [200, 200], "after the drop");
   admin.close(); app.close();
+});
+await leg("losing the writer inside a transaction rolls back its work and never reconnects inside the callback", () => {
+  const pg = new PgDatabase(database()), admin = new PgDatabase(`${PG}/postgres`);
+  try {
+    pg.exec("create table effects (id integer)");
+    let calls = 0, pid = 0, lost = false, failed = false;
+    try {
+      pg.transaction(() => {
+        calls++;
+        pid = (pg.query("select pg_backend_pid() pid").get() as { pid: number }).pid;
+        pg.exec("insert into effects values (1)");
+        eq(admin.query("select pg_terminate_backend(?) killed").get(pid), { killed: 1 }, "only the transaction's backend");
+        const until = performance.now() + 3000;
+        while (admin.query("select 1 from pg_stat_activity where pid = ?").get(pid)) {
+          ok(performance.now() < until, "interrupted backend did not exit");
+          admin.exec("select pg_sleep(0.01)");
+        }
+        // Even if the callback handles a failed statement, the next one
+        // must never run on a replacement connection outside its lock.
+        try { pg.query("select 1").get(); } catch { lost = true; }
+        pg.exec("insert into effects values (2)");
+      })();
+    } catch { failed = true; }
+    eq([lost, failed, calls], [true, true, 1], "the statement and transaction both failed without replay");
+    ok((pg.query("select pg_backend_pid() pid").get() as { pid: number }).pid !== pid, "fresh session outside the callback");
+    eq(pg.query("select id from effects").all(), [], "no partial or replayed writes");
+    pg.transaction(() => pg.exec("insert into effects values (3)"))();
+    eq(pg.query("select id from effects").all(), [{ id: 3 }], "a new transaction can write");
+  } finally { pg.close(); admin.close(); }
 });
 await leg("a question to a closed database is refused at once, as a closed file refuses it: a timer that ticks once more never holds the process", () => { // plant: PgDatabase without `closed` (120 s of silence)
   const pg = new PgDatabase(database()), t0 = Date.now(); pg.close(); let said = "";
@@ -202,6 +303,62 @@ await leg("loki control copy moves a file store into an empty database: every ro
   for (const t of ["runs", "events", "changes", "actions", "audit", "orgs", "users", "memberships", "sources"]) { const rows = (h: typeof a) => (h.query(`select * from ${t}`).all() as object[]).map((r) => JSON.stringify(Object.entries(r).sort())).sort(); eq(rows(b), rows(a), t); }
   const { audit } = await import(join(CP, "server/audit.ts")); eq(audit(db, { kind: "after.copy", result: "ok" }), true, "a new action is numbered after the copied ones");
   a.close(); b.close(); const again = run(); eq([again.exitCode, /already holds runs/.test(String(again.stderr))], [1, true], "a second copy"); ok(existsSync(file), "the file stays");
+});
+await leg("an offline organisation restore checks references and audit links, preserves the other tenant and rolls back collisions", () => {
+  const src = join(T, "both.db"), dst = join(T, "only-b.db"), file = join(T, "a.json");
+  for (const path of [src, dst]) {
+    const { sqlite } = openDb(path);
+    for (const org of path === src ? ["a", "b"] : ["b"]) {
+      const id = org === "a" ? 1 : 2;
+      sqlite.query("insert into orgs (id,name,created_at) values (?,?,'1')").run(org, org);
+      sqlite.query("insert into sources values (?,'1','2')").run(org);
+      sqlite.query("insert into runs (org_id,source_id,run_id,started_at,last_seq,partial_usd,measured_sessions,total_sessions,input_tokens,output_tokens,tampered) values (?,?,'same','1',0,0,0,0,0,0,0)").run(org, org);
+      sqlite.query("insert into events (source_id,run_id,seq,ts,type,data,line_sha256,received_at) values (?,'same',0,'1','policy.decided',?,'','1')").run(org, JSON.stringify({ subject: org }));
+      sqlite.query("insert into actions (id,org_id,ts,actor,kind,target,result) values (?,?,'2','me','run.answer',?,'ok')").run(id, org, org + "/same");
+      // Hub removal leaves the stop action after the run and its source are gone.
+      if (org === "a") sqlite.exec("insert into actions (id,org_id,ts,actor,kind,target,result) values (3,'a','2','service','run.stopped','s/r','ok')");
+      sqlite.query("insert into audit (id,org_id,ts,actor,action,detail) values (?,?,'3','me','prune','{}')").run(id, org);
+    }
+    sqlite.close();
+  }
+  const rows = (path: string, org: string) => {
+    const db = openReadOnly(path);
+    try { return ["orgs", "sources", "runs", "events", "actions", "audit"].map(t =>
+      db.query(`select * from ${t} where ${t === "events" ? "source_id" : ["orgs", "sources"].includes(t) ? "id" : "org_id"}=?`).all(org)); }
+    finally { db.close(); }
+  };
+  const call = (code: number, ...args: string[]) => {
+    const p = Bun.spawnSync(["bun", join(ROOT, "loki-ts/src/cli.ts"), "control", ...args], { env: { HOME: T, PATH: process.env.PATH ?? "", LOKI_CONTROL_DB: src, LOKI_NO_UPDATE_CHECK: "1", LOKI_TELEMETRY_DISABLED: "true" } });
+    eq(p.exitCode, code, `${args[0]} ${p.stderr}`);
+  };
+  const restore = ["restore", file, "--org", "a", "--into", dst], before = rows(dst, "b"), empty = rows(dst, "a");
+  call(0, "backup", file, "--org", "a");
+  const original = readFileSync(file, "utf8"), copy = JSON.parse(original);
+  eq([copy.rows.events.map((e: { source_id: string }) => e.source_id), copy.audit.count], [["a"], 5], "only A and its audit");
+  const replace = (data: string) => {
+    writeFileSync(file, data);
+    writeFileSync(file + ".sha256", createHash("sha256").update(data).digest("hex"));
+  };
+  for (const damage of ["reference", "audit"]) {
+    const bad = JSON.parse(original);
+    if (damage === "reference") bad.rows.events[0].source_id = "b";
+    else bad.rows.actions[0].actor = "changed";
+    replace(JSON.stringify(bad));
+    call(1, ...restore);
+    eq([rows(dst, "a"), rows(dst, "b")], [empty, before], damage);
+  }
+  replace(original);
+  call(0, ...restore, "--dry-run");
+  eq([rows(dst, "a"), rows(dst, "b")], [empty, before], "dry run");
+  const collision = new Database(dst);
+  collision.exec("update audit set id=1 where org_id='b'");
+  call(1, ...restore);
+  eq(rows(dst, "a"), empty, "a late audit id collision rolls back every insert");
+  collision.exec("update audit set id=2 where org_id='b'");
+  collision.close();
+  call(0, ...restore);
+  call(1, ...restore);
+  eq([rows(dst, "a"), rows(dst, "b")], [rows(src, "a"), before], "all rows and original audit ids");
 });
 for (const l of out) console.log(l);
 process.exit(0);

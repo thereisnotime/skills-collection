@@ -201,7 +201,10 @@ for n in $(rb 'import { SETTINGS } from "./src/cli/registry.ts"; console.log(SET
 done
 [ -z "$set_unread" ] && ok "every supported setting is read by code" || bad "settings listed but read by no code:$set_unread"
 set_count="$(cd "$ROOT/loki-ts" && bun scripts/gen-command-lists.ts settings-count 2>&1 | sed -n 's/^LOKI_ names read by the code: \([0-9]*\);.*/\1/p')"
-SET_CEILING=1241 # LOKI_USAGE_REPORTED prevents double counting when run and quick delegate to start. 1240 is what is left after the routes no run took, the cheap-first start and six quiet switches were deleted; before that 1285 adds, on purpose, LOKI_CHAT_SLACK_APP_TOKEN (the listening chat connection) and LOKI_TOOL_DOOR_URL (where a building session finds the company tools); 1283 adds, on purpose, the four names of the chat door (LOKI_CHAT_ADAPTER, LOKI_CHAT_SLACK_SIGNING_SECRET, LOKI_CHAT_SLACK_TOKEN, LOKI_CHAT_STAND_IN_URL); 1279 adds, on purpose, LOKI_CONTROL_DB_CHECK_MS (how often the Hub looks whether its database file is still there); 1278 adds, on purpose, LOKI_DEBUG (the details behind a plain "something stopped" line); 1277 adds, on purpose, the names of known holes (LOKI_HOLE_SCANNER, _COMMAND, _STANDIN, LOKI_OSV_URL, LOKI_EXPLOITED_LIST, _STANDIN, _URL), of code hosts and pushing (LOKI_CODE_HOSTS, LOKI_FORGEJO_TOKEN, LOKI_GITLAB_TOKEN, LOKI_PUSH_TOKEN), of the served Hub (LOKI_CONTROL_TLS_CERT, _KEY, LOKI_CONTROL_SHARE_FILE, LOKI_CONTROL_FROM_SOURCE, LOKI_SSO_SECRET), of one change in many repositories (LOKI_WIDE_ID, _ITEM, _LAUNCHER, _WAY_SHA256), of the hang watch (LOKI_E10_HANG_SAMPLE_S, _WATCH_S), LOKI_E10_ASKED_READER and LOKI_JOURNEYS_EVERY, less the three LOKI_EARNED_MERGE names; before that 1241, the names 13.11.0 and 13.12.0 came with (jobs that repeat: LOKI_JOB, LOKI_JOB_FIRING, LOKI_JOBS_TICK_MS, LOKI_LINE, LOKI_WORK_ID; notices by mail and Teams: LOKI_SMTP_URL, LOKI_TEAMS_WEBHOOK_URL, LOKI_NOTIFY_*; LOKI_PARTS_ROOT), less the three label settings 13.13.0 took out, the name of a followed run (LOKI_FOLLOWED_FROM) and the names of the plan wait (LOKI_PLAN_WAIT) and of the secret stores (LOKI_SECRET_ and its five endings); scripts/ is counted too (the verify limits live there); lowered when names are deleted (the legacy shim went in 12.0.0); a new name raises the count and fails here until it is registered or the ceiling is raised on purpose
+# Six shipped names since 1242 cover approved examples, canary and model cohorts,
+# the PR proof directory, queue routes and queue receipts. Four new names cover
+# outbound reporting, queue observation and the settlement account and public key.
+SET_CEILING=1254 # LOKI_CONTROL_EVIDENCE_HOLDS and LOKI_MERGE_QUEUE_EVIDENCE_DIR locate operator evidence. LOKI_CONTROL_REQUIRE_POSTGRES makes the Hub refuse a local database when the operator requires PostgreSQL. LOKI_USAGE_REPORTED prevents double counting when run and quick delegate to start. 1240 is what is left after the routes no run took, the cheap-first start and six quiet switches were deleted; before that 1285 adds, on purpose, LOKI_CHAT_SLACK_APP_TOKEN (the listening chat connection) and LOKI_TOOL_DOOR_URL (where a building session finds the company tools); 1283 adds, on purpose, the four names of the chat door (LOKI_CHAT_ADAPTER, LOKI_CHAT_SLACK_SIGNING_SECRET, LOKI_CHAT_SLACK_TOKEN, LOKI_CHAT_STAND_IN_URL); 1279 adds, on purpose, LOKI_CONTROL_DB_CHECK_MS (how often the Hub looks whether its database file is still there); 1278 adds, on purpose, LOKI_DEBUG (the details behind a plain "something stopped" line); 1277 adds, on purpose, the names of known holes (LOKI_HOLE_SCANNER, _COMMAND, _STANDIN, LOKI_OSV_URL, LOKI_EXPLOITED_LIST, _STANDIN, _URL), of code hosts and pushing (LOKI_CODE_HOSTS, LOKI_FORGEJO_TOKEN, LOKI_GITLAB_TOKEN, LOKI_PUSH_TOKEN), of the served Hub (LOKI_CONTROL_TLS_CERT, _KEY, LOKI_CONTROL_SHARE_FILE, LOKI_CONTROL_FROM_SOURCE, LOKI_SSO_SECRET), of one change in many repositories (LOKI_WIDE_ID, _ITEM, _LAUNCHER, _WAY_SHA256), of the hang watch (LOKI_E10_HANG_SAMPLE_S, _WATCH_S), LOKI_E10_ASKED_READER and LOKI_JOURNEYS_EVERY, less the three LOKI_EARNED_MERGE names; before that 1241, the names 13.11.0 and 13.12.0 came with (jobs that repeat: LOKI_JOB, LOKI_JOB_FIRING, LOKI_JOBS_TICK_MS, LOKI_LINE, LOKI_WORK_ID; notices by mail and Teams: LOKI_SMTP_URL, LOKI_TEAMS_WEBHOOK_URL, LOKI_NOTIFY_*; LOKI_PARTS_ROOT), less the three label settings 13.13.0 took out, the name of a followed run (LOKI_FOLLOWED_FROM) and the names of the plan wait (LOKI_PLAN_WAIT) and of the secret stores (LOKI_SECRET_ and its five endings); scripts/ is counted too (the verify limits live there); lowered when names are deleted (the legacy shim went in 12.0.0); a new name raises the count and fails here until it is registered or the ceiling is raised on purpose
 [ -n "$set_count" ] && [ "$set_count" -le "$SET_CEILING" ] && ok "the code reads $set_count LOKI_ names (ceiling $SET_CEILING)" || bad "the code reads ${set_count:-?} LOKI_ names, above the ceiling $SET_CEILING: register the new one in SETTINGS or lower the others"
 quiet_back=""
 for n in LOKI_REPO_PROFILE LOKI_REPO_PROFILE_MAX_CHARS LOKI_REPO_PROFILE_TTL_SECONDS LOKI_STATUS_PROBE_RETRY_DELAY_MS LOKI_CONTROL_KEEP_MS LOKI_CONTROL_REPLACE_WAIT_MS LOKI_LABELS LOKI_VPR_PY; do
@@ -654,6 +657,24 @@ if command -v cargo >/dev/null && command -v rustc >/dev/null; then
         git add -- src/lib.rs; git commit -qm fix
         vcv --base main --no-llm >/dev/null
         vcf 'd["verdict"], g["tests"]["runner"], d["proof"]["by"]'
+        # The same new case can accompany old evidence but cannot replace it.
+        git checkout -qb mixed
+        printf '#[test]\nfn other() { assert_eq!(prices::total(3,4),12); }\n' > tests/extra.rs
+        git add -- tests/extra.rs; git commit -qm "add a separate case"
+        vcv --base main --no-llm >/dev/null
+        vcf 'd["verdict"],d["proof"]["by"]'
+        printf '#[test]\nfn order() { assert_eq!(prices::total(2,2),4); }\n' > tests/order.rs
+        git add -- tests/order.rs; git commit -qm "replace the old assertions"
+        rc=0; vcv --base main --no-llm >/dev/null || rc=$?
+        [ "$rc" = 1 ] && vcf 'd["verdict"],d["proof"]["stands"]'
+        git checkout -qb sample main
+        git restore --source=mixed -- tests/order.rs
+        git add -- tests/order.rs; git commit -qm "green sample"
+        git restore --source=mixed -- src/lib.rs tests/extra.rs
+        git add -- src/lib.rs tests/extra.rs; git commit -qm "fix and new case only"
+        rc=0; vcv --base HEAD^ --no-llm >/dev/null || rc=$?
+        [ "$rc" = 1 ] && vcf 'd["verdict"],d["proof"]["stands"]'
+        git checkout -q fix
         printf 'pub fn total(n:i32,p:i32) -> i32 { n * p + 0 }\n' > src/lib.rs
         git add -- src/lib.rs; git commit -qm equivalent
         rc=0; vcv --base HEAD^ --no-llm >/dev/null || rc=$?
@@ -683,6 +704,9 @@ if command -v cargo >/dev/null && command -v rustc >/dev/null; then
         [ "$rc" = 1 ] && vcf 'd["verdict"],"ignores the limit" in d["proof"]["why"]'
     )"
     [ "$vc_cargo" = "('VERIFIED', 'cargo-test', 'tests/order.rs > order')
+('VERIFIED', 'tests/order.rs > order')
+('CONCERNS', False)
+('CONCERNS', False)
 CONCERNS
 ('CONCERNS', 'pass')
 ('VERIFIED', 'tests/order.rs > order')
@@ -1742,9 +1766,86 @@ tel_old="$(git -C "$ROOT" grep -nIiE 'no usage reports unless you turn them on|u
 tel_st="$(HOME="$T/tel-home" run bin/loki telemetry help 2>&1 </dev/null)"
 grep -Fq "$tel_default" <<< "$tel_st" && grep -Fq 'loki telemetry off' <<< "$tel_st" \
     && ok "telemetry help states the default and how to stop reports" || bad "telemetry help lacks the default or opt-out"
-# Plain `loki onboard` with Bun present says the tour was removed and names loki onboard pr; it never tells a person to install Bun.
-ob="$(run bin/loki onboard 2>&1 </dev/null)"; ob_h="$(run bin/loki onboard --help 2>&1 </dev/null)"
-case "$ob$ob_h" in *"needs the Bun runtime"*) bad "loki onboard tells a person who has Bun to install Bun" ;; *"loki onboard pr"*) ok "loki onboard and loki onboard --help print the one true sentence (the tour was removed; use loki onboard pr)" ;; *) bad "loki onboard printed: $ob" ;; esac
+# Onboarding on a fresh checkout: fixed hints only, even with a repository script or a named pipe.
+obd="$T/onboard"; mkdir -p "$obd/empty" "$obd/.github/workflows"
+ob() { (cd "$obd" && run "$ROOT/bin/loki" onboard "$@" </dev/null); }
+printf '%s\n' '{"scripts":{"test":"touch SHOULD_NOT_RUN","lint":"echo PRIVATE_TEXT"}}' >"$obd/package.json"
+touch "$obd/bun.lock" "$obd/tsconfig.json" "$obd/go.mod"
+printf '%s\n' 'run: npm run build PRIVATE_TEXT' >"$obd/.github/workflows/ci.yml"
+ob_json="$(ob --json)" && python3 -c '
+import json,sys
+r=json.load(sys.stdin)
+assert r["executed"] is False and set(r["stacks"])=={"node","typescript","go"}
+assert {(c["command"],c["source"]) for c in r["checks"] if c["kind"]=="test"}=={("bun run test","package.json"),("go test ./...","go.mod")}
+assert all(c["source"] in ("go.mod","package.json") for c in r["checks"])
+assert r["sample"]=="loki tour" and "PRIVATE_TEXT" not in str(r) and "SHOULD_NOT_RUN" not in str(r)
+' <<<"$ob_json" && [ ! -e "$obd/SHOULD_NOT_RUN" ] && [ ! -e "$obd/.loki" ] \
+    && ok "onboard reports two test candidates without running scripts, reading workflow arguments or creating project state" || bad "local onboarding report"
+# Isolate PATH and credentials so neither the host daemon nor a configured model can affect readiness.
+obbin="$T/onboard-bin"; mkdir "$obbin"
+ob_probe() {
+    (cd "$obd" && env -i HOME="$T" TMPDIR="$T" PATH="$obbin" LOKI_VPR_DOCKER="${LOKI_VPR_DOCKER:-}" LOKI_NO_UPDATE_CHECK=1 LOKI_TELEMETRY_DISABLED=true \
+        DOCKER_HOST="${ob_host:-}" DOCKER_CONTEXT="${ob_context:-}" ANTHROPIC_API_KEY="${ob_key:-}" \
+        "$(command -v bun)" --no-env-file --no-install "$LOKI_TS_ENTRY" onboard "$@")
+}
+printf '#!/bin/sh\necho unexpected >> "%s/calls"\nexit 1\n' "$obbin" >"$obbin/gh"
+chmod +x "$obbin/gh"; ln -s gh "$obbin/git"
+ob_case() {
+    local report rc
+    report="$(ob_probe --preflight --json)"; rc=$?
+    [ "$rc" = "$1" ] && python3 -c '
+import json,sys
+r=json.load(sys.stdin)
+p=r["preflight"]
+assert r["checks"] and not r["executed"]
+assert p["ready"] == (sys.argv[1]=="0") and p["docker_daemon"]==sys.argv[2]
+assert p["missing_tools"]==sys.argv[3:] and p["model"]=={"required":False,"setup_detected":False}
+if not p["ready"]:
+    assert p["next"]==r["next"] and "loki onboard --preflight" in p["next"]
+    if p["missing_tools"]: assert all(t in p["next"] for t in p["missing_tools"])
+    if p["docker_daemon"]=="unreachable": assert "Start Docker" in p["next"]
+' "$@" <<<"$report" && ok "onboard preflight $2" || bad "onboard preflight $2"
+}
+mv "$obbin/gh" "$obbin/hidden"
+ob_case 2 not_checked git gh docker
+mv "$obbin/hidden" "$obbin/gh"
+ob_case 2 not_checked docker
+cat >"$obbin/docker" <<'SH'
+#!/bin/sh
+echo "$*" >> "$PATH/calls"
+[ -f "$PATH/version" ] || exit 1
+read -r version < "$PATH/version"
+echo "$version"
+SH
+chmod +x "$obbin/docker"
+ob_case 2 unreachable
+echo unknown >"$obbin/version"
+ob_case 2 unreachable
+echo 27.0.1 >"$obbin/version"
+ob_case 0 running
+ob_host=tcp://remote.invalid:2375 ob_case 2 unsupported_context
+ob_context=other ob_case 2 unsupported_context
+LOKI_VPR_DOCKER="$obbin/missing" ob_case 2 not_checked docker
+ob_text="$(ob_key=fixture-only ob_probe --preflight)" && [[ "$ob_text" == *"Optional model setup: detected, unverified"* && "$ob_text" != *fixture-only* ]] \
+    && ok "API setup is an unverified hint without exposing the key" || bad "onboard optional model hint"
+ob_json="$(ob_probe --json)" && [[ "$ob_json" != *preflight* ]] \
+    && [ "$(cat "$obbin/calls")" = "$(printf 'info --format {{.ServerVersion}}\n%.0s' 1 2 3 4)" ] \
+    && ok "only explicit preflight probes Docker info, without login or pull" || bad "unexpected onboarding probes"
+printf 'no' >"$obd/package.json"; ln -s package.json "$obd/pyproject.toml"; mkfifo "$obd/Makefile"
+python3 -c 'import sys;open(sys.argv[1],"wb").truncate(1048577)' "$obd/Cargo.toml"
+ob_json="$(ob --json)" && python3 -c '
+import json,sys
+r=json.load(sys.stdin)
+assert {"Makefile","pyproject.toml","package.json","Cargo.toml"} <= set(r["skipped"])
+assert set(r["stacks"])=={"go","typescript"}
+assert all(c["source"]=="go.mod" for c in r["checks"])
+' <<<"$ob_json" && ok "onboard skips malformed manifests, links and pipes" || bad "onboard skipped files"
+ob_empty="$(cd "$obd/empty" && run "$ROOT/bin/loki" onboard)" && [[ "$ob_empty" == *"No root test command"* && "$ob_empty" == *"loki tour"* ]] \
+    && ok "empty folder has an offline next step" || bad "empty folder onboarding"
+ob_h="$(ob --help)" && [[ "$ob_h" == *"loki onboard org"* && "$ob_h" == *"loki onboard pr"* ]] \
+    && ok "onboard help keeps host actions separate" || bad "onboard help"
+ob --run >"$T/onboard-refusal"; ob_rc=$?
+[ "$ob_rc" = 2 ] && ok "onboard refuses unknown actions" || bad "onboard accepted --run"
 # ---- LANE 9 legs end ----
 
 # ---- LAUNCH lane legs (#856) ----

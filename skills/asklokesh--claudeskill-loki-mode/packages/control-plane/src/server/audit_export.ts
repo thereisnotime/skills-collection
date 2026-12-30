@@ -1,6 +1,9 @@
 // The audit records a security team takes out of the Hub (#850): runs, with who or what started each and how it was signed in; what people and services did
 // through the Hub; and policy decisions. New file: audit.ts writes the rows and routes/audit.ts pages them; the export route, `loki audit export` and the
 // stream to a sink (audit_stream.ts) all send these same records.
+import { createHash } from "node:crypto";
+import { proxyAuthority } from "../../../../loki-ts/src/util/safe_types.ts";
+import { getRetention } from "../db/prune.ts";
 import { readCell } from "../db/unreadable.ts";
 import { currentLabel } from "../../../../loki-ts/src/engine10/types.ts";
 import type { Database } from "bun:sqlite";
@@ -49,6 +52,164 @@ const decided = (at: string): Reader => reader(`${RUN_ID} || '/' || seq id, ts, 
     const d = readCell(r.data, true) as Record<string, unknown>, said = (v: unknown): string | null => (typeof v === "string" ? v : null);
     return { type: "policy", ts: r.ts, org: r.org, id: r.id, actor: r.actor, action: said(d.action) ?? "policy.decided", target: said(d.subject) ?? said(d.change_id), result: said(d.decision), detail: said(d.reason), repo: r.repo };
   });
+/** Worker observations, not an inventory of all traffic. Never export the
+ * original URL, headers, request body, actor claims or decision explanation. */
+function destination(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > 4096 || /[\s\x00-\x1f\x7f\\]/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (!["http:", "https:"].includes(url.protocol) || !url.hostname || url.hostname.length > 253 ||
+        !/^[a-z0-9.\-]+$/.test(url.hostname)) return null;
+    return url.origin;
+  } catch { return null; }
+}
+
+// The proxy observes a socket authority, not necessarily an HTTP origin. Revalidate
+// the stored observation even when the run came from another worker.
+function networkTarget(data: Record<string, unknown> | null): string | null {
+  if (!data || !Object.hasOwn(data, "authority")) return destination(data?.destination);
+  const pair = typeof data.authority === "string" && /^([a-zA-Z0-9.-]{1,253}):([0-9]{1,5})$/.exec(data.authority);
+  return pair ? proxyAuthority(pair[1], Number(pair[2])) : null;
+}
+
+const network = (at: string): Reader => reader(`${RUN_ID} || '/' || seq id, ts, org_id org, data`,
+  "(select e.source_id, e.run_id, e.seq, e.ts, e.received_at, e.data, r.org_id from events e join runs r on r.source_id = e.source_id and r.run_id = e.run_id where e.type = 'network.decided') observed where 1 = 1",
+  at, `${RUN_ID} || '/' || ${numbered("seq")}`, (r) => {
+    let data: Record<string, unknown> | null = null;
+    try { data = readCell(r.data, true) as Record<string, unknown> | null; } catch { /* no raw fields */ }
+    const result = data?.decision === "allow" ? "allowed" : data?.decision === "deny" ? "blocked" : "unknown";
+    return { type: "network", action: "network.decided", id: r.id, ts: r.ts, org: r.org,
+      target: networkTarget(data), result };
+  });
+
+export function* outboundLines(sqlite: Database, org: string, since?: string): Generator<string> {
+  if (!sqlite.query("select 1 from orgs where id = ?").get(org)) throw new Error("Unknown organisation.");
+  const retention = getRetention(sqlite, org);
+  yield JSON.stringify({ type: "coverage", org, since: since ?? null, retention_days: { runs: retention.runs, events: retention.events },
+    scope: "Recorded network.decided events joined to retained runs only. Container workers can opt in with LOKI_AUDIT_OUTBOUND=1.",
+    blind_spots: ["Unreported requests, missing runs and expired logs are invisible.", "Proxy outcomes include connection failures. A decision does not prove a connection or enforcement.",
+      "Targets are HTTP or HTTPS origins or proxy host:port pairs. Unknown or unsupported destinations have a null target.",
+      "The proxy reports when sessions finish. Interrupted sessions and traffic outside that proxy can be missing.",
+      "External sink retention and cluster network enforcement are unknown."] }) + "\n";
+  for (const row of networkRows(sqlite, org, since)) yield JSON.stringify(row) + "\n";
+}
+
+function* networkRows(sqlite: Database, org: string, since?: string, until?: string): Generator<AuditRecord> {
+  const read = network("ts");
+  let after: Mark = [since ?? "", ""];
+  for (;;) {
+    const page = read(sqlite, { org, after, until, limit: PAGE });
+    for (const item of page) yield item.record;
+    if (page.length < PAGE) break;
+    after = page.at(-1)!.mark;
+  }
+}
+
+// Local comparison only. Worker timestamps can be session-end times, so compare
+// multiplicities within the same window rather than guessing request identities.
+type ComparisonRow = { run: string; authority: string; listed: boolean; worker: Counts; operator: Counts };
+type Counts = { allowed: number; blocked: number };
+const networkLimit = 50_000;
+const plainId = (s: unknown): s is string => typeof s === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(s) && redactSecrets(s) === s;
+function socketTarget(target: unknown): string | null {
+  if (typeof target !== "string" || redactSecrets(target) !== target) return null;
+  if (!target.startsWith("https://") && !target.startsWith("http://")) return networkTarget({ authority: target });
+  try {
+    const url = new URL(target);
+    return url.origin === target ? proxyAuthority(url.hostname, Number(url.port || (url.protocol === "https:" ? 443 : 80))) : null;
+  } catch { return null; }
+}
+
+export function compareOutbound(sqlite: Database, org: string, since: string, until: string,
+    log: Record<string, unknown>, policy: Record<string, unknown>, out: (line: string) => void): number {
+  if (!plainId(org) || !sqlite.query("select 1 from orgs where id = ?").get(org)) throw new Error("Unknown organisation.");
+  const scoped = (doc: Record<string, unknown>) => doc.org === org && doc.since === since && doc.until === until && Object.keys(doc).length === 4;
+  if (since >= until || !scoped(log) || !scoped(policy) || !Array.isArray(log.records) || !Array.isArray(policy.authorities) ||
+      log.records.length > networkLimit || policy.authorities.length > networkLimit) throw new Error("Check the evidence scope and size.");
+  const allowed = new Set<string>();
+  for (const value of policy.authorities) {
+    const authority = networkTarget({ authority: value });
+    if (!authority || authority !== value || redactSecrets(authority) !== authority || allowed.has(authority))
+      throw new Error("Expected unique canonical host:port entries.");
+    allowed.add(authority);
+  }
+  const records: unknown[] = log.records;
+  const rows = new Map<string, ComparisonRow>(), seen = new Set<string>();
+  const runs = new Map<string, { start: number; end: number }>();
+  const during = (run: string, ts: number) => {
+    const bounds = runs.get(run);
+    return !!bounds && bounds.start <= ts && ts <= bounds.end;
+  };
+  const gaps = { unknown_worker: 0, unknown_operator: 0, unscoped_operator: 0, runs_without_evidence: 0, tampered_runs: 0 };
+  let worker = 0;
+  const add = (side: "operator" | "worker", run: string, authority: string, result: keyof Counts) => {
+    const key = run + "/" + authority;
+    const row = rows.get(key) ?? { run, authority, listed: allowed.has(authority),
+      worker: { allowed: 0, blocked: 0 }, operator: { allowed: 0, blocked: 0 } };
+    row[side][result]++;
+    rows.set(key, row);
+    seen.add(run);
+  };
+  const retention = sqlite.transaction(() => {
+    const active = sqlite.query(`select source_id, run_id, started_at, ended_at, (tampered or conflict) tampered from runs where org_id = ?
+      and julianday(started_at) < julianday(?) and (ended_at is null or julianday(ended_at) >= julianday(?)) limit ?`).all(org, until, since, networkLimit + 1) as
+      { source_id: string; run_id: string; started_at: string; ended_at: string | null; tampered: number }[];
+    if (active.length > networkLimit) throw new Error("Use a smaller comparison window.");
+    for (const r of active) {
+      if (r.tampered) { gaps.tampered_runs++; continue; }
+      if (!plainId(r.source_id) || !plainId(r.run_id)) { gaps.runs_without_evidence++; continue; }
+      runs.set(r.source_id + "/" + r.run_id, { start: Date.parse(r.started_at), end: r.ended_at ? Date.parse(r.ended_at) : Infinity });
+    }
+    // Worker timestamps may omit fractional seconds. Include both boundary
+    // seconds in the indexed read and apply the exact half-open interval here.
+    const start = Date.parse(since), end = Date.parse(until);
+    let inspected = 0;
+    for (const row of networkRows(sqlite, org, since.slice(0, 19), until.slice(0, 19) + "Z")) {
+      if (++inspected > networkLimit) throw new Error("Use a smaller comparison window.");
+      const ts = Date.parse(String(row.ts));
+      if (ts < start || ts >= end) continue;
+      worker++;
+      if (!Number.isFinite(ts)) { gaps.unknown_worker++; continue; }
+      const run = typeof row.id === "string" ? row.id.replace(/\/[0-9]+$/, "") : "";
+      const target = socketTarget(row.target);
+      if (!during(run, ts) || !target || (row.result !== "allowed" && row.result !== "blocked")) { gaps.unknown_worker++; continue; }
+      add("worker", run, target, row.result);
+    }
+    return getRetention(sqlite, org);
+  })();
+  for (const value of records) {
+    const r = value as Record<string, unknown> | null;
+    if (!r || !plainId(r.source) || !plainId(r.run) || !runs.get(r.source + "/" + r.run)) { gaps.unscoped_operator++; continue; }
+    const authority = networkTarget(r);
+    if (Object.keys(r).length !== 5 || !authority || authority !== r.authority || redactSecrets(authority) !== authority ||
+        typeof r.ts !== "string" || !Number.isFinite(Date.parse(r.ts)) || new Date(r.ts).toISOString() !== r.ts ||
+        r.ts < since || r.ts >= until || !during(r.source + "/" + r.run, Date.parse(r.ts)) || (r.decision !== "allow" && r.decision !== "deny")) { gaps.unknown_operator++; continue; }
+    add("operator", r.source + "/" + r.run, authority, r.decision === "allow" ? "allowed" : "blocked");
+  }
+  gaps.runs_without_evidence += runs.size - seen.size;
+  let mismatched = 0, allowed_outside_list = 0, worker_only = 0, operator_only = 0;
+  const details = [...rows.values()].map(row => {
+    const same_counts = row.worker.allowed === row.operator.allowed && row.worker.blocked === row.operator.blocked;
+    const outside = !row.listed && (row.worker.allowed > 0 || row.operator.allowed > 0);
+    if (!row.operator.allowed && !row.operator.blocked) worker_only++;
+    if (!row.worker.allowed && !row.worker.blocked) operator_only++;
+    if (!same_counts) mismatched++;
+    if (outside) allowed_outside_list++;
+    return { type: "network_comparison", org, ...row, same_counts, allowed_outside_list: outside };
+  });
+  const now = Date.now(), window_open = Date.parse(until) > now;
+  const retention_risk = [retention.runs, retention.events].some(days => days !== null && Date.parse(since) < now - days * 86_400_000);
+  const incomplete = window_open || retention_risk || !worker || !records.length || worker_only > 0 || operator_only > 0 || Object.values(gaps).some(n => n > 0);
+  const outcome = mismatched || allowed_outside_list ? "discrepancy" : incomplete ? "incomplete" : "counts_match";
+  out(JSON.stringify({ type: "network_summary", org, since, until, outcome, incomplete, window_open, retention_risk, worker, operator: records.length,
+    mismatched, worker_only, operator_only, allowed_outside_list, ...gaps, retention_days: { runs: retention.runs, events: retention.events },
+    scope: "Counts per retained source/run and exact host:port, from since inclusive to until exclusive.",
+    blind_spots: ["Session-end events may cross the window. A denial may be a connection failure.",
+      "Missing traffic in both logs, expired runs and incomplete external capture cannot be ruled out. Counts do not prove enforcement."] }) + "\n");
+  for (const row of details) out(JSON.stringify(row) + "\n");
+  return outcome === "counts_match" ? 0 : 1;
+}
+
 export const SOURCES: readonly Source[] = [
   { name: "run.start", happened: reader(RUN, "runs where 1 = 1", "started_at", RUN_ID, runStart), arrived: reader(RUN, runsWith("run.started"), "received_at", RUN_ID, runStart) },
   { name: "run.end", happened: reader(RUN, "runs where 1 = 1", "ended_at", RUN_ID, runEnd), arrived: reader(RUN, runsWith("run.completed"), "received_at", RUN_ID, runEnd) },
@@ -56,6 +217,7 @@ export const SOURCES: readonly Source[] = [
   // what the command line removed; a run removed through the Hub is an action already
   { name: "removal", ...same(reader("id, ts, org_id org, actor, action, detail", "audit where action not like 'fixture.cleanup%' and action != 'run.remove'", "ts", numbered("id"), (r) => ({ type: "action", ts: r.ts, org: r.org, id: `removal/${r.id}`, actor: r.actor, action: r.action, result: "ok", detail: r.detail }))) },
   { name: "policy", happened: decided("ts"), arrived: decided("received_at") },
+  { name: "network", happened: network("ts"), arrived: network("received_at") },
 ];
 
 const csvCell = (v: string | number | null): string => {
@@ -115,6 +277,17 @@ export function* exportLines(sqlite: Database, o: { org?: string; since?: string
     if (!matches(record, o)) continue;
     yield format === "csv" ? `${FIELDS.map((f) => csvCell(record[f])).join(",")}\n` : `${JSON.stringify(record)}\n`;
   }
+}
+
+/** Link the same ordered records an auditor receives, including their original ids.
+ * Global action numbers can have gaps occupied by another organisation. */
+export function auditContinuity(sqlite: Database, org: string) {
+  let count = 0, head = "";
+  for (const line of exportLines(sqlite, { org }, "jsonl")) {
+    head = createHash("sha256").update(head).update(line).digest("hex");
+    count++;
+  }
+  return { count, head };
 }
 
 /** How many records one page looks through before it stops and says so, so a rare filter never holds the Hub up. */

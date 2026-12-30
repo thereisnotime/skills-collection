@@ -22,6 +22,7 @@ import { commandExists, run } from "../util/shell.ts";
 import { findPython3, runInline } from "../util/python.ts";
 import { BOLD, CYAN, DIM, GREEN, NC, RED, YELLOW } from "../util/colors.ts";
 import { firstRunOpen } from "../util/first_label.ts";
+import type { FixResult } from "./doctor_fix.ts";
 import { analyticsEnabled, emitFunnel } from "../util/funnel.ts";
 import { readEvents } from "../engine10/events.ts";
 import { eventsRelPath } from "../util/engine_origin.ts";
@@ -348,6 +349,8 @@ export type DoctorJson = {
   agent_sdk: AgentSdkPinCheck;
   // Requirements grouped by execution path from the shared table (autonomy/lib/setup-requirements.json).
   requirements: RequirementsReport & { first_task_ready: boolean };
+  /** Present only for an explicitly requested repair pass. */
+  fixes?: FixResult;
   summary: {
     passed: number;
     failed: number;
@@ -1039,20 +1042,23 @@ export interface CapabilityMismatch {
 
 export type ModelsRetrieve = (id: string, apiKey: string) => Promise<ModelCapabilities | null>;
 
-function supportedKeys(group: unknown): string[] {
-  if (!group || typeof group !== "object") return [];
-  return Object.entries(group as Record<string, unknown>)
-    .filter(([, v]) => !!v && typeof v === "object" && (v as { supported?: unknown }).supported === true)
-    .map(([k]) => k);
+function supportedKeys(group: unknown): string[] | null {
+  if (!group || typeof group !== "object" || Array.isArray(group)) return null;
+  const { supported, ...options } = group as Record<string, unknown>;
+  if (supported === false) return [];
+  const entries = Object.entries(options);
+  if (!entries.length || entries.some(([, v]) => typeof (v as { supported?: unknown } | null)?.supported !== "boolean")) return null;
+  return entries.filter(([, v]) => (v as { supported: boolean }).supported).map(([k]) => k);
 }
 
-/** Parse a models.retrieve body into effort levels and thinking types. Null when the body carries no capabilities object. */
+/** Missing capability data cannot verify an empty catalog list. */
 export function parseModelCapabilities(body: unknown): ModelCapabilities | null {
   const caps = (body as { capabilities?: Record<string, unknown> } | null)?.capabilities;
   if (!caps || typeof caps !== "object") return null;
-  const effort = caps["effort"] as Record<string, unknown> | undefined;
-  const thinking = caps["thinking"] as { types?: unknown } | undefined;
-  return { effort: supportedKeys(effort), thinking: supportedKeys(thinking?.types) };
+  const effort = supportedKeys(caps["effort"]);
+  const thinking = caps["thinking"] as { supported?: unknown; types?: unknown } | undefined;
+  const types = thinking?.supported === false ? [] : supportedKeys(thinking?.types);
+  return effort && types ? { effort, thinking: types } : null;
 }
 
 export async function fetchModelCapabilities(id: string, apiKey: string): Promise<ModelCapabilities | null> {
@@ -1065,8 +1071,6 @@ export async function fetchModelCapabilities(id: string, apiKey: string): Promis
   if (!res.ok) return null;
   return parseModelCapabilities(await res.json());
 }
-
-const modelsRetrieveImpl: { fn: ModelsRetrieve } = { fn: fetchModelCapabilities };
 
 function sameSet(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((x) => b.includes(x));
@@ -1095,39 +1099,42 @@ export function compareModelCapabilities(
 
 export interface CapabilityCheck {
   status: "pass" | "warn";
+  /** A network comparison was attempted but no model could be compared. */
+  unavailable?: boolean;
   detail: string;
   mismatches: CapabilityMismatch[];
 }
 
 /** Check every claude catalog id against models.retrieve. Never throws, never fails doctor: no key, offline or an error is a warn. */
-export async function checkModelCapabilities(env: NodeJS.ProcessEnv = process.env): Promise<CapabilityCheck> {
-  const apiKey = env["ANTHROPIC_API_KEY"];
-  if (!apiKey) return { status: "warn", detail: "Skipped: set ANTHROPIC_API_KEY to compare the catalog with models.retrieve", mismatches: [] };
+export async function checkModelCapabilities(env: NodeJS.ProcessEnv = process.env, retrieve: ModelsRetrieve = fetchModelCapabilities): Promise<CapabilityCheck> {
+  const apiKey = env["ANTHROPIC_API_KEY"]?.trim();
+  if (!apiKey) return { status: "warn", detail: "Skipped model comparison because ANTHROPIC_API_KEY is unset", mismatches: [] };
   let models: Array<{ id: string; thinking?: { types?: string[] }; effort?: { levels?: string[] } }>;
   try {
     const path = env["LOKI_MODEL_CATALOG"] || resolve(REPO_ROOT, "providers/model_catalog.json");
     models = JSON.parse(readFileSync(path, "utf-8")).providers?.claude?.models;
     if (!Array.isArray(models)) throw new Error("no claude models");
+    if (!models.length) return { status: "warn", detail: "Skipped model comparison because the Claude catalog is empty", mismatches: [] };
   } catch {
     return { status: "warn", detail: "Catalog unreadable, cannot compare capabilities", mismatches: [] };
   }
   const mismatches: CapabilityMismatch[] = [];
-  let unreachable = 0;
+  let compared = 0, attempted = 0;
   await Promise.all(models.map(async (m) => {
     try {
-      const api = await modelsRetrieveImpl.fn(m.id, apiKey);
-      if (!api) { unreachable++; return; }
+      if (typeof m?.id !== "string" || !m.id.trim() || (!Array.isArray(m.effort?.levels) && !Array.isArray(m.thinking?.types))) return;
+      attempted++;
+      const api = await retrieve(m.id, apiKey);
+      if (!api) return;
       mismatches.push(...compareModelCapabilities(m, api));
-    } catch {
-      unreachable++;
-    }
+      compared++;
+    } catch { /* An unavailable model contributes no comparison. */ }
   }));
-  if (mismatches.length > 0) {
-    return { status: "warn", detail: `Capability mismatch on ${new Set(mismatches.map((x) => x.id)).size} model(s)`, mismatches };
-  }
-  if (unreachable > 0) {
-    // Offline is not a fault of the setup: the comparison could not run, so nothing is flagged.
-    return { status: "pass", detail: `models.retrieve unavailable for ${unreachable} of ${models.length} model(s) (offline or unknown id); not compared`, mismatches };
+  if (compared < models.length || mismatches.length) {
+    const detail = [`Compared ${compared} of ${models.length} models.`];
+    if (compared < models.length) detail.push(`Capability data unavailable for ${models.length - compared}.`);
+    if (mismatches.length) detail.push(`Capability mismatch on ${new Set(mismatches.map((x) => x.id)).size} model(s).`);
+    return { status: "warn", detail: detail.join(" "), mismatches, unavailable: attempted === models.length && compared === 0 };
   }
   return { status: "pass", detail: `Catalog matches models.retrieve for ${models.length} model(s)`, mismatches };
 }
@@ -1216,7 +1223,7 @@ export function renderAgentRows(rows: AgentRow[]): string {
   return `${CYAN}Agents Loki can drive:${NC}\n${lines.join("\n")}\n\n`;
 }
 
-export async function buildDoctorJson(): Promise<DoctorJson> {
+export async function buildDoctorJson(fixes?: FixResult): Promise<DoctorJson> {
   const rows = await runAllToolChecks();
   // Strip the displayName field for JSON output -- bash JSON has bare names.
   const checks: ToolCheck[] = rows.map(({ displayName: _displayName, ...rest }) => rest);
@@ -1230,6 +1237,7 @@ export async function buildDoctorJson(): Promise<DoctorJson> {
   ]);
 
   const statuses: Status[] = checks.map((c) => c.status);
+  for (const _ of fixes?.failed ?? []) statuses.push("fail");
   statuses.push(disk.status);
 
   // AGGREGATE PROVIDER CHECK, mirroring autonomy/loki:cmd_doctor_json. Each
@@ -1292,6 +1300,7 @@ export async function buildDoctorJson(): Promise<DoctorJson> {
     model_catalog: describeCatalogFreshness(),
     agent_sdk: checkAgentSdkPin(),
     requirements,
+    ...(fixes ? { fixes } : {}),
     summary: summarizeStatuses(statuses),
   };
 }
@@ -1649,7 +1658,7 @@ function emitFirstRunBlocked(blockers: string): void {
   emitFunnel("first_run_blocked", key);
 }
 
-async function runText(deps: DoctorDeps = {}): Promise<number> {
+async function runText(deps: DoctorDeps = {}, fixes?: FixResult): Promise<number> {
   process.stdout.write(`${BOLD}Loki Mode Doctor${NC}\n\n`);
   process.stdout.write(`Checking system prerequisites...\n\n`);
 
@@ -2059,7 +2068,7 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
   // Agent SDK install vs pin. Advisory: never touches the tally.
   process.stdout.write(`${CYAN}Agent SDK:${NC}\n`);
   const sdkPin = checkAgentSdkPin();
-  if (sdkPin.status === "unknown") process.stdout.write(`  ${DIM}  ??  ${NC}  ${sdkPin.detail}\n`);
+  if (sdkPin.status === "unknown") process.stdout.write(`  ${DIM}INFO${NC}  ${sdkPin.detail}. The Claude CLI does not require the SDK.\n`);
   else process.stdout.write(`  ${badge(sdkPin.status)}  ${sdkPin.detail}\n`);
   process.stdout.write(`\n`);
 
@@ -2068,7 +2077,10 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
   if (process.env["ANTHROPIC_API_KEY"]) {
     process.stdout.write(`${CYAN}Model capabilities:${NC}\n`);
     const capCheck = await checkModelCapabilities();
-    process.stdout.write(`  ${badge(capCheck.status)}  ${capCheck.detail}\n`);
+    // Offline setup can still be healthy. Keep the skipped comparison visible
+    // without implying a match or hiding partial results and catalog errors.
+    const level = capCheck.unavailable ? `${DIM}INFO${NC}` : badge(capCheck.status);
+    process.stdout.write(`  ${level}  ${capCheck.detail}\n`);
     for (const mm of capCheck.mismatches) process.stdout.write(`         ${mm.id}: ${mm.detail}\n`);
     process.stdout.write(`\n`);
   }
@@ -2175,6 +2187,10 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
     }
   }
 
+  for (const problem of fixes?.failed ?? []) {
+    bump(tally, "fail");
+    tally.blockers.push(problem);
+  }
   // Summary
   process.stdout.write(
     `${BOLD}Summary:${NC} ${GREEN}${tally.pass} passed${NC}, ${RED}${tally.fail} failed${NC}, ${YELLOW}${tally.warn} warnings${NC}\n\n`,
@@ -2203,7 +2219,7 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
     if (await analyticsEnabled()) emitFirstRunBlocked(tally.blockers.join("\n"));
     // On a first run cli.ts ends with the one next step, so the reason above is not said twice.
     if (!firstRunOpen()) {
-      process.stdout.write(`Then re-run: loki doctor\n`);
+      process.stdout.write(`Then re-run: loki doctor${fixes?.failed.length ? " --fix" : ""}\n`);
       process.stdout.write(
         `Meanwhile 'loki tour' works right now -- no provider, no key, no spend.\n`,
       );
@@ -2215,13 +2231,13 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
   if (tally.warn > 0) {
     process.stdout.write(`${YELLOW}All required checks passed with some warnings.${NC}\n`);
   } else {
-    process.stdout.write(`${GREEN}All checks passed. System is ready for Loki Mode.${NC}\n`);
+    process.stdout.write(`${GREEN}All required checks passed.${NC}\n`);
   }
   // Setup verified (no required check failed): hand the user straight to a
   // first build with a copy-paste command, so they never dead-end here. The
   // fail branch returns above, so a failing setup is never told to build.
   process.stdout.write(`\n`);
-  if (!firstRunOpen()) process.stdout.write(`Next: loki "<goal>"  (or: loki start ./prd.md, loki start owner/repo#123)\n`);
+  if (!firstRunOpen()) process.stdout.write(`Next: loki "<goal>" in your project folder  (or: loki start ./prd.md, loki start owner/repo#123)\n`);
   // A-123: the last stdout line. The key state is read WITHOUT creating a key, by the
   // same node:crypto signer the engine seals receipts with (L050: no python3 needed).
   const id = process.env["LOKI_PROVIDER"] || readEffectiveProvider() || "claude";
@@ -2277,7 +2293,7 @@ export function filterQuietDoctor(text: string): string {
   return out.join("\n");
 }
 
-async function runTextQuiet(deps: DoctorDeps = {}): Promise<number> {
+async function runTextQuiet(deps: DoctorDeps = {}, fixes?: FixResult): Promise<number> {
   const orig = process.stdout.write.bind(process.stdout);
   let buf = "";
   (process.stdout as { write: unknown }).write = (chunk: string | Uint8Array): boolean => {
@@ -2294,7 +2310,7 @@ async function runTextQuiet(deps: DoctorDeps = {}): Promise<number> {
   };
   let code: number;
   try {
-    code = await runText(deps);
+    code = await runText(deps, fixes);
   } finally {
     (process.stdout as { write: unknown }).write = orig;
     (process.stderr as { write: unknown }).write = origErr;
@@ -2479,17 +2495,20 @@ export async function runDoctor(argv: readonly string[], deps: DoctorDeps = {}):
     process.stdout.write(renderRequirementsText(await evaluateRequirements()) + "\n");
     return 0;
   }
+  // Diagnose the resulting state once. A successful repair removes the
+  // old blocker. A failed repair must still count even if all tools pass.
+  let fixes: FixResult | undefined;
+  if (fix) {
+    const { applyDoctorFixes, printDoctorFixes } = await import("./doctor_fix.ts");
+    fixes = applyDoctorFixes(undefined, undefined, { yes, json });
+    if (!json && !quiet) printDoctorFixes(fixes);
+  }
   if (json) {
-    const result = await buildDoctorJson();
+    const result = await buildDoctorJson(fixes);
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return result.summary.ok ? 0 : 1;
   }
-  if (fix) {
-    const code = quiet ? await runTextQuiet(deps) : await runText(deps);
-    const { runDoctorFix } = await import("./doctor_fix.ts");
-    const fixCode = runDoctorFix({ yes });
-    return code !== 0 ? code : fixCode;
-  }
+  if (fix) return quiet ? runTextQuiet(deps, fixes) : runText(deps, fixes);
   // Hint goes to stderr so stdout stays byte-identical for the bun-parity gate.
   process.stderr.write(`Hint: loki doctor --fix applies safe fixes and prints commands for the rest.\n`);
   return quiet ? runTextQuiet(deps) : runText(deps);
