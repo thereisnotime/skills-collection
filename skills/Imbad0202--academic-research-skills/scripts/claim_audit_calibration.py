@@ -34,6 +34,7 @@ from _claim_audit_constants import (  # noqa: E402
     CLAIM_CENTRALITY_LABELS,
     RETRIEVAL_SCOPES,
     extract_effective_centrality,
+    is_emittable_partial_breakdown,
     is_true_partial_breakdown,
     is_usable_supported_result,
     judge_accepts_kwarg,
@@ -54,14 +55,15 @@ _RE_NC_ID = re.compile(r"^NC-C[0-9]{3,}-[0-9]+$")
 DEFAULT_FNR_THRESHOLD = 0.15
 DEFAULT_FPR_THRESHOLD = 0.10
 
-# Closed enums from the schema (claim_audit_result.judgment + the
-# negative-constraint VIOLATED/NOT_VIOLATED split). Kept in sync with
+# Closed enums from the schema (claim_audit_result.judgment, anchor_kind, and
+# the negative-constraint VIOLATED/NOT_VIOLATED split). Kept in sync with
 # `shared/contracts/passport/claim_audit_result.schema.json`.
 ALIGNMENT_JUDGMENTS = frozenset(
     {"SUPPORTED", "UNSUPPORTED", "AMBIGUOUS", "RETRIEVAL_FAILED"}
 )
 CONSTRAINT_JUDGMENTS = frozenset({"VIOLATED", "NOT_VIOLATED"})
 TUPLE_KINDS = frozenset({"alignment", "constraint"})
+ANCHOR_KINDS = frozenset({"page", "section", "quote", "paragraph", "none"})
 
 # Per-class report keys (T-C2). The alignment-class names mirror the
 # judgment enum; constraint reporting collapses VIOLATED/NOT_VIOLATED into
@@ -145,18 +147,33 @@ def _validate_anchor_none_judgment(
         )
 
 
-def _validate_anchor_type(idx: int, tup: dict[str, Any]) -> None:
-    """Reject a non-object ``anchor`` (#1184 item 72).
+def _validate_anchor(idx: int, tup: dict[str, Any]) -> None:
+    """Validate ``anchor`` shape and ``anchor.kind`` (#1184 items 72, 77).
 
     ``anchor`` may be an object, ``null`` or left out. Anything else was
     silently read as no anchor by the runners (``""``, ``false``, ``0``,
-    ``[]``) or raised ``AttributeError`` there (a non-empty string).
+    ``[]``) or raised ``AttributeError`` there (a non-empty string). When
+    ``anchor`` is an object, its ``kind`` must be one of the five closed
+    protocol values in ``ANCHOR_KINDS``.
     """
     anchor = tup.get("anchor")
-    if anchor is not None and not isinstance(anchor, dict):
+    if anchor is None:
+        return
+    if not isinstance(anchor, dict):
         raise GoldSetValidationError(
             f"tuple {idx}: invalid anchor {anchor!r}; "
             f"must be an object, null or left out"
+        )
+    if "kind" not in anchor:
+        raise GoldSetValidationError(
+            f"tuple {idx}: anchor missing kind; "
+            f"must be one of {sorted(ANCHOR_KINDS)}"
+        )
+    kind = anchor["kind"]
+    if not isinstance(kind, str) or kind not in ANCHOR_KINDS:
+        raise GoldSetValidationError(
+            f"tuple {idx}: invalid anchor kind {kind!r}; "
+            f"must be one of {sorted(ANCHOR_KINDS)}"
         )
 
 
@@ -175,7 +192,7 @@ def validate_gold_set(tuples: list[dict[str, Any]]) -> None:
                 f"tuple {idx}: invalid tuple_kind {kind!r} "
                 f"(rule (a); must be one of {sorted(TUPLE_KINDS)})"
             )
-        _validate_anchor_type(idx, tup)
+        _validate_anchor(idx, tup)
         expected = tup.get("expected_judgment")
         if kind == "alignment":
             if expected not in ALIGNMENT_JUDGMENTS:
@@ -649,11 +666,22 @@ def compute_cohens_kappa(
 
 def _verdict_matches(response: Any, expected: str) -> bool:
     """True iff the pipeline would accept `response` with the expected verdict (#1233)."""
-    return (
-        isinstance(response, dict)
-        and response.get("judgment") == expected
-        and "rationale" in response
-    )
+    if not isinstance(response, dict) or "rationale" not in response:
+        return False
+    judgment = response.get("judgment")
+    if not isinstance(judgment, str):
+        return False
+    if judgment == "PARTIAL":
+        if expected != "UNSUPPORTED":
+            return False
+        breakdown = response.get("sub_claim_breakdown")
+        if isinstance(breakdown, list) and any(
+            isinstance(item, dict) and not isinstance(item.get("sub_verdict"), str)
+            for item in breakdown
+        ):
+            return False
+        return is_emittable_partial_breakdown(breakdown)
+    return judgment == expected
 
 
 def _summarize_centrality(
@@ -755,7 +783,7 @@ def validate_centrality_gold_set(tuples: list[dict[str, Any]]) -> None:
                 f"tuple {idx}: invalid expected_judgment {expected!r}; "
                 f"must be one of {sorted(ALIGNMENT_JUDGMENTS)}"
             )
-        _validate_anchor_type(idx, tup)
+        _validate_anchor(idx, tup)
         _validate_anchor_none_judgment(idx, tup, expected)
         _validate_centrality_fields(idx, tup)
         if tup["expected_centrality"] is not None:

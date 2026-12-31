@@ -1,17 +1,38 @@
+import "./home-guard.ts";
 // Workspaces in TypeScript (loki-ts/src/workspace): inferred ordering, the clone of a member with no checkout, the deploy of a finished workspace goal
 // (loki-ts/src/ship/front.ts), the workspace check on the final trees, the status of an older version's run, the infer output, the loki.yaml keys, the CLI.
 // Driven by tests/min/workspace.sh (it makes the repos and the fake gh). Prints PASS: / FAIL: / INFO: lines.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 
 const T = process.env["T"]!, ROOT = process.env["ROOT"]!;
-// a fixture that never ends is a failure of this test, not a hang of the suite
-setTimeout(() => { console.log("FAIL: the workspace fixture did not finish in 150 s "); process.exit(1); }, 150_000).unref();
+// tests/min/workspace.sh runs the parts side by side, each in a process and a HOME of its own; with no part named, every block runs
+const PART = process.env["LOKI_WS_PART"] ?? "", on = (p: string): boolean => !PART || PART === p;
+// a part that never ends is a failure of this test, not a hang of the suite, and a part that stops says which legs did not report
+const T0 = Date.now(), seen: string[] = [], took = (): number => Math.round((Date.now() - T0) / 1000);
+let done = false;
+setTimeout(() => { console.log(`FAIL: the workspace fixture part ${PART || "all"} did not finish in 150 s`); process.exit(1); }, 150_000).unref();
+process.on("exit", () => {
+  if (done) return;
+  let at = "";
+  const missing = new Set<string>();
+  for (const line of readFileSync(import.meta.path, "utf8").split("\n")) {
+    at = /^if \(on\("(\w+)"\)\) \{/.exec(line)?.[1] ?? at;
+    if (at && on(at)) for (const m of line.matchAll(/\bchk\((["'`])((?:\\.|(?!\1).)*)\1/g)) {
+      const name = m[2]!.split("${")[0]!;
+      if (!seen.some((s) => s.startsWith(name))) missing.add(name);
+    }
+    if (line === "}" || (line.startsWith("if (on(") && line.endsWith("}"))) at = "";
+  }
+  console.log(`FAIL: workspace part ${PART || "all"} stopped after ${took()} s; last leg reported: ${seen.at(-1) ?? "none"}`);
+  for (const name of missing) console.log(`FAIL: did not report: ${name}`);
+});
 const W = (n: string): Promise<any> => import(join(ROOT, "loki-ts/src/workspace", n));
 const ws = await W("config.ts"), cli = await W("index.ts");
 const integ: any = await import(join(ROOT, "loki-ts/src/plan/integrate.ts")), epic: any = await import(join(ROOT, "loki-ts/src/commands/issues_epic.ts"));
-const chk = (desc: string, cond: boolean, detail: unknown = ""): void => { console.log(`${cond ? "PASS" : "FAIL"}: ${desc}${cond ? "" : ` (${JSON.stringify(detail)})`}`); };
+const chk = (desc: string, cond: boolean, detail: unknown = ""): void => { seen.push(desc); console.log(`${cond ? "PASS" : "FAIL"}: ${desc}${cond ? "" : ` (${JSON.stringify(detail)})`}`); };
 const lines = (): { say: (s: string) => void; text: () => string } => { const l: string[] = []; return { say: (s) => { l.push(s); }, text: () => `${l.join("\n")}\n` }; };
 
 const R = join(T, "repos");
@@ -19,8 +40,137 @@ const repo = (n: string) => ({ repo: `acme/${n}`, path: join(R, n) });
 const cfg = (names: string[], extra: Record<string, unknown> = {}) => ({ workspaces: { shop: { repos: names.map(repo), ...extra } } });
 const load = (c: object): any => { const l = ws.loadWorkspaces(c); return l.workspaces; };
 
+if (on("rest")) {
+  const { workspaceOf } = await import(join(ROOT, "loki-ts/src/plan/orders.ts"));
+  const record = await import(join(ROOT, "loki-ts/src/plan/record.ts"));
+  const { captureWorkspaceApproval, linkedGoalUsesPeers, programKey, workspaceHeadLineage } = record;
+  const home = join(T, "approved-fleet-home"), api = join(T, "approved-fleet-api");
+  const env = { ...process.env, GH_HOST: "GHE.Example.Invalid:8443" };
+  const git = (dir: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  for (const [dir, repo] of [[home, "acme/shop"], [api, "acme/api"]] as const) {
+    mkdirSync(dir);
+    git(dir, "init", "-q", "-b", "main");
+    git(dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false",
+      "commit", "-q", "--allow-empty", "-m", repo!);
+    git(dir, "remote", "add", "origin", `https://ghe.example.invalid:8443/${repo}.git`);
+  }
+  writeFileSync(join(home, "loki.yml"), "workspaces:\n  fleet:\n    repos:\n      - {repo: acme/shop, path: .}\n      - {repo: acme/api, path: ../approved-fleet-api}\n    integration:\n      proof: {script: joint.sh, assertion: shop uses the approved API}\n");
+  const workspace = workspaceOf(home, env, "fleet"), spec_sha256 = programKey("A fleet goal");
+  const branch = `loki/prog-${spec_sha256.slice(0, 16)}`;
+  git(home, "branch", branch);
+  const rec = { hub_request: { owner: "owner" }, spec_sha256, branch, base_branch: "main",
+    workspace: { name: "fleet", revision: workspace?.revision, home: workspace?.home, members: { api: "acme/api" } } };
+  const first = captureWorkspaceApproval(home, rec, env);
+  chk("owner fleet approval captures deterministic host, repo, base and start commits",
+    !!first && JSON.stringify(first) === JSON.stringify(captureWorkspaceApproval(home, rec, env)) &&
+    first.members.map((m: { alias: string; repo: string }) => [m.alias, m.repo].join(":")).join() === ".:acme/shop,api:acme/api" &&
+    first.members.every((m: { host: string; base_ref: string; base_sha: string; start_sha: string }) =>
+      m.host === env.GH_HOST.toLowerCase() && m.base_ref === "refs/heads/main" && m.base_sha === m.start_sha));
+  chk("workspace approval preserves the exact base branch case", captureWorkspaceApproval(home, { ...rec, base_branch: "MAIN" }, env) === null);
+  const onlyHome = { acceptance: [{ needs: ["."] }], waves: [{ parts: { part: { repo: "." } } }] };
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+  const request_ref = "c7bdb621-48de-4072-8037-7e1331132852", peer = git(api, "rev-parse", "HEAD");
+  const receiver_sha256 = record.receiverDigest(env.GH_HOST.toLowerCase(), "acme/api", "refs/heads/main", peer);
+  const outcome = record.outcomeInput({ goal_sha256: spec_sha256, request_ref: "req-" + request_ref,
+    owner: "operator", metric: "wrong_totals", baseline: 1, direction: "decrease", target: 0, window_seconds: 60 }, spec_sha256);
+  const assignment = { owner: outcome.owner, request_ref: outcome.request_ref, expectation_sha256: record.outcomeId(outcome),
+    assignment_sha256: sha("leased worker with receiver") };
+  const request = { owner: "owner", request_ref, goal_sha256: spec_sha256, checkout_sha256: sha(realpathSync(home)),
+    assignment: { ...assignment, receiver_sha256 } };
+  const delegated = { ...rec, ...onlyHome, goal: "A fleet goal", hub_request: request, workspace_approval: first,
+    workspace_heads: { ".": git(home, "rev-parse", branch), api: peer }, workspace_advances: [] };
+  chk("a receiver is identified by its canonical host, repository, branch and commit",
+    receiver_sha256 === sha(JSON.stringify(["loki.goal.receiver/1", env.GH_HOST.toLowerCase(), "acme/api", "refs/heads/main", peer])) &&
+    record.hubGoalRequest(request, home, delegated.goal)?.assignment.receiver_sha256 === receiver_sha256 &&
+    record.delegatedWorkspaceMatches(delegated) && !!captureWorkspaceApproval(home, delegated, env));
+  const unassigned = { ...delegated, hub_request: { ...request, assignment } };
+  const wrong = { ...delegated, hub_request: { ...request, assignment: { ...assignment, receiver_sha256: sha("another peer") } } };
+  chk("a single-checkout assignment, another pin, a receiver order and a contract branch cannot authorize receiver work",
+    !captureWorkspaceApproval(home, unassigned, env) && !captureWorkspaceApproval(home, wrong, env) &&
+    !captureWorkspaceApproval(home, { ...delegated, waves: [{ parts: { part: { repo: "api" } } }] }, env) &&
+    !captureWorkspaceApproval(home, delegated, env, ["api~contract"]));
+  const dirty = join(api, "unreviewed");
+  writeFileSync(dirty, "not part of the approved tree");
+  chk("untracked changes hold the delegated receiver", !captureWorkspaceApproval(home, delegated, env));
+  unlinkSync(dirty);
+  git(api, "checkout", "-qb", "also-main");
+  chk("an equal receiver commit on another branch is insufficient", !captureWorkspaceApproval(home, delegated, env));
+  git(api, "checkout", "-q", "main");
+  const ledger = await import(join(ROOT, "loki-ts/src/plan/ledger.ts"));
+  const p = record.openProgram(home, delegated.goal, undefined, request);
+  record.addAcceptance(p, 0, [{ text: delegated.goal }]);
+  ledger.freezeLines(p, "fixture owner");
+  const orders = [{ id: "shop", title: "Update shop", slice: "Change only the writer" }];
+  record.addProgramWave(p, orders);
+  const product = { parts: [{ name: "Shop", lines: ["L1"], must_do: [delegated.goal] }] }, technical = { orders };
+  const at = record.nowIso(), revision = sha(JSON.stringify([first, product, technical]));
+  Object.assign(p.rec, { branch, base_branch: "main", workspace: rec.workspace, workspace_approval: first, first_opened: at,
+    workspace_heads: delegated.workspace_heads, workspace_advances: [], wanted: "held",
+    plan: { at, product, technical, sha256: sha(JSON.stringify([product, technical])), shown: { at, on: "record", waits: true, until: null } } });
+  ledger.ask(p, { kind: "plan", text: "Confirm this receiver" });
+  record.writeProgram(p.path, p.rec);
+  const consent = () => record.recordPlanAnswer(p.path, spec_sha256, revision, "go", "the owner in the Loki Hub",
+    () => revision, { outcome }, env);
+  chk("the machine owner approves this receiver once", consent() === "ok" && consent() === "same");
+  const approved = record.readProgram(home, delegated.goal);
+  chk("the applied decision includes the receiver pin", ledger.applyAnswers(approved).go &&
+    record.hubApproval(approved.rec, assignment.expectation_sha256)?.receiver_sha256 === receiver_sha256 &&
+    !record.hubApproval({ ...approved.rec, hub_request: wrong.hub_request }, assignment.expectation_sha256));
+  chk("single-checkout linked scope holds peer folders, peer orders, cross-repo lines and synthetic contracts",
+    !linkedGoalUsesPeers(onlyHome) && linkedGoalUsesPeers({ ...onlyHome, repo_folders: [api] }) &&
+    linkedGoalUsesPeers({ ...onlyHome, acceptance: [{ needs: [".", "api"] }] }) &&
+    linkedGoalUsesPeers({ ...onlyHome, waves: [{ parts: { part: { repo: "api" } } }] }) &&
+    linkedGoalUsesPeers({ ...onlyHome, waves: [{ parts: { part: { repo: ".", phase: "contract" } } }] }));
+  const transitioning = captureWorkspaceApproval(home, rec, env, ["home~contract", "api~contract"]);
+  chk("contract review pins the exact member and allows a yet-unopened predecessor",
+    transitioning?.transitions?.[0]?.member === "api" && transitioning.transitions[0].base_sha === null &&
+    transitioning.transitions[0].start_sha === null &&
+    transitioning.transitions[1]?.base_sha === first?.members[0]?.start_sha &&
+    transitioning.transitions[1]?.base_ref === `refs/heads/${branch}`);
+  chk("contract aliases outside the declared workspace are refused", captureWorkspaceApproval(home, rec, env, ["other~contract"]) === null);
+  git(home, "branch", `${branch}-contract`);
+  chk("an unexplained contract branch cannot be adopted", captureWorkspaceApproval(home, rec, env, ["home~contract"]) === null);
+  const retained = captureWorkspaceApproval(home, { ...rec, repos: { "home~contract": {
+    path: home, branch: `${branch}-contract`, base_branch: branch,
+  } } }, env, ["home~contract"]);
+  chk("an existing approved contract snapshot preserves its distinct branch pin",
+    retained?.transitions?.[0]?.start_sha === first?.members[0]?.start_sha);
+  git(home, "branch", "-D", `${branch}-contract`);
+  git(api, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false",
+    "commit", "-q", "--allow-empty", "-m", "move the unjoined base");
+  const next = captureWorkspaceApproval(home, rec, env);
+  chk("a moved member base produces a different approval vector",
+    !!next && next.members[1]?.base_sha !== first?.members[1]?.base_sha && next.members[0]?.start_sha === first?.members[0]?.start_sha);
+  const initial = { ...rec, workspace_approval: transitioning, workspace_advances: [],
+    workspace_heads: Object.fromEntries((first?.members ?? []).map((item: {alias: string; start_sha: string}) => [item.alias, item.start_sha])) };
+  const movedHead = git(api, "rev-parse", "HEAD");
+  chk("a new receiver commit cannot inherit the old decision even with a fabricated lineage",
+    !captureWorkspaceApproval(home, approved.rec, env) && !record.delegatedWorkspaceMatches({ ...approved.rec,
+      workspace_heads: { ...approved.rec.workspace_heads, api: movedHead },
+      workspace_advances: [{ alias: "api", before: peer, after: movedHead }] }));
+  chk("replacing a tracked head without a recorded advance cannot extend the approval",
+    workspaceHeadLineage(initial) && !workspaceHeadLineage({ ...initial, workspace_heads: { ...initial.workspace_heads, api: movedHead } }));
+  const main = git(home, "rev-parse", branch);
+  chk("contract creation must start exactly at its tracked predecessor",
+    workspaceHeadLineage({ ...initial, workspace_heads: { ...initial.workspace_heads, "home~contract": main },
+      workspace_advances: [{ alias: "home~contract", before: null, after: main }] }) &&
+    !workspaceHeadLineage({ ...initial, workspace_heads: { ...initial.workspace_heads, "home~contract": movedHead },
+      workspace_advances: [{ alias: "home~contract", before: null, after: movedHead }] }));
+  git(api, "branch", branch);
+  chk("an unjoined member cannot adopt an unexplained program branch", captureWorkspaceApproval(home, rec, env) === null);
+  git(api, "branch", "-D", branch);
+  git(api, "remote", "set-url", "origin", "ssh://git@ghe.example.invalid:8443/acme/api.git");
+  const withEndpoint = () => ({ ...rec, workspace: { ...rec.workspace, revision: workspaceOf(home, env, "fleet")?.revision } });
+  chk("the configured enterprise SSH port is captured", !!captureWorkspaceApproval(home, withEndpoint(), env));
+  git(api, "remote", "set-url", "origin", "ssh://git@ghe.example.invalid:8444/acme/api.git");
+  chk("the same SSH host and repository on an alternate port is refused", captureWorkspaceApproval(home, withEndpoint(), env) === null);
+  git(api, "remote", "set-url", "origin", "https://another.example.invalid/acme/api.git");
+  chk("a matching repository slug on a different host is refused", captureWorkspaceApproval(home, rec, env) === null);
+}
+
 // Run the buyer's checkout example exactly as printed. A setup error must never count as a failure of the behavior.
-{
+if (on("rest")) {
   const store = join(T, "documented-store"), price = join(T, "documented-price");
   const guide = readFileSync(join(ROOT, "docs/WORKSPACES.md"), "utf8");
   const config = guide.split("```yaml\n")[1]?.split("```")[0] ?? "";
@@ -46,7 +196,7 @@ const load = (c: object): any => { const l = ws.loadWorkspaces(c); return l.work
 
 const w3 = load(cfg(["api", "web", "docs"]));
 
-{
+if (on("rest")) {
   const { resourceImpact } = await W("select.ts");
   const table = { kind: "table", environment: "prod", name: "orders" };
   const queue = { ...table, kind: "infrastructure" };
@@ -78,7 +228,7 @@ const w3 = load(cfg(["api", "web", "docs"]));
 }
 
 // Workspace names are bound to their full identity and real folders. Two different APIs must stay different through the plan and the final check.
-{
+if (on("rest")) {
   const sel = await W("select.ts"), ord = await import(join(ROOT, "loki-ts/src/plan/orders.ts"));
   const invalid = (repos: object[]) => { try { sel.orderRepos({ repos }); return false; } catch { return true; } };
   for (const pair of [["org/api-v2", "org/api_v2"], ["org/api", "Org/Api"], ["org/api", "org/.."]])
@@ -114,7 +264,7 @@ const w3 = load(cfg(["api", "web", "docs"]));
   chk("bad workspace YAML never means an empty set of checks", ws.loadWorkspaces(undefined, sub).errors.length > 0);
   unlinkSync(file);
 }
-{
+if (on("rest")) {
   const file = join(T, "receipt.json"), cwd = "packages/shop ui", argv = ["node", "src/order test.js", "one $line; two"];
   const checks = [cwd, "packages/other"].map((cwd) => ({ name: "vitest:ambiguous", cmd: "node src/order test.js", cwd, argv, result: "pass" }));
   writeFileSync(file, JSON.stringify({ checks: [...checks, ...checks] }));
@@ -129,7 +279,7 @@ const w3 = load(cfg(["api", "web", "docs"]));
   const no = await integ.runCommand(T, { cmd: "true", cwd: ".." }, async () => { started++; return { exitCode: 0 }; });
   chk("a receipt cannot move a check outside its tree", no.exitCode !== 0 && !started, no);
 }
-{
+if (on("rest")) {
   const source = { LOKI_PROVIDER: "opencode", LOKI_BUDGET_LIMIT: "1" };
   const opt = cli.workspaceRunOptions(R, { provider: "claude", sessionModel: "medium", maxCost: ".01", noPr: true }, source);
   chk("the effective run keeps the person's provider, pin, cap and PR decision without changing process settings", opt.provider === "claude" && opt.env.LOKI_SESSION_MODEL === "development" && opt.capUsd === 0.01 && opt.noPr && source.LOKI_PROVIDER === "opencode", opt.error);
@@ -140,7 +290,7 @@ const w3 = load(cfg(["api", "web", "docs"]));
 }
 
 // Prices and discounts have independent local tests. Only the trusted checkout contract can catch the wrong combined total.
-{
+if (on("joint")) {
   const root = join(T, "customer order"), work = join(T, "joint proof");
   const g = (at: string, ...args: string[]): string => {
     const p = Bun.spawnSync(["git", "-C", at, ...args]);
@@ -278,12 +428,12 @@ const w3 = load(cfg(["api", "web", "docs"]));
 
 // golden: the infer output
 let inf: string;
-{ const o = lines(); const rc = await cli.infer("shop", w3, o.say); inf = o.text();
+if (on("rest")) { const o = lines(); const rc = await cli.infer("shop", w3, o.say); inf = o.text();
   chk("infer prints web after api with manifest evidence", rc === 0 && inf.includes("acme/web") && inf.includes("acme/api") && inf.includes("manifest dependency"), inf); }
-console.log(`INFER_BEGIN\n${inf}INFER_END`);
+if (on("rest")) console.log(`INFER_BEGIN\n${inf!}INFER_END`);
 
 // the workspace's own check on the final trees (plan/integrate.ts runWorkspaceCheck)
-{
+if (on("rest")) {
   const ran: [string, string][] = [];
   const run = async (dir: string, cmd: string): Promise<any> => { ran.push([dir, cmd]); return { exitCode: 0, stdout: "", stderr: "" }; };
   chk("runWorkspaceCheck is null when the workspace names no command", (await integ.runWorkspaceCheck({}, { "acme/api": T }, run)) === null && ran.length === 0, ran);
@@ -294,18 +444,18 @@ console.log(`INFER_BEGIN\n${inf}INFER_END`);
   chk("runWorkspaceCheck returns the bare command", r.cmd === "true", r);
 }
 // the workspace check is one more command row of the closing check, pushed before the label is decided, so it can only take it down
-{
+if (on("rest")) {
   const src = readFileSync(join(ROOT, "loki-ts/src/plan/integrate.ts"), "utf8"), row = src.indexOf('commands.push({ order: "workspace"');
   chk("closeOnFinal adds the workspace check's exit before it decides the label", row > 0 && row < src.indexOf("const all = rows.length > 0"), row);
 }
 // every name commands/issues_run.ts imports from commands/issues_epic.ts still resolves there
-{
+if (on("rest")) {
   const names = /import \{([^}]*)\} from "\.\/issues_epic\.ts"/.exec(readFileSync(join(ROOT, "loki-ts/src/commands/issues_run.ts"), "utf8"))?.[1]?.split(",").map((x) => x.trim()).filter((x) => x && !x.startsWith("type ")) ?? [];
   const values = names.filter((n) => !["Decomposition", "Slice", "SliceResult", "EpicProgress", "CombinedSummary", "DecomposeOutcome"].includes(n));
   chk("issues_epic.ts still exports what issues_run.ts imports", values.length > 0 && values.every((n) => n in epic), values.filter((n) => !(n in epic)));
 }
 // schema
-{
+if (on("rest")) {
   const sch = ws.loadSchema();
   chk("schema accepts affected: true", ws.validate({ workspaces: { shop: { repos: [], affected: true } } }, sch).length === 0);
   const errs = ws.validate({ workspaces: { shop: { repos: [], afected: true } } }, sch);
@@ -319,10 +469,10 @@ const capture = async (fn: () => Promise<number>): Promise<{ rc: number; out: st
   Object.assign(process.stdout, { write: take }); Object.assign(process.stderr, { write: take });
   try { return { rc: await fn(), out }; } finally { Object.assign(process.stdout, { write: o }); Object.assign(process.stderr, { write: e }); }
 };
-const cwd = join(T, "cliwd"); mkdirSync(cwd); process.chdir(cwd);
-{ const r = await capture(() => cli.runWorkspaceCli(["run", "shop"], w3)); chk("CLI run without a goal exits 2", r.rc === 2, r.rc); }
+const cwd = join(T, `cliwd-${PART}`); mkdirSync(cwd); process.chdir(cwd);
+if (on("rest")) { const r = await capture(() => cli.runWorkspaceCli(["run", "shop"], w3)); chk("CLI run without a goal exits 2", r.rc === 2, r.rc); }
 // the cost limit a person set holds for a workspace goal: one that cannot be read stops it before anything is asked or started
-{
+if (on("rest")) {
   const at = join(T, "capped");
   mkdirSync(join(at, "web"), { recursive: true });
   for (const d of [at, join(at, "web")]) Bun.spawnSync(["git", "init", "-q", d]);
@@ -334,7 +484,7 @@ const cwd = join(T, "cliwd"); mkdirSync(cwd); process.chdir(cwd);
   finally { delete process.env["LOKI_BUDGET_LIMIT"]; process.chdir(cwd); }
 }
 // The selected workspace can come from the operator's file outside the checkout. Its check must agree with the home project's.
-{
+if (on("rest")) {
   const home = join(T, "phased-home");
   mkdirSync(home);
   Bun.spawnSync(["git", "init", "-q", home]);
@@ -351,7 +501,7 @@ const cwd = join(T, "cliwd"); mkdirSync(cwd); process.chdir(cwd);
   } finally { delete process.env["GH_ISSUE_FAIL"]; }
 }
 // list, show, status (capability b)
-{
+if (on("rest")) {
   const r = await capture(() => cli.runWorkspaceCli(["list"], w3));
   chk("CLI list names each workspace and its repos", r.rc === 0 && r.out.trim() === "shop: acme/api, acme/web, acme/docs", r.out);
   const sh = await capture(() => cli.runWorkspaceCli(["show", "shop"], w3));
@@ -368,7 +518,7 @@ const cwd = join(T, "cliwd"); mkdirSync(cwd); process.chdir(cwd);
 }
 const git = (dir: string, ...a: string[]): string => { const r = Bun.spawnSync(["git", "-C", dir, ...a]); if (r.exitCode !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`); return r.stdout.toString().trim(); };
 // Two independent services and a downstream client resume from the persisted goal.
-{
+if (on("events")) {
   const rg = await import(join(ROOT, "loki-ts/src/plan/record.ts"));
   const dir = (name: string) => join(T, "restart-" + name), head = (name: string) => git(dir(name), "rev-parse", "HEAD");
   const goal = "resume services", names = ["api", "docs", "web"];
@@ -427,7 +577,7 @@ const git = (dir: string, ...a: string[]): string => { const r = Bun.spawnSync([
   chk("a lost dependency removes the consumer from completed work", lost.lost.join() === "api,web" && lost.done.join() === "docs", lost);
 }
 // Impact is a read-only downstream preview, even when the configured order lists consumers first.
-{
+if (on("events")) {
   const billing = join(T, "impact-billing");
   mkdirSync(billing);
   git(billing, "init", "-q", "-b", "main");
@@ -450,7 +600,7 @@ const git = (dir: string, ...a: string[]): string => { const r = Bun.spawnSync([
   chk("impact refuses an inferred cycle and an unknown starting repository", cycle.rc === 1 && JSON.parse(cycle.out).error.includes("cycle") && (await run("acme/unknown")).rc === 2);
 }
 // AsyncAPI declarations are review leads only, including a sender's previous topic.
-{
+if (on("events")) {
   const { symlinkSync, unlinkSync } = await import("node:fs");
   const file = "asyncapi.json";
   const contract = (action: string, address: string, ref = "#/channels/orders") => JSON.stringify({
@@ -488,7 +638,9 @@ const git = (dir: string, ...a: string[]): string => { const r = Bun.spawnSync([
     renamed.includes("now sends cancel.v2") && renamed.includes("no matching sender found") && !renamed.includes("example.invalid"), renamed);
   const dirty = join(repos[0]!.path, file);
   writeFileSync(dirty, contract("send", "cancel.v3"));
-  chk("a dirty sender is never attributed", !inspect().includes("shop/checkout@"));
+  const skipped = inspect();
+  chk("a dirty sender is never attributed", !skipped.includes("shop/checkout@"));
+  chk("a dirty sender is reported as not read", skipped.includes("shop/checkout: checkout not read (uncommitted changes or unreadable)"), skipped);
   save(other, contract("send", "cancel.v1").replace('"action":', '"action":"receive","action":'));
   chk("a duplicate JSON key cannot supply a sender", !inspect().includes("shop/other@"));
   unlinkSync(join(other, file)); symlinkSync(join(repos[1]!.path, file), join(other, file));
@@ -496,7 +648,7 @@ const git = (dir: string, ...a: string[]): string => { const r = Bun.spawnSync([
   chk("event discovery skips linked files", !inspect().includes("shop/other@"));
 }
 // A prior client setting is evidence to ask about a consumer. It never changes the ordering.
-{
+if (on("events")) {
   const { symlinkSync, unlinkSync } = await import("node:fs");
   const caller = join(T, "pickup"), owner = join(T, "inventory"), config = "openapi-generator.json", spec = "openapi.json";
   const entries: { repo: string; path: string; after?: string[] }[] = [{ repo: "acme/pickup", path: caller }, { repo: "acme/inventory", path: owner }];
@@ -566,7 +718,7 @@ const git = (dir: string, ...a: string[]): string => { const r = Bun.spawnSync([
   chk("older history stays out of the current plan", !inspect().includes("Earlier client settings"));
 }
 // a member with no path and no checkout here is cloned into ~/.loki/repos before the goal starts (the bare repositories stand in for the code host)
-{
+if (on("rest")) {
   const kept = (n: string): string => join(process.env["HOME"]!, ".loki", "repos", `acme__${n}`);
   for (const n of ["one", "two"]) {
     const at = join(T, "seed", n); mkdirSync(at, { recursive: true });
@@ -592,7 +744,7 @@ const git = (dir: string, ...a: string[]): string => { const r = Bun.spawnSync([
 }
 
 // `loki start --workspace NAME --deploy`: the change of a finished goal goes on to its deploy
-{
+if (on("rest")) {
   Object.assign(process.env, { LOKI_JUDGE: "off", LOKI_DEPLOY_HEALTH_ATTEMPTS: "1", LOKI_DEPLOY_HEALTH_INTERVAL: "0" });
   const S = (n: string): Promise<any> => import(join(ROOT, "loki-ts/src", n));
   const front = await S("ship/front.ts"), rg = await S("plan/record.ts"), envs = await S("ship/environments.ts"), ledger = await S("ship/ledger.ts"), seal = await S("util/composite_seal.ts");
@@ -671,3 +823,5 @@ const git = (dir: string, ...a: string[]): string => { const r = Bun.spawnSync([
   chk("--workspace with --deploy: the finished change is deployed in its order", pre.rc === 0 && pre.out.includes("docs, then .") && at(docs.dir, "preview") === docs.tip && at(api.dir, "preview") === api.tip, pre);
   app.stop(true);
 }
+done = true;
+console.log(`INFO: DONE ${PART || "all"} in ${took()} s`);

@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Driver for tests/min/control-ui.sh: signing in through an identity provider, roles and SCIM (#860). Prints "PASS <leg>" or "FAIL <leg>: <why>".
 // New file: control-tenancy.ts owns tokens and organisations; nothing drove an identity provider. The two providers here are made up and run in this
 // process on 127.0.0.1: an OIDC one that signs real RS256 tokens, and a SAML one that signs real assertions with a certificate made for the run.
@@ -328,12 +329,18 @@ await leg("every failure a browser meets is a redirect into the app: /#signin?wh
   const replay = await s.browser.go(s.back); eq([replay.status, why(replay.headers.get("location")!).get("why")], [302, "sso_old"], "an answer used before");
   const bad = await oidcIn(h, { sub: "u-2", email: "x@acme.example", nonce: "of-another-sign-in" }, { to: "#runs" }), q = why(bad.where);
   eq([bad.status, q.get("why"), q.get("to"), (q.get("detail") ?? "").length > 0], [302, "sso_failed", "#runs", true], `a provider answer that is not accepted: ${bad.where}`);
+  // the return address is kept as long as the page keeps it (ui lib/router.ts, 1500)
+  const long = `#work?q=${"a".repeat(1200)}`, far = await oidcIn(h, { sub: "u-3", email: "y@acme.example", nonce: "of-another-sign-in" }, { to: long }); eq(why(far.where).get("to"), long, "a long return address is not cut");
   eq((await api(h, "DELETE", "/v1/org/members/mia@acme.example?org=acme", OWNER)).status, 200, "removed"); const out = await oidcIn(h, { sub: "u-1", email: "mia@acme.example" });
   eq([out.status, why(out.where).get("why"), (why(out.where).get("detail") ?? "").includes("no longer has access")], [302, "not_allowed", true], "a person an admin removed");
   const bogus = await fetch(`${h.url}/link/aaaaaaaaaaaa.${"A".repeat(43)}`, { redirect: "manual" }); eq(why(bogus.headers.get("location")!).get("why"), "invite_used", "a link that opens nothing");
   ten.createUser(h.db, { id: "gus@acme.example" }); ten.setMembership(h.db, { orgId: "acme", userId: "gus@acme.example", role: "viewer" });
   const l = await api(h, "POST", "/v1/org/members/gus@acme.example/link?org=acme", OWNER, {}); ten.removeMembership(h.db, { orgId: "acme", userId: "gus@acme.example" });
   eq((await press(l.json.url)).status, 400, "a link for a person who no longer has access");
+  // two admins: a save that names what it read is refused once another has saved since
+  const read = await SIGN(h), expected = { provider: read.provider, draft: read.draft, domains: read.domains, required: read.required }, put = (body: object) => api(h, "PUT", "/v1/org/sign-in?org=acme", OWNER, body);
+  eq((await put({ domains: ["acme.example", "two.example"], expected })).status, 200, "what was read still stands");
+  const stale = await put({ domains: ["three.example"], expected }); eq([stale.status, stale.json.code, (await SIGN(h)).domains.includes("three.example")], [409, "changed", false], "changed since: nothing saved");
   h.stop();
 });
 await leg("a draft does not change the live sign-in; turning it on is refused without a good test of this very draft, and the test makes no session", async () => {
@@ -404,8 +411,9 @@ await leg("the way back: with no provider an invited sign-in has no end by time 
   eq((await fetch(link.json.url, { redirect: "manual" })).headers.get("location"), seen.headers.get("location"), "a second open shows the same page");
   const first = await press(link.json.url); eq([first.status, first.token.startsWith("lkt_")], [200, true], "the press signs in");
   const again = await fetch(link.json.url, { redirect: "manual" }); eq([again.status, why(again.headers.get("location")!).get("why")], [302, "invite_used"], "not twice");
+  const l3 = await api(h, "POST", "/v1/org/members/ivy@acme.example/link?org=acme", adm, {}); eq((await api(h, "PUT", "/v1/org/members/ivy@acme.example?org=acme", adm, { role: "member" })).status, 200, "role changed after the link was made"); eq((await press(l3.json.url)).status, 200, "the link still signs in"); ok(audits(h, "link.use").some((x) => JSON.stringify(x).includes("role member")), "the audit names the role the person has now, not the one when the link was made");
   const l2 = await api(h, "POST", "/v1/org/members/ivy@acme.example/link?org=acme", adm, {}); eq((await api(h, "DELETE", `/v1/org/invites/${l2.json.id}?org=acme`, adm)).status, 200, "taken back"); eq(why((await fetch(l2.json.url, { redirect: "manual" })).headers.get("location")!).get("why"), "invite_used", "and then opens nothing");
-  eq((await api(h, "GET", "/v1/org/invites?org=acme", adm)).json.invites.filter((i: { for_user: string | null }) => i.for_user === "ivy@acme.example").length, 2, "links are listed with the person they are for");
+  eq((await api(h, "GET", "/v1/org/invites?org=acme", adm)).json.invites.filter((i: { for_user: string | null }) => i.for_user === "ivy@acme.example").length, 3, "links are listed with the person they are for");
   const ended = await api(h, "DELETE", "/v1/org/members/ivy@acme.example/sessions?org=acme", adm); eq([ended.status, ended.json.ended >= 2, (await api(h, "GET", "/v1/whoami", tok)).status, (await api(h, "GET", "/v1/whoami", first.token)).status], [200, true, 401, 401], "every sign-in of the person ends"); eq(audits(h, "session.end_all").length, 1, "audited");
   await oidcOn(h, "acme"); const e = h.db.$client.query("select count(*) n from api_tokens where user_id = 'ivy@acme.example' and expires_at is null and revoked_at is null").get() as { n: number }; eq(e.n, 0, "with a provider no sign-in is left without an end");
   const t = await api(h, "POST", "/v1/org/invites?org=acme", OWNER, { role: "viewer" }); eq(t.status, 409, "and invites stop"); const k = await api(h, "POST", "/v1/org/members/ivy@acme.example/link?org=acme", adm, {}); eq(k.status, 200, "a link still works while the provider is not required");
@@ -417,7 +425,34 @@ await leg("the first administrator: the owner makes a person an admin of the Hub
   const bad = await api(h, "POST", "/v1/setup/admin", OWNER, { name: "", email: "x" }); eq(bad.status, 400, "a name and an address are needed");
   const r = await api(h, "POST", "/v1/setup/admin", OWNER, { name: "Ana Root", email: "Ana@Corp.example" }); eq([r.status, typeof r.json.token], [200, "string"], "made");
   const me = await api(h, "GET", "/v1/me", r.json.token); eq([me.json.name, me.json.role, me.json.org], ["Ana Root", "admin", org], "an admin of the owner's organisation");
-  eq((await api(h, "POST", "/v1/setup/admin", r.json.token, { name: "Eve", email: "eve@corp.example" })).status >= 400, true, "not for a signed-in admin"); eq(audits(h, "setup.admin").map((x) => x.result), ["refused", "ok"], "audited"); h.stop();
+  eq((await api(h, "POST", "/v1/setup/admin", r.json.token, { name: "Eve", email: "eve@corp.example" })).status >= 400, true, "not for a signed-in admin"); eq(audits(h, "setup.admin").map((x) => x.result), ["refused", "ok"], "audited");
+  eq((await api(h, "DELETE", "/v1/org/members/ana@corp.example", OWNER)).status, 200, "removed"); eq((await api(h, "POST", "/v1/setup/admin", OWNER, { name: "Ana Root", email: "ana@corp.example" })).status, 200, "made again");
+  eq((h.db.$client.query("select active a from identities where org_id = ? and user_id = 'ana@corp.example'").get(org) as { a: number }).a, 1, "let back in, so the company sign-in takes them"); h.stop();
+});
+await leg("the original setup receipt survives a lost reply with no second grant or sign-in", async () => {
+  const h = hub();
+  try {
+    const org = ten.ownerOrg(h.db) as string, request_id = "10000000-0000-4000-8000-000000000001";
+    const next = "10000000-0000-4000-8000-000000000002";
+    const user = "setup@corp.example", body = { email: user, name: "Setup Person", request_id };
+    const path = `/v1/setup/admin?request_id=${request_id}`;
+    eq((await api(h, "GET", path, OWNER)).status, 404, "unseen request held");
+    const response = await api(h, "POST", "/v1/setup/admin", OWNER, body);
+    eq([response.status, response.json.request_id], [200, request_id], "original committed");
+    const read = await api(h, "GET", path, OWNER);
+    eq(read.json, { ok: true, org, user, request_id, state: "accepted" }, "owner readback contains no session token");
+    ok((await api(h, "GET", path, response.json.token)).status >= 400, "scoped administrator cannot read the owner receipt");
+    eq((await api(h, "GET", path + "&request_id=" + request_id, OWNER)).status, 400, "ambiguous request refused");
+    for (const replay of [body, { ...body, email: "other@corp.example" }, { ...body, request_id: next }])
+      eq((await api(h, "POST", "/v1/setup/admin", OWNER, replay)).status, 409, "replay has no access effects");
+    eq(audits(h, "setup.admin").map(x => x.result), ["ok"], "one grant audit");
+    eq(audits(h, "setup.admin.receipt").map(x => x.result), ["accepted"], "one receipt audit");
+    const sessions = h.db.$client.query("select id from api_tokens where org_id=? and user_id=? and name like 'signin-setup-%'").all(org, user) as { id: string }[];
+    eq(sessions.length, 1, "one sign-in created");
+    ten.revokeToken(h.db, { orgId: org, ref: sessions[0]!.id });
+    eq((await api(h, "GET", path, OWNER)).status, 404, "revoked original cannot confirm a current setup");
+    eq((await api(h, "POST", "/v1/setup/admin", OWNER, { ...body, request_id: next })).status, 409, "use People for a new sign-in");
+  } finally { h.stop(); }
 });
 // ---- access (13.23.1): who an invite may bring in, what a removal or a required company sign-in ends, and what a link needs ----
 const take = async (h: Hub, path: string, name: string, email: string) => { const r = await fetch(`${h.url}/invite/${path.split("/invite/")[1]}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, email }) }); return { status: r.status, json: await r.json() as any }; };
@@ -488,7 +523,7 @@ await leg("team preview is scoped, read only and fails closed", async () => {
     person(h, "acme", "admin@acme.example", "admin");
     const token = ten.createToken(h.db, { orgId: "acme", name: "preview", userId: "admin@acme.example" }).token;
     const db = h.db.$client;
-    db.run("insert into teams (org_id,id,name,created_at) values ('acme','red','Red','2026-01-01'), ('acme','green','Green','2026-01-01'), ('beta','blue','Blue','2026-01-01')");
+    db.query("insert into teams (org_id,id,name,created_at) values ('acme','red','Red','2026-01-01'), ('acme','green','Green','2026-01-01'), ('beta','blue','Blue','2026-01-01')").run();
     ten.addTeamRepos(h.db, { orgId: "acme", teamId: "red", repos: ["acme/api"] });
     ten.addProjectRepos(h.db, { orgId: "acme", repos: ["acme/store"] });
     ten.addTeamRepos(h.db, { orgId: "acme", teamId: "green", repos: ["acme/store"] });
@@ -502,12 +537,15 @@ await leg("team preview is scoped, read only and fails closed", async () => {
     run.run("other", "invalid", "invalid", "acme/web");
     run.run("sibling", "2020-01-01", "2020-01-01", "acme/store");
     run.run("logged", "2020-01-01", "2020-01-01", "acme/api");
-    db.run("update runs set last_event_at = '2020-01-01' where run_id in ('logged','sibling')");
-    for (const id of ["logged", "old", "sibling"]) db.run("insert into events (source_id,run_id,seq,ts,type,data,line_sha256,received_at) values ('s',?,1,?,'start','{}','sha',?)", [id, now, now]);
+    db.query("update runs set last_event_at = '2020-01-01' where run_id in ('logged','sibling')").run();
+    for (const id of ["logged", "old", "sibling"]) db.query("insert into events (source_id,run_id,seq,ts,type,data,line_sha256,received_at) values ('s',?,1,?,'start','{}','sha',?)").run(id, now, now);
     const read = (team: string) => api(h, "GET", `/v1/teams/pools?preview=1&team=${team}&usd=5&days=30`, token);
     // Authentication updates last_used_at on first use. Measure only the preview requests.
     eq((await api(h, "GET", "/v1/me", token)).status, 200, "preview caller authenticated");
-    const changes = () => db.query("select total_changes() n").get();
+    // Postgres keeps no write counter: every row version of every table stands for it, so a rewrite of the same value shows too.
+    const changes = () => !process.env.LOKI_TEST_PG ? db.query("select total_changes() n").get()
+      : (db.query("select tablename t from pg_tables where schemaname = current_schema() order by 1").all() as { t: string }[])
+        .map(({ t }) => [t, db.query(`select count(*) n, coalesce(sum(hashtext(xmin::text || ctid::text)::bigint), 0) v from "${t}"`).get()]);
     const before = changes();
     const { preview } = (await read("red")).json;
     eq([preview.spent, preview.reached, preview.aged.runs, preview.aged.logs, preview.expiring, preview.protected],
@@ -546,27 +584,27 @@ await leg("team preview is scoped, read only and fails closed", async () => {
       const { removeRun, pruneRuns, dropRunEvents, setRetention } = await import(join(CP, "db/prune.ts"));
       const advisory = "merge-queue-logged";
       const after = new Date(Date.parse(entry.as_of) + 1000).toISOString();
-      db.run("insert into events (source_id,run_id,seq,ts,type,data,line_sha256,received_at) values ('s',?,1,?,'merge_queue.observed','{}','sha',?)",
-        [advisory, "2020-01-01", after]);
+      db.query("insert into events (source_id,run_id,seq,ts,type,data,line_sha256,received_at) values ('s',?,1,?,'merge_queue.observed','{}','sha',?)").run(
+        advisory, "2020-01-01", after);
       eq((await apply(changed.preview_sha256)).status, 409, "newly received advisory invalidates the proposal");
       eq((await read("red")).json.preview.preview_sha256, null, "inventory cannot cover a later stream");
-      db.run("update events set received_at = ? where run_id = ?", [now, advisory]);
+      db.query("update events set received_at = ? where run_id = ?").run(now, advisory);
       eq((await apply(changed.preview_sha256)).status, 409, "the extra advisory changes the digest even with an old timestamp");
       const updated = (await read("red")).json.preview;
       // An ingest collision sets conflict independently of the tamper flag
       // and can leave the sequence number and original event unchanged.
-      db.run("update runs set conflict = 1 where run_id = 'current'");
+      db.query("update runs set conflict = 1 where run_id = 'current'").run();
       const conflicted = (await read("red")).json.preview;
       eq([conflicted.spent, conflicted.reached, conflicted.hold_status, conflicted.preview_sha256],
         [null, null, "unverified", null], "conflicting evidence invalidates the reviewed policy");
       eq((await apply(updated.preview_sha256)).status, 409, "conflicting evidence blocks application");
-      db.run("update runs set conflict = 0 where run_id = 'current'");
-      db.run("insert into store_leases (run,org_id,holder,epoch) values ('logged','acme','worker',1)");
+      db.query("update runs set conflict = 0 where run_id = 'current'").run();
+      db.query("insert into store_leases (run,org_id,holder,epoch) values ('logged','acme','worker',1)").run();
       eq((await apply(updated.preview_sha256)).status, 409, "a lease prevents retirement");
-      db.run("delete from store_leases where run = 'logged'");
-      db.run("insert into run_notes (id,org_id,source_id,run_id,actor,body,sha256,created_at) values ('note','acme','s','logged','admin','review','sha',?)", [now]);
+      db.query("delete from store_leases where run = 'logged'").run();
+      db.query("insert into run_notes (id,org_id,source_id,run_id,actor,body,sha256,created_at) values ('note','acme','s','logged','admin','review','sha',?)").run(now);
       eq((await apply(updated.preview_sha256)).status, 409, "dependent evidence prevents retirement");
-      db.run("delete from run_notes where id = 'note'");
+      db.query("delete from run_notes where id = 'note'").run();
       const sibling = () => [
         db.query("select * from team_pools where org_id = 'acme' and team = 'green'").get(),
         db.query("select * from runs where run_id = 'sibling'").get(),
@@ -615,21 +653,21 @@ await leg("team preview is scoped, read only and fails closed", async () => {
       run.run("boundary", started, started, "acme/api");
       const impact = previewTeam(h.db, "acme", "red", 5, 30, at)!;
       eq([impact.spent, impact.reached, impact.aged?.runs], [null, null, aged], "ambiguous month boundary " + started);
-      db.run("delete from runs where run_id = 'boundary'");
+      db.query("delete from runs where run_id = 'boundary'").run();
     }
     for (const field of ["cost_usd = -1", "tampered = 1", "measured_sessions = 0"]) {
-      db.run(`update runs set ${field} where run_id = 'current'`);
+      db.query(`update runs set ${field} where run_id = 'current'`).run();
       const impact = (await read("red")).json.preview;
       eq([impact.spent, impact.reached, impact.aged.runs], [null, null, 1], "uncertain spend " + field);
-      db.run("update runs set cost_usd = 5, tampered = 0, measured_sessions = 1 where run_id = 'current'");
+      db.query("update runs set cost_usd = 5, tampered = 0, measured_sessions = 1 where run_id = 'current'").run();
     }
-    db.run("update runs set ended_at = 'invalid' where run_id = 'old'");
+    db.query("update runs set ended_at = 'invalid' where run_id = 'old'").run();
     eq((await read("red")).json.preview.aged, null, "an invalid end date blocks the preview");
-    db.run("update runs set ended_at = '2020-01-01' where run_id = 'old'");
-    db.run("update runs set origin_repo = 'acme/api ' where run_id = 'current'");
+    db.query("update runs set ended_at = '2020-01-01' where run_id = 'old'").run();
+    db.query("update runs set origin_repo = 'acme/api ' where run_id = 'current'").run();
     const ambiguous = (await read("red")).json.preview;
     eq([ambiguous.spent, ambiguous.aged], [null, null], "ambiguous repository attribution");
-    db.run("update runs set origin_repo = 'acme/api' where run_id = 'current'");
+    db.query("update runs set origin_repo = 'acme/api' where run_id = 'current'").run();
     const path = "/v1/teams/pools?preview=1&team=red&usd=5&days=30";
     person(h, "acme", "viewer@acme.example", "viewer");
     const viewer = ten.createToken(h.db, { orgId: "acme", name: "viewer", userId: "viewer@acme.example" }).token;
@@ -641,7 +679,7 @@ await leg("team preview is scoped, read only and fails closed", async () => {
     run.run("invalid", "invalid", now, "acme/api");
     const invalid = (await read("red")).json.preview;
     eq([invalid.spent, invalid.aged], [null, null], "invalid team dates");
-    db.run("update runs set started_at = '2020-01-01' where run_id = 'invalid'");
+    db.query("update runs set started_at = '2020-01-01' where run_id = 'invalid'").run();
     run.run("unknown", now, now, null);
     const missing = (await read("red")).json.preview;
     eq([missing.spent, missing.aged], [null, null], "missing attribution");
@@ -687,6 +725,110 @@ await leg("people: a run counts for its person under this machine's code host lo
   await cap("ana", 100); await cap("*", 1); eq([await stop("AnaHub"), await stop("ana")], [true, false], "the cap for each person still holds the login: the match loosens nothing");
   delete process.env.GH_CONFIG_DIR; h.stop();
 });
+await leg("where data goes: a pin from a Hub elsewhere is refused and listed as refused, and an admin's token cannot set the pin", async () => {
+  const h = hub(); ORG(h); const was = process.env.LOKI_HUB_REGION; process.env.LOKI_HUB_REGION = "eu-west";
+  try {
+    const set = (tok: string, region: string | null) => api(h, "PUT", "/v1/org/region?org=acme", tok, { region }), store = async () => (await api(h, "GET", "/v1/org/places?org=acme", OWNER)).json.store as { hub_region: string | null; pin: string | null };
+    const no = await set(OWNER, "us-east"); eq([no.status, /Pin it on the Hub in us-east/.test(no.json.error)], [400, true], "a Hub elsewhere does not pin");
+    eq(audits(h, "region.set").map((x) => [x.target, x.result, x.org_id]), [["acme", "refused", "acme"]], "the refusal has its row");
+    eq([(await store()).hub_region, (await store()).pin], ["eu-west", null], "and nothing is pinned");
+    eq((await set(OWNER, "eu-west")).status, 200, "the owner pins it where the Hub is (control)");
+    const adm = ten.createToken(h.db, { orgId: "acme", name: "adm", role: "admin" }).token as string;
+    eq([(await set(adm, null)).status, (await set(adm, "eu-west")).status], [403, 403], "an admin's token does not set or take away the pin");
+    eq([(await store()).pin, audits(h, "region.set").map((x) => x.result)], ["eu-west", ["refused", "ok"]], "the pin is as the owner left it");
+  } finally { if (was === undefined) delete process.env.LOKI_HUB_REGION; else process.env.LOKI_HUB_REGION = was; h.stop(); }
+});
+// Plants (each alone): ingest.ts without pinnedElsewhere; artifacts.ts refused() or queue.ts enqueue without storeRefusal; control.ts copy() without the pin check.
+await leg("where data goes: a Hub elsewhere than the pin takes no record, file, queued work or database copy of that organisation, and each says so in one sentence", async () => {
+  const h = hub({ queue: true }); ORG(h); const was = process.env.LOKI_HUB_REGION; process.env.LOKI_HUB_REGION = "eu-west";
+  const { runControl } = await import(join(ROOT, "loki-ts/src/commands/control.ts")), err = process.stderr.write.bind(process.stderr);
+  try {
+    const run = (id: string) => api(h, "POST", "/v1/ingest", OWNER, { source: "s1", run_id: id, events: [{ v: 1, seq: 0, ts: new Date().toISOString(), run: id, type: "run.started", stage: null, data: { origin_repo: "acme/api" } }] });
+    eq([(await run("before")).status, (await api(h, "PUT", "/v1/org/region?org=acme", OWNER, { region: "eu-west" })).status], [200, 200], "stored, then pinned where the Hub is");
+    process.env.LOKI_HUB_REGION = "us-east";
+    const says = /^acme is pinned to region eu-west, and this Hub keeps its records in us-east, so it refuses new run records and queued work for acme/;
+    const got = [await run("after"), await api(h, "PUT", "/v1/runs/s1/before/seen", OWNER, { schema: "loki.seen/1", run_id: "before" }), await api(h, "POST", "/v1/queue/items", OWNER, { kind: "start", ref: "acme/api#1", repo: "acme/api", request: { by: "ana" } })];
+    eq(got.map((r) => [r.status, says.test(String(r.json?.error))]), [[403, true], [403, true], [403, true]], "ingest, files and queue");
+    if (!process.env.LOKI_TEST_PG) { // the copy reads a store file; the suite runs with the control plane off
+      let said = ""; process.stderr.write = ((x: string) => { said += x; return true; }) as typeof process.stderr.write;
+      const rc = await runControl(["copy", "--db", h.db.$client.filename, "--to", "postgres://nobody@127.0.0.1:1/none"], { ...process.env, LOKI_CONTROL: "1" });
+      process.stderr.write = err;
+      eq([rc, says.test(said.replace("loki control copy: ", "")), /Nothing was copied/.test(said)], [2, true, true], `the database copy: ${said.slice(0, 200)}`);
+    }
+  } finally { process.stderr.write = err; if (was === undefined) delete process.env.LOKI_HUB_REGION; else process.env.LOKI_HUB_REGION = was; h.stop(); }
+});
+await leg("where data goes: the region command sets, shows and takes away the pin, and refuses a bad name, a Hub or workers elsewhere and worker settings it cannot read", async () => {
+  const h = hub(); ORG(h); const was = process.env.LOKI_HUB_REGION; delete process.env.LOKI_HUB_REGION;
+  try {
+    const { setQueueSettings } = await import(join(CP, "server/routes/queue.ts"));
+    const run = (...a: string[]) => { let said = ""; const code = ten.runTenancyCommand(h.db, ["org", "region", "acme", ...a], { out: (s: string) => { said += s; }, err: (s: string) => { said += s; } }); return { code: code as number, said }; };
+    const is = (a: string[], code: number, says: RegExp, pin: string | null) => { const got = run(...a); eq([got.code, says.test(got.said), ten.regionPin(h.db.$client, "acme")], [code, true, pin], `region ${a.join(" ")}: ${got.said}`); };
+    is([], 0, /acme: not pinned to a region/, null);
+    is(["eu-west"], 0, /pinned to eu-west\nacme is pinned.*does not say where it keeps its records/, "eu-west");
+    is(["EU_West"], 1, /a region is up to 40 characters/, "eu-west");
+    is(["none"], 0, /acme: not pinned to a region/, null);
+    process.env.LOKI_HUB_REGION = "eu-west";
+    is(["us-east"], 1, /Pin it on the Hub in us-east/, null);
+    is(["eu-west"], 0, /pinned to eu-west/, "eu-west");
+    process.env.LOKI_HUB_REGION = "us-east";
+    is([], 0, /this Hub keeps its records in us-east/, "eu-west");
+    is(["none"], 0, /not pinned/, null);
+    delete process.env.LOKI_HUB_REGION;
+    const worker = ten.createToken(h.db, { orgId: "acme", name: "w", role: "worker" }).id;
+    eq(setQueueSettings(h.db.$client, { org: "acme", regions: [{ region: "us-east", workers: [worker], repos: ["acme/api"] }] }).status, 200, "a worker is enrolled");
+    is(["eu-west"], 1, /acme has workers enrolled in us-east; move them to eu-west first/, null);
+    h.db.$client.query("insert into actions (ts, actor, kind, target, result, detail, org_id) values (?, 'x', 'hub.queue_settings', 'acme', 'ok', '{', 'acme')").run(new Date().toISOString());
+    is(["eu-west"], 1, /the worker regions of acme cannot be read/, null);
+  } finally { if (was === undefined) delete process.env.LOKI_HUB_REGION; else process.env.LOKI_HUB_REGION = was; h.stop(); }
+});
+/** A queue Hub with one start queued for the named organisation's repository and one for another's, the doors work starts through, and what each answers. */
+const pinnedHub = async () => {
+  const h = hub({ queue: true }); ORG(h); ten.addProjectRepos(h.db, { orgId: "acme", repos: ["acme/web", "acme/store"] });
+  const queue = await import(join(CP, "server/routes/queue.ts")), { checkCaps } = await import(join(CP, "db/caps.ts")), sql = h.db.$client;
+  const caps = (repo: string) => checkCaps(h.db, { person: null, repo }).stop as string | null;
+  const hold = (run: string) => checkCaps(h.db, { person: null, repo: "acme/api" }, new Date(), { run, usd: 1, group: run }).stop as string | null;
+  const start = (repo: string, brief: string) => queue.enqueueHubBrief(sql, { brief, repo, via: "start" }) as { status: number; body: { code?: string } };
+  const take = () => { const b = queue.lease(sql, { owner: "w1", kinds: ["start"] }).body as { item: { repo: string } | null; reason?: string }; return b.item?.repo ?? b.reason; };
+  return { h, sql, queue, caps, hold, start, take };
+};
+await leg("where data goes: a pinned organisation's caps check, caps hold, Hub start and queue lease are refused unless the Hub says it is in that region; others and unpinned ones are not", async () => {
+  const was = process.env.LOKI_HUB_REGION; delete process.env.LOKI_HUB_REGION;
+  const { h, sql, caps, hold, start, take } = await pinnedHub();
+  try {
+    eq([caps("acme/api"), hold("free"), start("acme/api", "first").status, start("beta/web", "second").status], [null, null, 201, 201], "with no pin nothing changes");
+    ten.setRegionPin(h.db, "acme", "eu-west", "t", new Date(), {});
+    for (const [region, says] of [[undefined, /^acme is pinned to region eu-west, and this Hub does not say where/], ["us-east", /^acme is pinned to region eu-west, and this Hub keeps its records in us-east/]] as const) {
+      if (region) process.env.LOKI_HUB_REGION = region;
+      const held = `held-${region}`, asked = start("acme/api", `while ${region}`);
+      eq([says.test(caps("acme/api") ?? ""), says.test(hold(held) ?? ""), asked.status, asked.body.code], [true, true, 403, "region_pinned"], `refused with ${region ?? "no region"}`);
+      eq([caps("beta/web"), start("beta/web", "second").status < 300], [null, true], "another organisation is not touched");
+    }
+    eq([take(), take()], ["beta/web", "region_pin"], "only the other organisation's work is leased, past the pinned one that was queued first");
+    process.env.LOKI_HUB_REGION = "eu-west";
+    eq([caps("acme/api"), hold("home"), start("acme/api", "at home").status, take()], [null, null, 201, "acme/api"], "a Hub in the region takes and starts it");
+  } finally { if (was === undefined) delete process.env.LOKI_HUB_REGION; else process.env.LOKI_HUB_REGION = was; h.stop(); }
+});
+await leg("where data goes: a worker enrolled in a second region after the pin refuses the organisation's work, and only that organisation's", async () => {
+  const was = process.env.LOKI_HUB_REGION; process.env.LOKI_HUB_REGION = "eu-west";
+  const { h, sql, queue, caps, hold, start, take } = await pinnedHub();
+  try {
+    ten.setRegionPin(h.db, "acme", "eu-west", "t");
+    eq([start("acme/api", "first").status, start("beta/web", "second").status, caps("acme/api")], [201, 201, null], "queued in the region");
+    const [near, far] = ["near", "far"].map((name) => ten.createToken(h.db, { orgId: "acme", name, role: "worker" }).id);
+    eq(queue.setQueueSettings(sql, { org: "acme", regions: [{ region: "eu-west", workers: [near], repos: ["acme/web"] }, { region: "us-east", workers: [far], repos: ["acme/store"] }] }).status, 200, "a second region is enrolled");
+    const says = /^acme is pinned to region eu-west, and it has workers enrolled in us-east, so this Hub starts and leases none of its work$/;
+    eq([says.test(caps("acme/api") ?? ""), says.test(hold("after") ?? ""), caps("beta/web")], [true, true, null], "caps check and hold");
+    eq([take(), take()], ["beta/web", "region_pin"], "the organisation's item is not leased");
+  } finally { if (was === undefined) delete process.env.LOKI_HUB_REGION; else process.env.LOKI_HUB_REGION = was; h.stop(); }
+});
+await leg("where data goes: the models listed are this organisation's runs only, and a run that named no provider or model stays null", async () => {
+  const h = hub(); ORG(h); const at = new Date().toISOString(), old = new Date(Date.now() - 40 * 86_400_000).toISOString();
+  const run = h.db.$client.query("insert into runs (source_id, run_id, started_at, ended_at, org_id, provider, model, cost_usd, partial_usd, measured_sessions, total_sessions, input_tokens, output_tokens, last_seq, tampered) values ('s', ?, ?, ?, ?, ?, ?, 0, 0, 1, 1, 10, 10, 1, 0)");
+  for (const [id, when, org, provider, model] of [["a", at, "acme", "claude", "opus"], ["b", at, "acme", null, null], ["c", at, "beta", "claude", "opus"], ["d", at, "beta", "opencode", "other"], ["e", old, "acme", "claude", "old"]] as const) run.run(id, when, when, org, provider, model);
+  const got = (await api(h, "GET", "/v1/org/places?org=acme", OWNER)).json, rows = got.models as { provider: string | null; model: string | null; runs: number }[];
+  eq([got.org, rows.map((r) => JSON.stringify([r.provider, r.model, r.runs])).sort()], ["acme", ['["claude","opus",1]', '[null,null,1]']], "another organisation's runs never count, nor a run older than 30 days; null stays null"); h.stop();
+});
 idpServer.stop(true);
 for (const l of out) console.log(l);
+if (process.env.LOKI_TEST_PG) console.log("PG_FIXTURE_COMPLETE");
 process.exit(0);

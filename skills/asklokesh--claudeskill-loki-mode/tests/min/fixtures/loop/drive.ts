@@ -1,3 +1,4 @@
+import "../home-guard.ts";
 // Loki's own loop (loki-ts/src/runner/agent_loop.ts) through the adapter contract, on an endpoint of its own that answers both wire formats and calls each
 // tool by name. Prints one line for each thing it shows; tests/min/providers-supported.sh compares them. LP_REPO: the repository; LP_WINDOW: the context
 // window the endpoint names. New file: the suite's stand-in model knows only what every agent has, not this loop's own tools, its notes or a busy endpoint.
@@ -148,6 +149,9 @@ print(`edit tolerant: once ${lastBody().includes("it matched once after spaces")
 const two = "say(\u201chi\u201d) now\nsay(\u201chi\u201d)\tnow\n";
 const twice = await edit("twice.txt", two);
 print(`edit tolerant twice: old error ${lastBody().includes("oldString is not in the file") && twice === two}\n`);
+script = [[{ name: "bash", input: { command: "printf 'split-\\303'; sleep 0.3; printf '\\251-end'" } }]]; // one character in two writes
+await run(await start("x"));
+print(`split character: whole ${lastBody().includes("split-\u00e9-end")}\n`);
 
 script = [1, 2, 3, 4].map(() => [{ name: "bash", input: { command: "exit 3" } }]);
 await run(await start("x"));

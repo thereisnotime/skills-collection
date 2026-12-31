@@ -2,14 +2,13 @@
 // ?only=marks|buttons|menu|fields|tabs|table|overlays|run|numbers|states|frame shows one section. ?view=frame shows the frame with the Work list, ?view=frame&page=needs&open=1 the Needs you list with its panel: these are the pictures compared with the draft.
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Checkbox, ConfirmDialog, CopyButton, Tip, ReorderList, Dialog, Field, Fold, Frame, IconButton, MenuButton, PageHead, PhoneBar, Radio, Segmented, Select, SideBar, SidePanel, Switch, Tabs, TextArea, TextField, ToastHost, TopBar, focusFirstInvalid, toast, type MenuItem, type NavEntry } from "../components/Controls";
-import type { RecentWork } from "../components/Shell";
 import { Columns, Bars, Tile, Tiles } from "../components/Chart";
 import { Icon, Sprite } from "../components/Icon";
 import { ChangeView, LogView, PromiseList, StageLine, type LogGroup } from "../components/Run";
 import { STATE_WORD, ageText, AsOf, Bar, Quiet, StillReading, Count, Empty, ErrorNote, FactList, Loading, Money, Note, NotAllowed, Person, Tag, Time, type ProofLabel, type WorkState } from "../components/Status";
 import { LabelWord, StateWord } from "../components/LabelWord";
 import { Mark } from "../components/Mark";
-import { BulkBar, ColumnsMenu, DataTable, FilterBar, ListGroup, ListRow, ListRows, ViewMenu, type Column } from "../components/Table";
+import { BulkBar, DataTable, FilterBar, ListGroup, ListRow, ListRows, type Column } from "../components/Table";
 
 const NOW = Date.UTC(2026, 11, 22, 17, 15), MIN = 60_000, DAY = 86_400_000;
 interface W { id: string; title: string; state: WorkState; repo: string; by: string; proof: [ProofLabel, number, number]; m: number; usd: number | null; issue: number; tag?: string; end?: string }
@@ -36,10 +35,9 @@ const ENTRIES: NavEntry[] = [
 const PERSON_MENU = [{ group: "Theme" }, { label: "System", checked: true }, { label: "Light", checked: false }, { label: "Dark", checked: false }, { group: "Density" }, { label: "Comfortable", checked: true }, { label: "Compact", checked: false }, "line" as const, { label: "Keys", icon: "key" as const, hint: "?" }, { label: "Sign out", harm: true }];
 
 const MORE: MenuItem[] = [{ label: "Montrics", icon: "chart", href: "#montrics" }, { label: "Live", icon: "ship", href: "#live" }, { label: "Settings", icon: "gear", href: "#settings" }, { label: "Search", icon: "search", hint: "/" }];
-const RECENT: RecentWork[] = WORK.slice(0, 3).map((w) => ({ id: w.id, title: w.title, href: `#work/${w.id}` }));
-const Side = ({ current, onFold }: { current: string; onFold?: () => void }) => (
-  <SideBar entries={ENTRIES} current={current} onFold={onFold} onNew={() => undefined} recent={RECENT} onStop={() => undefined} more={MORE}
-    org={{ name: "Fennelwick", menu: [{ label: "Fennelwick", checked: true }, { label: "Another organisation", checked: false }] }} note={undefined} person={{ name: "Maren Voss", role: "Owner", menu: PERSON_MENU }} />
+const Side = ({ current }: { current: string }) => (
+  <SideBar entries={ENTRIES} current={current} onNew={() => undefined} onStop={() => undefined} more={MORE}
+    person={{ name: "Maren Voss", role: "Owner", menu: PERSON_MENU }} />
 );
 
 function workColumns(_select: boolean): Column<W>[] {
@@ -57,6 +55,8 @@ function workColumns(_select: boolean): Column<W>[] {
 const tabs = (cur: string): ReactNode => <Tabs label={`State ${cur}`} current={cur} tabs={[{ id: "all", label: "All", href: "#work", count: 123 }, { id: "queued", label: "Queued", href: "#work/queued", count: 3 }, { id: "running", label: "Running", href: "#work/running", count: 4 }, { id: "waiting", label: "Waiting", href: "#work/needs", count: 15 }, { id: "ready", label: "Ready to merge", href: "#work/ready", count: 5 }, { id: "merged", label: "Merged", href: "#work/merged", count: 90 }, { id: "closed", label: "Closed", href: "#work/closed", count: 6 }, { id: "rec", label: "Recurring", href: "#work/recurring", count: 3 }]} />;
 const FILTERS = (): { key: string; label: string; options: { value: string; label: string }[]; value: string[]; onChange: (v: string[]) => void }[] => ["Repository", "Person", "Proof", "Age"].map((l) => ({ key: l, label: l, options: [{ value: "a", label: "First" }, { value: "b", label: "Second" }], value: [], onChange: () => undefined }));
 
+const BAR_MORE: MenuItem[] = [{ group: "Show as" }, { label: "List", checked: true }, { label: "Table", checked: false }, "line", { label: "Export", icon: "get" }];
+
 function WorkPage({ compactBar }: { compactBar?: boolean }) {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" }>({ key: "m", dir: "desc" });
@@ -64,8 +64,7 @@ function WorkPage({ compactBar }: { compactBar?: boolean }) {
     <>
       {tabs("all")}
       {sel.size ? <BulkBar count={sel.size} onClear={() => setSel(new Set())} note="Only stopped or old work can be marked as seen"><Button icon="check" disabled reason="Only stopped or old work can be marked as seen">Mark as seen</Button><Button>Export</Button></BulkBar>
-        : <FilterBar compact={compactBar} lead={<ViewMenu label="All work" views={[{ id: "all", label: "All work", href: "#work", current: true }, { id: "mine", label: "Mine", href: "#work?by=me" }]} />} filters={FILTERS()} search={{ value: "", onChange: () => undefined }}
-          right={<><ColumnsMenu columns={[{ key: "a", label: "Attempts", on: false }, { key: "b", label: "Started", on: false }]} onToggle={() => undefined} /><Button kind="plain" icon="get">Export</Button></>} />}
+        : <FilterBar compact={compactBar} filters={FILTERS()} search={{ value: "", onChange: () => undefined }} more={<MenuButton align="end" ariaLabel="More" items={BAR_MORE} />} />}
       <div className="lk-scroll" tabIndex={0} aria-label="List of work">
         <DataTable label="Work" columns={workColumns(true)} rows={WORK} rowId={(w) => w.id} sort={sort} onSort={(key) => setSort({ key, dir: sort.key === key && sort.dir === "desc" ? "asc" : "desc" })} select={{ ids: sel, onChange: setSel, column: true }} hrefOf={(w) => `#work/${w.id}`}
           summary={(w) => ({ mark: <Mark state={w.state} proven={w.proof[1]} total={w.proof[2]} />, title: w.title, facts: `${STATE_WORD[w.state]} · ${w.repo} · ${ageText(at(w.m), NOW, false)}`, href: `#work/${w.id}` })} />
@@ -126,18 +125,17 @@ function NeedsState({ open, children }: { open: boolean; children: (view: ReactN
 }
 
 function FrameView({ page, open }: { page: string; open: boolean }) {
-  const [folded, setFolded] = useState(false);
   return (
     <div className="frameview lk-base">
-      <NeedsOrWork page={page} open={open} folded={folded} setFolded={setFolded} />
+      <NeedsOrWork page={page} open={open} />
       <ToastHost />
     </div>
   );
 }
-function NeedsOrWork({ page, open, folded, setFolded }: { page: string; open: boolean; folded: boolean; setFolded: (v: boolean) => void }) {
+function NeedsOrWork({ page, open }: { page: string; open: boolean }) {
   const frame = (view: ReactNode, panel?: ReactNode): ReactNode => (
-      <Frame folded={folded} side={<Side current={page === "needs" ? "home" : "work"} onFold={() => setFolded(true)} />}
-        top={<TopBar crumbs={[{ label: page === "needs" ? "Needs you" : "Work" }]} onSearch={() => undefined} unfold={folded ? () => setFolded(false) : undefined} />}
+      <Frame folded side={<Side current={page === "needs" ? "home" : "work"} />}
+        top={<TopBar crumbs={[{ label: page === "needs" ? "Needs you" : "Work" }]} onSearch={() => undefined} />}
         phone={<PhoneBar current={page === "needs" ? "home" : "work"} entries={ENTRIES.slice(0, 2)} onNew={() => undefined} more={{ current: false, groups: [{ items: MORE }] }} />}>
         {view}{panel}
       </Frame>);
@@ -226,7 +224,7 @@ function All() {
 
       <S id="tabs" title="Tabs, filter bar, bulk bar" text="Underlined words with a Count. A tab with nothing in it is not drawn. A filter bar is one row; under 1280 px it becomes Filters.">
         <div className="box">{tabs("running")}</div>
-        <div className="box"><FilterBar filters={FILTERS()} search={{ value: "", onChange: () => undefined }} lead={<ViewMenu label="All work" views={[{ id: "a", label: "All work", href: "#", current: true }, { id: "b", label: "Mine", href: "#" }]} />} right={<><ColumnsMenu columns={[{ key: "a", label: "Attempts", on: true }]} onToggle={() => undefined} /><Button kind="plain" icon="get">Export</Button></>} /></div>
+        <div className="box"><FilterBar filters={FILTERS()} search={{ value: "", onChange: () => undefined }} more={<MenuButton align="end" ariaLabel="More" items={BAR_MORE} />} /></div>
         <div className="box"><FilterBar compact filters={FILTERS()} search={{ value: "", onChange: () => undefined }} /></div>
         <div className="box"><BulkBar count={3} onClear={() => undefined}><Button icon="check">Mark as seen</Button><Button>Export</Button></BulkBar></div>
       </S>

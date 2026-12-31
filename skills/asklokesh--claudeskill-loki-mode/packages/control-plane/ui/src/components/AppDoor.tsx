@@ -1,10 +1,9 @@
 // The door to a running app: Open your app, Put it in staging, Put it live, Take back staging or live, from the server's repo.door (GET /v1/ship/history). New file: Live, a finished
 // run's page and a finished goal all show the same door, and Goals.tsx held a private copy. A put button first shows the plan (GET /v1/ship/plan) with how its
 // provider was tried; the yes sends that plan's digest, and a plan that changed meanwhile is shown again. Buttons exist only for what the server listed.
-import { rollbackPrompt } from "../../../../../loki-ts/src/cli/registry";
-import { href } from "../lib/router";
+import { href, withQuery } from "../lib/router";
 import { useEffect, useState } from "react";
-import { doAction, getShipHistory, HttpError, type AppDoor as DoorOf, type NeedAction, type PlanView, type ShipPlanAnswer } from "../api";
+import { deploymentReview, getShipHistory, HttpError, type AppDoor as DoorOf, type NeedAction, type PlanView, type ShipPlanAnswer } from "../api";
 import { useAct } from "../lib/data";
 import { day, safeHttpsHref } from "../lib/model";
 import { moveDeploy, planDeploy, sayYes } from "../lib/ship";
@@ -44,6 +43,7 @@ export function PlanText({ plans, environment }: { plans: readonly PlanView[]; e
           <p className="lk-f2">Build <span className="lk-mono">{p.commit.slice(0, 12)}</span></p>
           {p.there ? <p>This build is already there, so there is nothing to do.</p> : p.changes.length > 0 ? <div role="list">{p.changes.map((c, i) => <div role="listitem" key={i}>{c}</div>)}</div> : <p>This move changes nothing the plan can name.</p>}
           {p.note ? <p>{p.note}</p> : null}
+          {p.exposure ? <p>{p.exposure}</p> : null}
           <p className="lk-f3 lk-sm">{triedLine(p.tried)}</p>
           {p.unsupported ? <Note tone="bad">This move is not made from the Hub for this app. A person with a terminal on the Hub's computer makes it.<details><summary>The command</summary><Say text={`\`loki deploy to ${p.environment} --target ${p.target}\``} /></details></Note> : !p.ok ? <Note tone="bad">The plan is not ready, so nothing can be put there yet.</Note> : (p.blocked ?? []).length > 0 ? <div role="list">{p.blocked!.map((b, i) => <Note key={i} tone="bad">{b[0]!.toUpperCase() + b.slice(1)}.</Note>)}</div> : null}
         </div>
@@ -96,7 +96,7 @@ function Put({ repo, target, a, onDone, environment = (typeof a.body?.["environm
       <div className={phone ? "lk-field" : "lk-line"}><Button full={phone} busy={read.busy} disabled={send.busy} aria-expanded={!!plan} onClick={() => (plan ? setPlan(null) : look())}>{a.label}</Button></div>
       {plan ? (
         <form className="lk-sect" onSubmit={(e) => { e.preventDefault(); yes(); }}>
-          <p>This is what would change in {environment}. Nothing is changed until you say yes.</p>
+          <p className="lk-long">Review the build for {target} in {environment}, from {repo}. Confirm to apply this plan.</p>
           <PlanText plans={plan.plans} environment={environment} />
           {row && !matches ? <Note tone="bad">The plan does not identify one build for {target} in {environment}. Read it again.</Note> : !plan.can_decide ? <Note>Only the owner of this Hub can move a build here.</Note> : null}
           {needsWord && can ? <TextField label={`Type ${environment} to confirm`} kind="code" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" /> : null}
@@ -111,24 +111,13 @@ function Put({ repo, target, a, onDone, environment = (typeof a.body?.["environm
   );
 }
 
-/** Take back one place: the server's own asks (a reason, and in production the word), then its route. */
-function Back({ a, onDone }: { a: NeedAction; onDone: () => void }) {
-  const [open, setOpen] = useState(false), [asked, setAsked] = useState<Record<string, string>>({});
-  const { busy, said, act } = useAct(onDone), phone = usePhone();
-  const ready = a.ask.every((f) => !f.required || (asked[f.name] ?? "").trim() !== "") && (a.body?.["environment"] !== "production" || asked["confirm"] === "production");
-  return (
-    <div data-testid="back">
-      <div className={phone ? "lk-field" : "lk-line"}><Button kind="harm" aria-expanded={open} onClick={() => setOpen(!open)}>{a.label}</Button></div>
-      {open ? (
-        <form className="lk-sect" onSubmit={(e) => { e.preventDefault(); if (ready) void act(() => doAction(a, asked)).then((ok) => { if (ok) setOpen(false); }); }}>
-          <p>{a.confirm ?? rollbackPrompt()}</p>
-          {a.ask.map((f) => <TextField key={f.name} label={f.label} kind={f.name === "confirm" ? "code" : "text"} required={f.required} value={asked[f.name] ?? ""} onChange={(e) => setAsked({ ...asked, [f.name]: e.target.value })} autoComplete="off" />)}
-          <div className="lk-line"><Button type="submit" kind="harm" busy={busy} disabled={!ready}>{a.label}</Button><Button onClick={() => setOpen(false)}>Cancel</Button></div>
-        </form>
-      ) : null}
-      <Told said={said} />
-    </div>
-  );
+/** Live owns confirmation and the persistent fence for an uncertain reply. */
+export function DeploymentReview({ review }: { review: ReturnType<typeof deploymentReview> }) {
+  if (!review) return <p>The deployment ID could not be confirmed. Review this app in Live.</p>;
+  const { repo, target, environment, expected_deploy, gitops } = review;
+  return <Button href={withQuery("#live", { repo, open: `${repo}|${target}`, at: environment, expected_deploy })}>
+    {gitops ? "Review GitOps in Live" : "Review in Live"} for {environment}
+  </Button>;
 }
 
 export const NOT_THIS = "These controls are for the app, not this change. Check the build in each environment to see what is running.";
@@ -149,8 +138,11 @@ export function DoorActions({ repo, door, onDone = () => undefined }: { repo: st
   return (
     <div className="lk-door" data-testid="door-actions">
       {door.actions.filter((a) => !a.instead).map((a) => {
-        const key = `${repo}/${door.target}/${a.id}/${String(a.body?.["environment"] ?? a.label)}`;
-        return ENV_OF[a.id] ? <Put key={key} repo={repo} target={door.target} a={a} onDone={onDone} /> : a.id === "take_back" ? <Back key={key} a={a} onDone={onDone} /> : null;
+        const env = a.body?.environment, id = a.body?.expected_deploy;
+        const key = JSON.stringify([repo, door.target, a.id, env ?? a.label, id]);
+        const review = deploymentReview(a);
+        if (review !== undefined) return <DeploymentReview key={key} review={review && review.repo === repo && review.target === door.target ? review : null} />;
+        return ENV_OF[a.id] ? <Put key={key} repo={repo} target={door.target} a={a} onDone={onDone} /> : null;
       })}
       {instead.map((x) => <p key={x} className="lk-f2 lk-sm">{x}</p>)}
     </div>

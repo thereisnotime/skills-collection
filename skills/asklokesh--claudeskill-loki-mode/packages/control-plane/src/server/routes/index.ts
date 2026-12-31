@@ -24,9 +24,12 @@ import { mount as doctor } from "./doctor.ts";
 import { mount as door, type DoorSeams } from "./door.ts";
 import { mount as drift } from "./drift.ts";
 import { mount as grants } from "./grants.ts";
+import { mount as repoLevel } from "../repo_level.ts";
 import { mount as holes } from "./holes.ts";
 import { mount as fleet } from "./fleet.ts";
 import { mount as improve } from "./improve.ts";
+import { mount as journeyLinks } from "../journey_links.ts";
+import { mount as customerEffect } from "../customer_effect.ts";
 import { mount as knowledge } from "./knowledge.ts";
 import { mount as lines, type Jobs } from "./lines.ts";
 import { mount as memory } from "./memory.ts";
@@ -61,6 +64,8 @@ import { mount as orgReady } from "./org_ready.ts";
 import { mount as chat } from "./chat.ts";
 import { mount as playbooks } from "./playbooks.ts";
 import { mount as tools } from "./tools.ts";
+import { mount as toolConnect } from "./tool_connect.ts";
+import { mount as toolItems } from "./tool_items.ts";
 import { mount as signals } from "./signals.ts";
 import { mount as assess } from "./assess.ts";
 import { mount as looks } from "./looks.ts";
@@ -111,6 +116,12 @@ export interface RouteCtx {
   local: (c: Context) => boolean;
   /** Binary for spawned runs (default `loki`) and a spawn seam for tests. */
   startBin?: string;
+  /** Trusted host dependencies for an offline worker. Never read from HTTP input. */
+  localGoalInject?: import("./start.ts").GoalWorker["inject"];
+  localOutcomeCorrection?: import("./programs.ts").LocalOutcomeCorrection;
+  /** Optional local authority. An unconfigured installation exposes no scoped incident history. */
+  incidentProvider?: import("../../../../../loki-ts/src/util/code_host.ts").IncidentProvider;
+  incidentEnrollment?: import("./ship.ts").IncidentEnrollment;
   spawnImpl?: typeof spawnStart;
   /** Seam for POST /v1/start/check (`loki start ... --dry-run`); tests stub it. */
   checkImpl?: typeof runCheck;
@@ -155,7 +166,7 @@ export interface RouteCtx {
  *  wrapper for a new server; exit(0) ends it. stateFile is where the stop record goes. */
 export interface ServiceCtl { keeperPid: number | null; stateFile?: string; startedAt: number; exit: (code: number) => void; leaving?: () => boolean }
 
-export const routeModules: ReadonlyArray<(ctx: RouteCtx) => void> = [artifacts, ask, stream, start, control, stats, cost, costLedger, doctor, fleet, metrics, checkpoints, memory, knowledge, sessionControl, config, providers, verify, audit, workspace, company, sso, scim, service, door, improve, changes, queue, campaigns, work, needs, ship, moves, proofPage, montrics, targets, drift, registerDecisions, registerRunners, registerContract, registerSteer, registerPractice, registerPrograms, grants, trust, safety, stop, outside, undo, connections, lines, views, holes, wide, orgReady, chat, playbooks, tools, signals, assess, looks, book, a2a, switches, expected, choose, envs, footprint, backlog, preview, estate, teamPools, numbers, events, edge, talk, push, stations, backup];
+export const routeModules: ReadonlyArray<(ctx: RouteCtx) => void> = [artifacts, ask, stream, start, control, stats, cost, costLedger, doctor, fleet, metrics, checkpoints, memory, knowledge, sessionControl, config, providers, verify, audit, workspace, company, sso, scim, service, door, improve, journeyLinks, changes, customerEffect, queue, campaigns, work, needs, ship, moves, proofPage, montrics, targets, drift, registerDecisions, registerRunners, registerContract, registerSteer, registerPractice, registerPrograms, grants, trust, safety, stop, outside, undo, connections, lines, views, holes, wide, orgReady, chat, playbooks, tools, toolConnect, toolItems, signals, assess, looks, book, a2a, switches, expected, choose, envs, footprint, backlog, preview, estate, teamPools, numbers, events, edge, talk, push, stations, backup, repoLevel];
 
 /** Reviews on the code host that owns a pull request's address; a host without a call answers one sentence. gh: the tests' seam. */
 function hostReview(gh?: GhRunner): HostReview {

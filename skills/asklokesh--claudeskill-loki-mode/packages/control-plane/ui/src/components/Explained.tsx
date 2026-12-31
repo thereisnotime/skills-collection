@@ -1,10 +1,11 @@
 // How a change fits together, on the work page: the parts the run had a model name (its "judge" event of key "explain"), a remark on any one of them and the
 // commands Loki ran. Also the parts of the review road that hold a person's words: a remark on lines, the thread under them and the verdict. A model's words, a
 // line of a file and words from the code host are text only, never markup.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { RunEvent } from "../lib/detail";
 import { safeHttpsHref } from "../lib/model";
 import { dropRemark, keepRemark, sendRemarks, sendVerdict, type Remark, type Remarks, type Road } from "../lib/review";
+import { useDraft } from "../lib/started";
 import { Button, TextArea } from "./Controls";
 
 export interface ExplainPart { says: string; at: string }
@@ -50,13 +51,15 @@ function answerOf(v: unknown): { text: string; sent: boolean } {
   return own ? { text: own, sent: o?.phase === "queued" } : { text: SENT, sent: true };
 }
 
-function Part({ part, send, instead }: { part: ExplainPart; send: (note: string) => Promise<unknown>; instead: string | null }) {
-  const [words, setWords] = useState("");
+function Part({ of, part, send, instead }: { of: string; part: ExplainPart; send: (note: string) => Promise<unknown>; instead: string | null }) {
+  const [words, setWords] = useDraft(`explained.${JSON.stringify([of, part.at, part.says])}`);
   const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
   const [answer, setAnswer] = useState<string | null>(null);
   const press = async (): Promise<void> => {
     const note = remarkNote(part, words);
-    if (!note || busy) return;
+    if (!note || instead || pending.current) return;
+    pending.current = true;
     setBusy(true);
     setAnswer(null);
     try {
@@ -66,6 +69,7 @@ function Part({ part, send, instead }: { part: ExplainPart; send: (note: string)
     } catch (e) {
       setAnswer((e as Error).message || "The remark was not sent.");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   };
@@ -74,7 +78,7 @@ function Part({ part, send, instead }: { part: ExplainPart; send: (note: string)
       <p className="lk-text" style={wrap}>{part.says}</p>
       <p className="lk-mono lk-sm" style={wrap}>{part.at}</p>
       <details>
-        <summary className="lk-tap">Remark on this part</summary>
+        <summary className="lk-tap">Remark on <span className="lk-long">{part.at}</span></summary>
         {instead ? <p className="lk-f2 lk-sm">{instead}</p> : (
           <>
             <TextArea label="Your remark" value={words} onChange={(e) => setWords(e.target.value)} />
@@ -87,7 +91,7 @@ function Part({ part, send, instead }: { part: ExplainPart; send: (note: string)
   );
 }
 
-export function Explained({ events, send, instead }: { events: readonly RunEvent[]; send: (note: string) => Promise<unknown>; instead: string | null }) {
+export function Explained({ of, events, send, instead }: { /** the run these parts are of: an unsent remark is kept under it */ of: string; events: readonly RunEvent[]; send: (note: string) => Promise<unknown>; instead: string | null }) {
   const x = explainedOf(events);
   const parts = x?.parts ?? [], ran = x?.ran ?? [];
   if (parts.length === 0 && ran.length === 0) return null;
@@ -96,8 +100,8 @@ export function Explained({ events, send, instead }: { events: readonly RunEvent
       <h2>How this change fits together</h2>
       {parts.length > 0 ? (
         <>
-          <p className="lk-f2 lk-sm">A model named these parts from the diff. They are not part of the proof.</p>
-          <ul>{parts.map((p, i) => <Part key={`${i} ${p.at} ${p.says}`} part={p} send={send} instead={instead} />)}</ul>
+          <p className="lk-f2 lk-sm">A model named these parts from the diff. Open the run’s proof to review its verification evidence.</p>
+          <ul>{parts.map((p, i) => <Part key={`${i} ${p.at} ${p.says}`} of={of} part={p} send={send} instead={instead} />)}</ul>
         </>
       ) : null}
       {ran.length > 0 ? (
@@ -120,9 +124,11 @@ const PrLink = ({ url }: { url: string | null | undefined }) => {
 /** One press at a time, and what it answered or why it failed. */
 function usePress(onDone: () => void): { busy: boolean; say: string | null; press: (act: () => Promise<string | null>) => Promise<void> } {
   const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
   const [say, setSay] = useState<string | null>(null);
   const press = async (act: () => Promise<string | null>): Promise<void> => {
-    if (busy) return;
+    if (pending.current) return;
+    pending.current = true;
     setBusy(true);
     setSay(null);
     try {
@@ -131,6 +137,7 @@ function usePress(onDone: () => void): { busy: boolean; say: string | null; pres
     } catch (e) {
       setSay((e as Error).message || "That was not sent.");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   };
@@ -138,7 +145,8 @@ function usePress(onDone: () => void): { busy: boolean; say: string | null; pres
 }
 
 export function RemarkBox({ workId, path, side, from, to, quote, hostId, head, onDone }: { workId: string; path: string; side: "+" | "-"; from: number; to: number; quote: string[]; hostId?: string; head?: string | null; onDone: () => void }) {
-  const [words, setWords] = useState("");
+  // not keyed by from and to: choosing another line stretches the range, and the words already typed stay
+  const [words, setWords] = useDraft(`line.${JSON.stringify([workId, path, side, hostId ?? null, head ?? null])}`);
   const { busy, say, press } = usePress(onDone);
   const keep = async (): Promise<string | null> => {
     await keepRemark(workId, { file: path, side, from, to, words: words.trim(), ...(hostId ? { host_id: hostId } : {}), ...(head ? { head } : {}) });
@@ -204,13 +212,18 @@ export function RemarkThread({ workId, remark, onDone }: { workId: string; remar
 }
 
 export function ReviewEnd({ workId, road, remarks, onDone }: { workId: string; road: Road; remarks: Remarks; onDone: () => void }) {
-  const [words, setWords] = useState("");
+  return <CurrentReviewEnd key={JSON.stringify([workId, remarks.verdict?.head])} workId={workId} road={road} remarks={remarks} onDone={onDone} />;
+}
+
+function CurrentReviewEnd({ workId, road, remarks, onDone }: { workId: string; road: Road; remarks: Remarks; onDone: () => void }) {
+  const [words, setWords] = useDraft(`verdict.${JSON.stringify([workId, remarks.verdict?.head ?? null])}`);
   const { busy, say, press } = usePress(onDone);
   const v = remarks.verdict ?? { can: "This Hub did not say whether you can answer from here.", as: null, on: null, head: null, last: null, url: null };
   const n = remarks.kept, unread = road.read ? road.read.of - road.read.n : 0;
   const send = async (): Promise<string | null> => (await sendRemarks(workId)).text;
   const answer = (verdict: "approve" | "changes") => async (): Promise<string | null> => {
-    const a = await sendVerdict(workId, { verdict, words, head: v.head ?? "" });
+    if (!v.head || v.can !== true) return "Read the current pull request before sending a review.";
+    const a = await sendVerdict(workId, { verdict, words, head: v.head });
     if (a.ok) setWords("");
     return a.say;
   };
@@ -226,7 +239,7 @@ export function ReviewEnd({ workId, road, remarks, onDone }: { workId: string; r
       ) : null}
       {v.last ? <p className="lk-f2 lk-sm">Your answer of {new Date(v.last.at).toLocaleString()} was sent. Open the pull request to see it.</p> : null}
       {unread > 0 ? <p className="lk-f2 lk-sm">{unread} file{unread === 1 ? " is" : "s are"} not marked as read.</p> : null}
-      {v.can === true ? (
+      {v.can === true && v.head ? (
         <>
           <p>You answer as {v.as} on {v.on}.</p>
           <TextArea label="Your words for the pull request" value={words} onChange={(e) => setWords(e.target.value)} />
@@ -235,7 +248,7 @@ export function ReviewEnd({ workId, road, remarks, onDone }: { workId: string; r
         </>
       ) : (
         <>
-          <p className="lk-text">{v.can}</p>
+          <p className="lk-text">{v.can === true ? "The current pull request head is unknown. Read it again before sending a review." : v.can}</p>
           <PrLink url={v.url} />
         </>
       )}

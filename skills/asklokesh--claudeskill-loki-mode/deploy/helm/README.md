@@ -114,6 +114,13 @@ runs without a bearer token:
   mounts the SQLite claim, and with more than one replica no pod mounts the
   audit claim. While a pod mounts the SQLite claim, or a database is set and the
   pod mounts the audit claim, the Deployment uses the Recreate strategy.
+- With a database, what runners send (receipts, event logs, app proof records,
+  pictures) is kept as files on the Hub that took the request, and so are the keys
+  handed over in Settings and the secrets key that seals them. `persistence.hubFiles.existingClaim` names a
+  ReadWriteMany claim that uid 1000 can write to, which every Hub mounts. Set it
+  when `controlplane.replicas` is above 1, or each Hub keeps only its own. With
+  no claim these files are lost when the pod is replaced. Without a database the
+  setting is not used.
 - Workers get `LOKI_CONTROL_URL` (the in-release controlplane Service) and the
   same token, so they ship runs to the Control Plane automatically. Workers do
   not inherit `LOKI_CONTROL_HOST`; it is set on the controlplane container only.
@@ -128,6 +135,95 @@ runs without a bearer token:
   `persistence.controlDb.enabled=false` on a new install, and on an older one
   only once the file is copied, since Helm then deletes the claim and the file in
   it (unless `persistence.controlDb.retainOnUninstall` keeps the claim).
+
+## Install with no network
+
+`deploy/helm/cluster.py` (Python 3, run as `python3 -I`) carries an install across. It is written from the chart and the commands; it has not been run
+against a cluster or a registry.
+
+On a computer with a route out (helm and docker), list the images your values render, then make a bundle. Leave `values-airgap.yaml` out here: it
+refuses to render until your registry is named, and `load` writes those values for you. Name the platform your nodes run.
+
+```bash
+python3 -I deploy/helm/cluster.py images --chart deploy/helm/autonomi -f deploy/helm/autonomi/values-enterprise.yaml --set secrets.existingSecret=loki-control
+python3 -I deploy/helm/cluster.py bundle loki-bundle --platform linux/amd64 --chart deploy/helm/autonomi \
+  -f deploy/helm/autonomi/values-enterprise.yaml --set secrets.existingSecret=loki-control
+```
+
+`--chart` also takes the packaged chart of a release (`loki-mode-chart-X.Y.Z.tgz`). The folder holds the images (`images.tar`), the packaged chart,
+the tool itself, `bundle.json` and `SHA256SUMS`. It holds no values file and no secret. Copy your values files (and, for an air-gapped install,
+`values-enterprise.yaml` and `values-airgap.yaml`) across with it.
+
+Inside, with docker signed in to your registry:
+
+```bash
+python3 -I loki-bundle/cluster.py load loki-bundle --registry registry.example.internal/loki     # checks, loads, pushes, writes mirror-values.yaml
+python3 -I loki-bundle/cluster.py check --context NAME --namespace loki --release loki --chart loki-bundle/autonomi-X.Y.Z.tgz \
+  -f values-enterprise.yaml -f values-airgap.yaml -f mirror-values.yaml --set secrets.existingSecret=loki-control
+```
+
+When `check` sees nothing in the way and was given no `--set`, it ends with the `helm` command to run. With `--set`, as above, it prints no command,
+because a value may be a key: run `helm install` with the same arguments you gave `check`.
+
+## Check before an install or an upgrade
+
+```bash
+python3 -I deploy/helm/cluster.py check --context NAME --namespace autonomi --release autonomi --chart deploy/helm/autonomi \
+  -f my-values.yaml --copy copy-20260101
+```
+
+It changes nothing: it reads the cluster, renders with `helm --dry-run=server`, and asks the cluster to try the objects without saving them. It prints
+`STOP` for what is in the way (and exits 1), `WARN` for what you should know, and `NOT CHECKED` for what it cannot see. It looks at:
+
+- the Kubernetes version, unknown kinds, your account's permissions, the Secrets and keys the pods name, claims and storage classes;
+- what the cluster itself refuses (immutable fields, admission rules). On an upgrade each object the release already has is tried as a merge patch
+  from the running manifest to the new one. That is close to what `helm upgrade` sends, not identical;
+- for an upgrade: a move to an older chart or Hub image version, a claim or Secret the upgrade would delete, a Hub record that would be left behind (another
+  claim or another file on it; another database Secret is a `WARN`, because the addresses are not read), keys kept inside the
+  running pod, a changed token, values of the running release that this upgrade would not set, and, with `--copy`, that your copy matches its checksum;
+- the cluster's DNS: `STOP` when a NetworkPolicy the chart makes that opens a DNS port does not reach the pods behind `kube-system/kube-dns` (or, without that service,
+  `openshift-dns/dns-default`; RKE2's CoreDNS is found too), the address of a `node-local-dns` cache, or another address the nodes give pods to ask (read from each
+  kubelet, which needs `get` on `nodes/proxy`; without it that is `NOT CHECKED`). See [Cluster DNS](#cluster-dns).
+
+It cannot read a version from a digest or from a tag that is not one, so it says `NOT CHECKED` when such a Hub image changes. It cannot see whether every node can pull the images, whether NetworkPolicy is enforced, or whether an outside database answers. Your account needs to
+read Secrets in the namespace (Helm keeps releases there); `check` prints key names only.
+
+## Cluster DNS
+
+With `security.networkPolicy.enabled=true`, every rule the chart writes for port 53 names the cluster's DNS pods only: those labelled
+`k8s-app: kube-dns` in `kube-system`, which is also CoreDNS's label. `values-enterprise.yaml` and `values-airgap.yaml` ask for the same rule with
+`- clusterDNS: true` in their egress lists.
+
+If your cluster answers names elsewhere, set `security.networkPolicy.dns`. Its `to` replaces the default and its `port` (53) is the port on the
+DNS pod. It also applies to the box gate and to `worker.privateServices`. OpenShift:
+
+```yaml
+security:
+  networkPolicy:
+    dns:
+      to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
+          podSelector: {matchLabels: {dns.operator.openshift.io/daemonset-dns: default}}
+      port: 5353
+```
+
+With a node-local DNS cache, list every address its `-localip` names (in iptables mode that is also the `kube-dns` Service's address,
+`10.96.0.10` below) and keep the DNS pods:
+
+```yaml
+security:
+  networkPolicy:
+    dns:
+      to:
+        - ipBlock: {cidr: 169.254.20.10/32}
+        - ipBlock: {cidr: 10.96.0.10/32}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+```
+
+Where the nodes give pods a cloud or node address instead (GKE Cloud DNS, AKS LocalDNS), add an `ipBlock` for the address the check names.
+
+An egress list you wrote yourself (`egress`, `workerEgress`, `receiverEgress`) is used as written. Write `- clusterDNS: true` in it to use this setting. The Control Plane chart (`control-plane/`) has no NetworkPolicy.
 
 ## Upgrade
 
@@ -153,25 +249,119 @@ Chart 0.2.0 changes two defaults. Read this before upgrading from 0.1.0:
 In job mode an upgrade that changes a value or the image starts a new Job, because
 Kubernetes does not let a Job's pod be changed.
 
+Run [the check](#check-before-an-install-or-an-upgrade) first. Copy the Hub first ([Back up and restore](#back-up-and-restore)). A new version changes the database when it starts, and `helm rollback` puts back the
+manifests only, not the database. A Hub from this version on refuses to start on a store a newer version changed; **13.121.1 and earlier do not check**, and
+will start and write to it. Restore the copy before you roll back to one of those.
+
+From this version on, when the first new Hub of a release starts and changes the database, the older Hubs stop, so that they write nothing more, and the
+rollout replaces them. Until it does, Kubernetes may start an older one again, and it refuses to start. Earlier versions do not stop: they keep running and
+writing until the rollout ends them.
+
+A repository assigned to an organisation before this version keeps its earlier history with that organisation: no record says what was moved. Taking the
+repository out returns none of it and holds its open work; deleting that organisation deletes it (the dry run counts it first).
+
+An earlier chart kept the keys handed over in Settings inside the pod, and the new pod cannot read the old one's disk. Copy them out before the upgrade:
+
+```bash
+kubectl exec -n autonomi deploy/autonomi-controlplane -- tar -C /home/loki/.loki -cf - secrets keys > hub-keys.tar
+```
+
+With several Hubs each pod has its own keys and sealing key, and that command reads one pod. List the pods and copy each into its own file
+(`kubectl exec -n autonomi <pod> -- ...`). The copies cannot be merged: put one back and paste the keys it lacks again in Settings.
+
 ```bash
 helm upgrade autonomi ./deploy/helm/autonomi \
   --namespace autonomi \
   -f my-values.yaml
 ```
 
+After the upgrade, put them back, then delete `hub-keys.tar`, which holds secrets:
+
+```bash
+kubectl exec -i -n autonomi deploy/autonomi-controlplane -- sh -c 'd="${LOKI_SECRET_HOME:-$HOME/.loki}"; mkdir -p "$d" && tar -C "$d" -xf -' < hub-keys.tar
+```
+
+If the upgrade already ran, paste the keys again in Settings.
+
+## Back up and restore
+
+`bash deploy/helm/exercise.sh --local-private` runs the copy command and a restore pod like the one below on kind. It does not run the steps that
+take the files out of the pod and put them back. These steps are for a Hub on the chart's own SQLite claim. With
+`controlplane.database.existingSecret`, use your database's dump and restore tools, then run `loki control restore --loaded` with every Hub stopped.
+
+The copy holds the database and, with `--with-keys`, the keys handed over in Settings. It does **not** hold receipts, logs or pictures that runners sent,
+proof pages, the keys of connections or of alert senders, the sealing key, or any other kept secret. A restore on a new volume comes back without them,
+and `.keys` does not name the missing keys. Keep the volume, or copy those yourself.
+
+Copy the running Hub, take the three files out, and remove them from the volume (`.keys` names the keys handed over in Settings):
+
+```bash
+NS=autonomi; HUB=deploy/autonomi-controlplane; DIR=/home/loki/.loki/control; F=copy-$(date +%Y%m%d)
+kubectl exec -n $NS $HUB -- env LOKI_CONTROL_URL=http://127.0.0.1:47821 loki control backup $DIR/$F
+umask 077 # the files hold the whole Hub: readable by you alone
+for f in $F $F.sha256 $F.keys; do kubectl exec -n $NS $HUB -- cat $DIR/$f > $f; done
+# remove the pod's copy only when the one here is whole
+if [ -s $F.keys ] && [ "$(shasum -a 256 $F | cut -d' ' -f1)" = "$(cat $F.sha256)" ]; then
+  kubectl exec -n $NS $HUB -- rm $DIR/$F $DIR/$F.sha256 $DIR/$F.keys
+else
+  echo "the copy here does not match; the pod's copy is kept"
+fi
+```
+
+Restore with the Hub stopped, from a pod that mounts its claim (use the image the release runs):
+
+```bash
+kubectl scale -n $NS $HUB --replicas=0
+kubectl apply -n $NS -f - <<EOF
+apiVersion: v1
+kind: Pod
+metadata: { name: hub-restore }
+spec:
+  restartPolicy: Never
+  securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: { type: RuntimeDefault } }
+  containers:
+    - name: restore
+      image: asklokesh/loki-mode:<the release's tag>
+      command: ["sleep", "infinity"]
+      env: [ { name: LOKI_CONTROL_DB, value: $DIR/control.db }, { name: LOKI_SECRET_HOME, value: $DIR/secret-home } ]
+      securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+      volumeMounts: [ { name: db, mountPath: $DIR } ]
+  volumes:
+    - { name: db, persistentVolumeClaim: { claimName: autonomi-control-db } }
+EOF
+kubectl wait -n $NS --for=condition=Ready pod/hub-restore
+for f in $F $F.sha256 $F.keys; do kubectl exec -i -n $NS hub-restore -- sh -c "cat > /tmp/$f" < $f; done
+kubectl exec -n $NS hub-restore -- loki control restore /tmp/$F
+kubectl delete -n $NS pod hub-restore
+kubectl scale -n $NS $HUB --replicas=1
+```
+
+The restored Hub ends every sign-in and token in the copy and starts nothing until a person lifts the stop it names. A copy made with `--with-keys`
+brings the handed-over keys back to the volume (`LOKI_SECRET_HOME`); otherwise paste the ones `restore` names again in Settings.
+
 ## Uninstall
+
+Take a copy first if you may want the history ([Back up and restore](#back-up-and-restore)); for your own organisation alone, `loki control backup FILE --org ID`
+makes a smaller one.
 
 ```bash
 helm uninstall autonomi --namespace autonomi
 ```
 
-The Hub's record (`<release>-autonomi-control-db`) and its token Secret are kept. The other claims are deleted with the
-release (see [what the volumes hold](#what-the-volumes-hold-and-what-happens-on-uninstall)). Remove what was kept when you
-no longer need it:
+What is left, and how to remove it:
 
-```bash
-kubectl delete pvc -l app.kubernetes.io/instance=autonomi -n autonomi
-```
+| Left behind | Remove it with |
+| --- | --- |
+| The Hub's record (claim `<release>-control-db`), and the audit claim when `persistence.auditLogs.retainOnUninstall=true` | `kubectl delete pvc -n autonomi -l app.kubernetes.io/instance=autonomi`; then check `kubectl get pv`, since a `Retain` storage class keeps the volume |
+| The Hub's token Secret `<release>-control-token` | `kubectl delete secret -n autonomi <release>-control-token` |
+| The namespace, when the chart made it (`createNamespace`) or you did | `kubectl delete namespace autonomi`, last: it takes the two rows above with it |
+| Secrets you made: provider keys, git credential, `existingSecret`, the database address, image pull | `kubectl delete secret`, and revoke the keys where they were issued |
+| A Postgres database: every record, and the hashes of its tokens | drop it with your database's tools; the chart never touches it |
+| Workers and computers outside the release: a token in their environment or `~/.loki/credentials/hub.json`, run records in `~/.loki` and each checkout's `.loki`, clones under `.loki/queue-items` | stop `loki queue work`, run `loki dashboard connect off`, then delete the folders you do not keep |
+| Webhooks and app installs on your code host, audit streams' receivers, copies you took | remove them where they were set up |
+
+Uninstall is not a tenant deletion. To remove one organisation from a Hub that keeps running, keep a copy, then run `loki control tenancy org delete ORG`:
+it lists what would go and changes nothing until you add `--confirm ORG`. It also prints what it cannot remove, such as run folders on other machines and earlier copies.
 
 ## Configuration
 
@@ -344,9 +534,7 @@ helm test autonomi --namespace autonomi
 
 This runs one test pod, `<release>-autonomi-test-controlplane-health`
 (`templates/tests/test-controlplane-health.yaml`): it requests the readiness
-path (`/ready`) on the control-plane Service and retries for a minute. The
-files under `deploy/helm/autonomi/tests/` are outside `templates/`, so Helm
-does not render or run them.
+path (`/ready`) on the control-plane Service and retries for a minute.
 
 ## Trying it on a cluster
 
@@ -467,7 +655,7 @@ Back up before an uninstall you are unsure about:
 
 ```bash
 kubectl exec -n <namespace> deploy/<release>-autonomi-controlplane -- \
-  tar czf - /var/lib/loki/audit > audit-backup-$(date +%Y%m%d).tgz
+  tar czf - -C /home/loki/.loki/dashboard audit > audit-backup-$(date +%Y%m%d).tgz
 ```
 
 ### A pod will not start
@@ -555,7 +743,7 @@ TLS. Rendered with `helm template` only; never installed on a real cluster.
   falling back to runc.
 - `worker.resources` sets the worker requests and limits.
 - With `security.networkPolicy.enabled=true` and `workerEgress` empty, worker
-  egress is denied except DNS, the Hub, and TCP 443 to public addresses (the
+  egress is denied except the cluster's DNS, the Hub, and TCP 443 to public addresses (the
   model provider and the git host). A NetworkPolicy matches addresses, not host
   names, so pin exact hosts with an egress proxy and your own `workerEgress`.
 - `pdb` keeps a minimum available during voluntary disruptions such as node
@@ -613,7 +801,7 @@ them without a refusal.
 - (refused, `profile.allow.networkPolicyOff`) A NetworkPolicy is on. As set by
   the profile it admits only pods in the release namespace
   (`security.networkPolicy.ingressFrom`) and lets the Control Plane reach only
-  port 53 (DNS, any destination) and that namespace; those rules are not
+  the cluster's DNS ([Cluster DNS](#cluster-dns)) and that namespace; those rules are not
   themselves refused if you change them.
 - (refused, `profile.allow.writableRootFilesystem`) A read-only root filesystem
   for the Control Plane container only (`controlplane.containerSecurityContext`),
@@ -627,14 +815,22 @@ them without a refusal.
 - Resource requests and limits, and liveness and readiness probes on the
   Control Plane's own routes. `/live` checks the process and `/ready` queries the store.
 - Organisations are on by default; `controlplane.tenancy` sets `LOKI_TENANCY=1` as well.
+  On an already-running, loopback-only Hub whose dedicated database has lost
+  all tenancy relations, temporary compatibility allows a loopback socket
+  peer with the machine-owner bearer to ingest the first event of a fresh
+  standalone run. It creates a run and Change with no organisation
+  and leaves existing source timestamps intact. Partial or shadowed schemas
+  fail closed. This mode grants no access. Restore the tenancy schema and
+  its repository mappings so normal restamping can assign organisations.
+  Startup schema repair is independent of this fallback.
 - No Kubernetes API token in the Control Plane pod
   (`controlplane.automountServiceAccountToken=false`) and no Role
   (`security.rbac.enabled=false`): the Control Plane never calls the API.
 - No worker (`worker.enabled=false`): runs are made where Loki runs and ship
   here. The unused dashboard audit volume is off; the Control Plane's audit is
   the `audit` table in the store.
-- A documented backup command (in `values-enterprise.yaml`) that uses SQLite's
-  online backup API through Python's `sqlite3`, never a raw copy of the open file.
+- Documented backup and restore commands (in `values-enterprise.yaml`) that use
+  `loki control backup` and `loki control restore`, never a raw copy of the open file.
 
 The air-gapped profile refuses to render until `airgap.registry` is set and
 every image the chart renders (`image`, the `helm test` probe `tests.image`,
@@ -684,13 +880,17 @@ Independent workers <------ claim and renew via Hub API   |
 
 - Supply `hub-auth` with the same `LOKI_CONTROL_TOKEN` for all Hubs and
   `hub-db` with `LOKI_CONTROL_DB` naming one PostgreSQL writer endpoint and database.
-  Use distinct Secrets. Keep provider credentials off the Hub. Both charts set
+  Use distinct Secrets. The replicated profile reads the owner key alone
+  from the first Secret. Set `secrets.controlTokenKey` for another key name.
+  Before an upgrade, move any other intentional Hub configuration previously
+  imported from that Secret to explicit `controlplane.extraEnv[].valueFrom`
+  references. Keep provider credentials off the Hub. Both charts set
   `LOKI_CONTROL_REQUIRE_POSTGRES=1` for a configured database. File paths,
   blank values and URLs without a host or database prevent startup.
 - Configure your gateway, TLS and network policies. The inherited defaults admit
   same-namespace clients and permit DNS and same-namespace outbound traffic.
   For an external database add its actual destination and port to
-  `security.networkPolicy.egress`, retaining required DNS rules. Restrict
+  `security.networkPolicy.egress`, keeping `- clusterDNS: true`. Restrict
   `ingressFrom` to the gateway and worker sources. Verify enforcement in the cluster.
 - Connect [separately managed workers](#worker-only-install) with scoped worker tokens, `LOKI_CONTROL_URL`,
   `LOKI_QUEUE=control` and `loki queue work`. Without workers, requests wait.
@@ -734,17 +934,337 @@ after the old writer has stopped, and times recovery through an acknowledged
 completion. The deadline includes the interruption and the checks before that
 completion. Backup and restore to a third database are timed separately.
 
-The exercise requires every ordinary job to finish once, one uncertain order
+The exercise uses enrolled workers in two logical regions on one host.
+Each lease and completion needs an attributable worker receipt. Dispatch
+using the machine owner's credential cannot count. The exercise requires
+every ordinary job to finish once, one uncertain order
 to remain held for a receipt, and matching queue and audit rows after restore.
 A competing worker tests the expired assignment and the previous holder must
-lose write access to it. The last JSON line reports results on success.
+lose write access to it. On the restored copy, a separate task checks team
+membership of a repository, revokes its worker during a lease and requires a
+replacement to complete that task once after expiry. The original installation
+must stay unchanged. This task is separate from the requested job count.
+The enterprise run supplies a private audit path to the database exercise.
+It compares the per-item actor, role, epoch and action with the expected
+assignment history. The retained report includes the audit digest, regional
+job counts, number of leases and completions, recovery time and separate
+backup restoration time. This does not measure cross-region availability.
+The last JSON line reports results on success.
 A failure exits nonzero. All database processes and Hubs are temporary.
+
+### Rehearse a lost node on a cluster
+
+The same command with `--kind` runs on real clusters that it makes and removes: the Hub image from `deploy/hub/Dockerfile`, the chart in
+`deploy/helm/control-plane` with two Hubs, a PostgreSQL writer with a synchronous standby, and four regional clients in pods.
+
+```bash
+(cd packages/control-plane && bun install --frozen-lockfile) && (cd loki-ts && bun install --frozen-lockfile)
+bash deploy/helm/exercise.sh --local-failover --kind
+```
+
+It needs Docker, kind, kubectl, helm and Bun, and takes a few minutes. It stops the node that holds one Hub and the writer while
+assignments are active, promotes the standby, moves the `pg-writer` Service to it (the operator's two steps), takes a dump while work is under
+way, loads it into a second cluster, runs `loki control restore --loaded`, lifts the stop and finishes the queue there. The limits are printed
+before anything starts and the run ends with a table of what was measured against them. `--recovery-seconds` sets the downtime limit (120),
+which is measured as the longest gap any one client saw between acknowledged writes.
+
+The clients speak the worker protocol and run no model and no repository work. Regions are labels on one machine, so nothing here measures
+availability across regions. The dump is taken after the failover, so the run says nothing about the age of a scheduled backup. Jobs that were
+queued or leased in the dump run again in the second installation, which is not told what the first one finished later.
+
+### Rehearse a company installation locally
+
+Use a clean checkout with the CLI and Hub already built, the GitHub App and UI
+dependencies present, and Redis, PostgreSQL (server and client tools), Bun,
+Node and npm on PATH. Include Git, Python 3 with pytest, Go, Cargo, Perl, Ruby,
+curl, tar, jq, OpenSSL and shasum. For a versioned PostgreSQL installation
+expose its bin directory only to this command. No running database is needed.
+Use an installed Chrome or Chromium. Set `LOKI_UI_BROWSER` when it is outside the standard system paths. Browser coverage is required.
+Run inside an isolated environment with outbound traffic disabled and loopback
+enabled. The rehearsal uses a fresh home directory and ignores your usual
+cluster context and database configuration.
+
+```bash
+bash deploy/helm/exercise.sh --local-enterprise --stand-alone --jobs 32 --recovery-seconds 15
+```
+
+Use `--report-dir /absolute/private-parent/rehearsal-report` to retain a
+sanitized `report.json`. Post-release mode requires this option. Standalone
+rehearsals can omit it. The directory must be new, outside the checkout,
+and under an existing parent owned by you and protected from other writers.
+The launcher keeps a private copy of the assessor, suite roster, release
+reader, group reader and launcher from the starting Git revision. The
+report's `review` field records that revision and the ordered SHA-256
+digest of those inputs. The group reader runs with the engine from the
+detached build. Before crediting the result, the assessor compares the
+selected files in both source trees with the launch copy and reopens both
+builds. The last cleanup step reads only the sealed report. A change to
+the review inputs or an interrupted cleanup can leave the run unconfirmed.
+These local checks do not establish independent custody.
+
+The report updates at leg boundaries. It retains timestamps, exit and
+interruption state, FAIL and SKIP counts for readable bounded logs,
+executable identities, receipt digests, paired decision markers and a
+bounded assessor summary when available. On a complete roster it also keeps
+the six original suite receipt fields and their file digest. These records
+describe this run only. They never backfill a missing pre-publication check.
+The summary includes allowlisted trace digests, optional host check IDs and
+the first blocked lifecycle stage. Its `coverage` records the managed local
+worktree, substitute model and package checks, the source of the prior
+charge and a Hub restart with the original worker credential. A separate
+owner process checks the committed result after the worker exits and both
+signing keys are removed. A distinct local scenario forks the Hub database
+after the signed intent and before the worker commits. It retires the worker,
+expires the isolated lease and requires the Hub to hold uncertain effects.
+Only the machine owner can settle against the original output, receiver and
+review. The assessor compares both snapshots to the original item and rejects
+a second drive or worker finish. The summary retains only their digests.
+The fork cannot authorize delivery or establish distributed failover.
+A complete assessment
+requires `collector_confirmed` and a successful exit. If the collector
+cannot confirm an otherwise successful assessment it records
+`retained_assessment_unconfirmed`. When the assessment is unavailable,
+see the top-level `retention_blocker` and the individual leg results.
+For a linked run, `observation_timing` retains the available intake, engine,
+observer and learning intervals. Missing durations stay null. No provider
+price is inferred from a local substitute. Raw logs, report inputs,
+credentials and user data remain in temporary storage. The report holds its result until run-owned cleanup completes. Cleanup failure yields `HOLD` and `cleanup_failed` and preserves the original evidence hashes. A failed export or a changed checkpoint prevents a successful final result.
+A forced kill can leave the latest checkpoint marked running or cleanup pending.
+Keep the final report digest printed on stderr with the run exit and independently
+reviewed package pins. The digest detects later changes. It cannot establish who
+performed the run or substitute for custody of the package evidence.
+
+For either mode, set `RV_PREINSTALLED_ROOT` to a local directory already
+containing `4.0.16/node_modules`, `2.1.9/node_modules` and
+`5.1.0/node_modules` with the exact Vitest version and runnable dependency
+tree in each. The preflight names each missing or unusable version and
+records it in the retained report when enabled. It stages local trees
+without installing packages. `--full-suite` remains an alias.
+
+This mode rebuilds the candidate in a detached checkout using matching
+local Bun dependencies, then runs the 49 base suites, 19 mandatory named
+supplemental fixture checks, the linked cancellation exercise and database
+failover. The base suite count excludes the supplemental checks. The assessor
+also requires named evidence from the base suites, including the ordinary
+paired Hub goal path and the CLI's read-only receiver plan. A base suite pass
+alone cannot replace a missing named result. The delivery suite requires the
+real PostgreSQL adapter to conform against its own temporary, authenticated
+loopback cluster. It constructs the address locally and ignores inherited
+database URLs. It compares source and build
+identities before and after. Its synthetic company has 100 users, 24
+organizations, 48 teams and 300 repositories on a simulated GitHub Enterprise
+API. The planned permission check compares each of 112 scoped session lists
+(100 primary and 12 secondary) with all 300 registered repositories. That
+makes 33,600 visibility decisions derived from lists. It also requests each
+repository's run twice, once as its operator and once as a foreign operator.
+The assessor reconstructs both sets of expected results and compares the
+digest with the retained Hub audit. These are simulated access checks.
+Readiness starts unknown for all 300 repositories. Each organization
+operator must be able to read their own readiness list and must be denied
+another organization's list. Company access needs a separate grant. One
+authorized inspection must retain the exact manifest revision, scope grant
+and command hint for issue #8. This leaves 299 manifests unread. No
+repository has earned runnable status from that inspection. All 300 still
+need a separate build and test result.
+
+The combined report's `repository_coverage` keeps the readiness denominators
+separate from lifecycle evidence. The 300 registered repositories are the
+tenancy inventory. The one retained inspection records a static manifest at
+an exact revision and installation. The other 299 manifests are unread.
+Runnable readiness remains unread for all 300; the rehearsal's targeted
+checks do not populate the readiness inventory. An unread repository has
+no confirmed build or test result.
+
+The path entries describe only corroborated fixtures. Issue #7 is a held
+verification control. The held and rebuilt merge group is a separate
+sandbox check on the same repository. Issue #8 follows one writer and one
+read-only receiver in the same simulated installation through the original
+request, local serving, repair and signed observation. The separate
+two-writer control identifies both protected repositories and their exact
+preview and staging deployments. Neither that control nor the cancellation
+and payment fixtures can supply a missing step for issue #8. Entries stay
+unavailable when their own evidence is missing. The report retains no
+checkout paths, keys, request bodies or operator identities in this section.
+
+Wrong approvals and wrong holds need separately adjudicated incorrect and
+correct decision cohorts, respectively. This exercise does not establish
+either denominator or the number of undecided cases. They remain
+unavailable even when every local fixture passes.
+
+The Hub runtime check starts an isolated copy of the rebuilt server using the
+container layout. It compares the files returned over loopback with the
+rebuilt UI and records SHA-256 digests for the UI, server and PostgreSQL
+worker. The assessor independently reads the rebuilt files. Two identical
+claims about different files still fail. This check uses SQLite. The separate
+Hub PostgreSQL fixture exercises eight named application paths and accounts
+for its SQLite-only omissions. The broader supplemental runtime fixtures
+record their PostgreSQL, box isolation, Kubernetes isolation and chart
+omissions separately. The linked business request below uses the in-process
+Hub on the same source revision.
+
+Issue #7 is a negative verification control. It must stay unproven, with a
+distinct image-unavailable block. Issue #8 exercises a separate authorized
+request. The worker must lease that item and retain a signed claim after
+an authenticated heartbeat. The business requester owns the metric. A
+local Hub owner accepts the assignment, reviews the actual plan and
+approves the displayed revision. Each handoff preserves the checkout,
+request, lease and success agreement. A lost reply before the first
+execution can recover the same watch. A consumed execution cannot replay.
+The request also includes one read-only receiving repository. The proof
+must reopen both checkouts, preserve their ordered heads and show the same
+receiver contract in the reviewed archive, serving process, failed outcome
+and observed recovery. A second writable repository needs its own grant and
+delivery evidence. The grant for issue #8 always leaves that receiver read-only.
+
+A separate Hub request authorizes two writers. Each installed archive must
+supply its approved order rule. The offline interpreter reads those files as
+data and keeps separate payment and fulfillment ledgers. The assessment
+requires all of the following on the original pair of order IDs.
+
+1. An interruption after the refund leaves an unacknowledged cancellation.
+   While fulfillment still lists both orders as ready, try to ship each one
+   through the staged dispatch endpoint. The pending cancellation must
+   refuse A with its exact occurrence ID. B must ship once. A generic
+   failure, an unavailable service or a zero shipment counter is insufficient.
+2. Another process must finish the cancellation without another refund.
+   Retrying both dispatches after restart and after correction must return
+   the original decisions. A has one refund of 302 minor units and no
+   shipment. B is paid in full and still has exactly one shipment.
+3. Both services answer health checks, but the recorded payment of 301
+   conflicts with the settlement of 302. The customer check must hold promotion.
+4. Only the original owner action can authorize that specific local correction.
+   Losing its reply and reopening the stores must retain one effect.
+5. A fresh signed window must see both orders on both exact installations.
+   The Learning record must name the approved heads and that recovered window.
+
+The reader compares the signed samples with the archived rules, original
+deployment receipts and nine retained SQLite files. They cover both services
+at interruption, after dispatch while acknowledgment is pending, after
+replay and after correction, plus the record of the correction itself. A pass would cover the local model
+of the two services. The observer runs under a separate fixture key in the
+same environment. Independent customer assessment, host enforcement and
+live settlement remain separate requirements.
+
+A separate paired preview uses the ordinary Hub goal workflow with one
+writable repository and one read-only receiver. The owner must install
+the receiver independently. The assessor reopens the signed terminal
+result, protected archive, both installation histories, the two observation
+windows and the SQLite order after a simulated lost reply. The same request
+must show a miss, one authorized adjustment and a fresh recovery. Only the
+primary may change. The two fixture keys represent separate roles within
+one simulation. The access denial remains a fixture report. This control
+cannot stand in for issue 8, the two-writer case or a customer pilot.
+
+Separate mandatory controls cover a lost finish response across Hub and
+worker restarts, the exact workspace reviewed by the owner, and delivery
+from that roster. The control suite records separate results for a stale
+decision, a missing receipt pin and a valid decision on the current receipt.
+A withdrawn approval or closed change window must stop dispatch.
+These controls supplement the linked request. They cannot supply its
+missing receipts or establish hosted behavior.
+
+The in-process worker must refuse a stale plan, a missing decision and a
+disallowed model. It uses a managed Git worktree and a scripted model
+substitute. A second work round requires another explicit decision. A
+closing review adds no new orders. These controls belong to the offline
+rehearsal. The ordinary remote queue does not gain an owner credential,
+a production deployment permission or a local execution shortcut.
+
+The first merge member must be the exact commit from that run. The reader
+reopens the signed receipt, event log, plan, policy, approval, group proof
+and private Git objects. A synthetic second member creates a conflict in
+behavior. Only a compatible replacement with fresh combined evidence can
+advance the local ref. The same archive must reach the staged service.
+Settlement must first show the wrong amount despite healthy service checks,
+then a signed hold, a repair, an independent observation and learning
+evidence for the original item. Interrupted legs, missing receipts and
+unrecognized skips hold the simulation. Recognized optional host skips remain
+listed in the final JSON.
+
+The terminal worker signs the program digest and the history of approvals
+and dispatches. The reader reconstructs that history from the same Hub
+database. A missing decision or a substituted worker action must prevent
+the Hub from displaying linked learning.
+
+Read the final JSON for stage attribution and exact receipts. The retained
+report includes 13 simulation intervals in milliseconds. Compare the time
+from a hold to a correction with the time until the journal accepted the
+independent recovery observation. Both include local scheduling overhead.
+`admission_to_learning_ms` measures elapsed time from the start of the
+installation leg to the end of the learning leg.
+
+`offline_outcome_timing` ties the selected fixture route and the exact engine
+receipt to the signed restoration window. It reports separate durations for
+the observer window, admission of that report, and recording of the linked
+learning evidence in the Hub. Where the exact signed engine log has both
+timestamps, it also reports elapsed time from engine start to receipt seal.
+A missing or unorderable timestamp leaves its duration null. The learning
+timestamp comes from the retained evidence action in the Hub database.
+
+The local CLI stand-in has no measured provider bill. Customer time and cost
+per verified outcome stay unmeasured. A passing offline simulation describes
+the synthetic scope. Release and production qualification require separate
+infrastructure and customer evidence.
+
+Stand-alone mode reports `REHEARSAL_PASSED` when the local checks pass. To bind a post-release simulation to independently retained distribution evidence, supply every input below.
+
+```bash
+bash deploy/helm/exercise.sh --local-enterprise --post-release \
+  --report-dir /absolute/private-parent/post-release-report \
+  --release-package /absolute/path/loki-mode.tgz \
+  --release-revision "$FULL_COMMIT" --release-sha256 "$ARCHIVE_SHA256" \
+  --distribution-receipt /absolute/path/npm-live.json \
+  --distribution-receipt-sha256 "$CUSTODIAN_RECEIPT_SHA256"
+```
+
+Use the [published package handoff](../../docs/dev/release-checklist.md#retain-the-published-package).
+Keep the successful workflow's `publisher.json` and the original `version.json`,
+`latest.json` and `next.json` beside the custodian's `npm-live.json` receipt. Supply the original publication workflow digest as
+`ARCHIVE_SHA256`. Obtain the receipt digest through a separate trusted channel.
+The reader reopens all three responses, compares their SHA-512 integrity and
+tarball identity with the actual archive and checks the packaged files against
+the exact candidate. Older summary-only receipts cannot supply this evidence.
+The GitHub App is evaluated separately from the npm package. The exercise
+compares the App source and lockfile, a locally bundled server and the Bun
+and Node toolchain. It requires the retained server at the initial and
+restarted loopback starts. A local bundle cannot qualify the production
+container image.
+
+Only take timing measurements from a finished report with exit zero, matching
+source, build and distribution evidence, and no open lifecycle link. The
+engine duration uses the event for the signed receipt body. File integrity
+uses the digest of the entire serialized receipt.
+
+A bound pass reports `SIMULATION_PASSED` and retains the receipt digest. This binds the local simulation to the supplied distribution evidence. Publication, workflow attestations and customer qualification require their own evidence.
 
 Both regional worker pools are simulated clients with separate local identities
 on one machine. The relay changes the writer endpoint locally. The promoted
 writer has no replacement standby. Repeat on your own isolated infrastructure
 with real workers, routing, fencing and a replacement standby before relying
 on a recovery objective. No payment provider or Kubernetes cluster is used.
+
+### Rehearse a private installation
+
+```bash
+bash deploy/helm/exercise.sh --local-private
+```
+
+It needs Docker, kind, kubectl, Helm, Bun, git and openssl, and builds the image
+from the checkout. On a kind cluster of its own it installs the Hub with
+`values-enterprise.yaml` (tenancy on, and one `ingressFrom` entry for the
+gateway) and two workers with `values-worker-only.yaml` and
+`worker.privateServices`. The Hub gateway, git host, model endpoint and the
+server outside the cluster are stand-ins. It then removes a member whose work
+is running, reads a packet capture of every IPv4 connection and name of the
+product's pods against the allowlist, tries forbidden destinations with a control
+for each listener, then deletes one organisation, restores it with the documented
+backup and restore commands and compares what came back. It ends with a table and
+removes what it made.
+
+What it does not show: a real model, git host or identity provider; a cluster
+with more than one node or another network plugin; a restore over a damaged
+organisation that still exists (the copy must lack it). A restore ends every
+sign-in and token, including those of other organisations.
 
 ### Worker-only install
 
@@ -754,13 +1274,39 @@ remove its resources. It creates no Hub, Service, PVC, RBAC grants, Secrets
 or Hub test pod. The worker has an empty workspace, an unprivileged service
 account with token automount disabled, and a NetworkPolicy with no ingress.
 
-First enable the Hub queue and tenancy behind a TLS gateway. Register the
+First enable the Hub queue (`controlplane.extraEnv: [{name: LOKI_QUEUE, value: control}]`) and tenancy behind a TLS gateway. Register the
 organization's repositories and issue a worker-role token for that organization
 (`queue:work` and `queue:stats`). Store it in a pre-existing Secret in the
 worker namespace. Never supply the Hub owner token. Helm can validate the
 Secret reference, but only the Hub can validate the token and its scope.
 Workers can lease across the organization's authorized repositories. Limit the
 Git credential accordingly and isolate workers for different trust domains.
+
+For a worker enrolled in a Hub region, you can pin its public identity under
+`worker.hubQueue` in a worker-only release. Keep the bearer secret in
+`tokenSecret`. The example IDs below are placeholders.
+
+```yaml
+worker:
+  hubQueue:
+    identity: {org: enterprise-01, region: us-east, tokenId: "aaaaaaaaaa01"}
+```
+
+Use the same approved worker credentials and Hub URL for a read-only check.
+
+```bash
+loki queue worker-identity --expect-org enterprise-01 --expect-region us-east --expect-token-id aaaaaaaaaa01
+```
+
+The pinned worker command checks all three fields at startup and asks the
+Hub to check them again at lease time. A rotated token requires a new public
+ID, enrollment and pin. A missing or older identity endpoint must leave the
+pinned fleet idle. Omitting the identity keeps the ordinary worker command.
+Regions decide where work runs, not where the Hub keeps records: run records, logs and files from every region are stored by the one Hub and its database.
+
+The Hub region describes a logical assignment. Use `worker.nodeSelector`
+or affinity to constrain physical node placement separately, then confirm
+the actual placement and network route with your cluster operator.
 
 Save site-specific values in `fleet.yaml`. Replace the example DNS policy and
 destination addresses with the actual cluster DNS, Hub, Git and model endpoints.
@@ -803,13 +1349,24 @@ helm install builders "$chart" --kube-context "$CONTEXT" -n builders "${fleet[@]
 
 The default Deployment runs `loki queue work`. For KEDA, supply a **different**
 Secret in `worker.hubQueue.statsTokenSecret` with `name` and `key` for a separate
-token authorized to read the same queue's statistics. Use the narrowest grant
-the Hub supports. Its worker role also grants leasing. Verify older Hubs scope
-`GET /v1/queue/stats` to this fleet before enabling autoscaling on a shared Hub.
-KEDA itself needs network access and TLS trust. Set `keda.enabled=true` to
-scale a Deployment, or `worker.mode=serverless` for a ScaledJob running
-`loki queue work --once` with Kubernetes 1.31+ and the KEDA operator installed.
-Each job attempts one item. A lost lease can cause a retry.
+service token. The full worker role can lease. For a pinned fleet the
+statistics token must be restricted to `queue:stats` alone. The owner must
+have enrolled both public IDs under the same organization and region.
+Without this pairing, use a static worker Deployment.
+
+Pinned KEDA reads `regional_workers_wanted` for that organization, region
+and work-capable token ID. An expired or mismatched enrollment returns no
+usable metric. One scaler per logical region should consume this count.
+It measures queued and leased ordinary regional work. It cannot establish
+free capacity, physical placement, execution or service availability. A halt
+can leave active leases. A missing metric requires investigating the
+credentials and enrollment before relying on scale-up.
+
+KEDA needs network access and TLS trust. Set `keda.enabled=true` to scale
+a Deployment, or `worker.mode=serverless` for a ScaledJob with Kubernetes
+1.31+ and the KEDA operator installed. Each job attempts one item using
+`loki queue work --once` or the corresponding pinned command.
+A lost lease can cause a retry.
 
 Run `bash deploy/helm/exercise.sh --render` for offline checks. On your cluster,
 verify one authorized item leases, reports progress and completes with a receipt.
@@ -893,13 +1450,7 @@ security:
   networkPolicy:
     enabled: true
     egress:
-      - to:
-          - namespaceSelector:
-              matchLabels:
-                kubernetes.io/metadata.name: kube-system
-        ports:
-          - port: 53
-            protocol: UDP          # DNS, or nothing resolves
+      - clusterDNS: true           # DNS, or nothing resolves
       - to:
           - ipBlock:
               cidr: 10.0.0.0/8     # your in-network model gateway
@@ -947,7 +1498,8 @@ names a Secret holding `LOKI_CONTROL_TOKEN` (key configurable via
 
 The token is the owner's. Everyone else signs in at the Hub's address with an invite or your company sign-in. Set `publicUrl` to the address people open
 (links the Hub makes use it) and `tls.existingSecret` to a certificate Secret when the pod itself should speak https; behind an ingress that ends https,
-leave `tls` empty and give `ingress.tls`. When the install ends, `NOTES.txt` prints the commands for the one-time set-up link
+leave `tls` empty and give `ingress.tls`. Its data claim is kept on `helm uninstall` (`persistence.retainOnUninstall`); delete
+it and the token Secret by hand when you want them gone. When the install ends, `NOTES.txt` prints the commands for the one-time set-up link
 (`LOKI_CONTROL_URL=... LOKI_CONTROL_TOKEN=... loki dashboard link --setup`) and for connecting a computer (`loki dashboard connect ADDRESS`). With
 `tls.existingSecret` set, an ingress controller needs to be told its backend speaks https (its own annotation). See
 [docs/DEPLOYMENT.md](../../docs/DEPLOYMENT.md#the-hub-as-a-service). Rendered with `helm template` only; never installed on a real cluster.

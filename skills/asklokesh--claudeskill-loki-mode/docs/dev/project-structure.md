@@ -62,7 +62,7 @@ Line counts approximate; re-run `wc -l` for exact.
 |---|---|---|
 | `autonomy/loki` | `wc -l` | The commands that still run in bash (dispatch at `loki:main`) |
 | `autonomy/lib/project_registry.py` | `wc -l` | The project list the bash CLI writes (`~/.loki/dashboard/projects.json`) |
-| `loki-ts/src/mcp/server.ts` | `wc -l` | MCP server with up to 41 tools, 2 resources and 2 prompts. See [MCP capabilities](mcp-capabilities.md). |
+| `loki-ts/src/mcp/server.ts` | `wc -l` | MCP server with up to 46 tools, 2 resources and 2 prompts. See [MCP capabilities](mcp-capabilities.md). |
 | `providers/loader.sh` | ~185 | Provider loader |
 
 ### Key Function Lookup
@@ -91,6 +91,25 @@ One way in (`transform/cli.ts`), one state (the event log under `.loki/transform
 | `loki-ts/src/transform/record.ts`, `tree.ts` | Paths, the log and the status read from it; the worktree and throwaway checkouts |
 | `autonomy/lib/transform/py_calls.py` | Calls Python functions with recorded inputs, on Python 2.7 and 3; copied into a repository beside a slice's tests |
 
+### Estate readers (what a large old system is made of)
+
+Each reader gives the units, links, record fields and unread parts of one kind of source, in the shape of `loki-ts/src/estate/types.ts`. The inventory of `loki modernize` reads them through `loki-ts/src/estate/index.ts`; reading only.
+
+| File | Role |
+|---|---|
+| `loki-ts/src/estate/cobol.ts` | COBOL programs, copybooks, JCL and procs: finds the files and joins what the parts below read |
+| `loki-ts/src/estate/cobol/source.ts`, `layout.ts` | COBOL text to words with COPY and REPLACE; the byte layout of records |
+| `loki-ts/src/estate/cobol/program.ts`, `exec.ts`, `jcl.ts` | COBOL statements; embedded Db2 SQL and CICS; jobs, procs and their datasets |
+
+### The brief of a request
+
+Written before anything is built, from the plan stage's one understand call (`loki-ts/src/engine10/stages/plan.ts` understandAnswer, understandFor).
+
+| File | Role |
+|---|---|
+| `loki-ts/src/brief/sources.ts` | What a claim can be checked against, each with an id: code lines, commits, past pull requests, linked tickets, trusted comments, repository rules, knowledge |
+| `loki-ts/src/brief/brief.ts` | The question (BRIEF_ASK), the marks said, found and assumed, the check of the stated lines, the one question a person is asked, and the text for the card, `brief.md`, the sessions and the pull request |
+
 ### `loki improve` modules (why runs fail)
 
 Read and advise only; see `docs/dev/architecture-reference.md` "Why runs fail" for the rules.
@@ -113,7 +132,7 @@ Read and advise only; see `docs/dev/architecture-reference.md` "Why runs fail" f
 A task (a goal, a PRD file or an issue ref) enters through `bin/loki`, which sources `autonomy/route.sh` to decide the route and hands the run to the Loki 10 engine (`loki-ts/src/engine10/supervisor.ts`): intake, plan, implement, verify, review, seal and pull request, each stage writing its events to `.loki/runs/<run id>/events.jsonl` and the run sealing a signed receipt. The previous bash loop (`run.sh`) was removed; `--engine legacy` is refused in one line by `route.sh`, and a PRD of any size runs (one over 100000 bytes is handed to the engine as its file, `--prd PATH`).
 
 **Deprecated entrypoints:**
-- `loki run <issue-ref>` is a deprecated alias for `loki start <issue-ref>` since v6.84.0. Emits a `cli_command_deprecated` telemetry event. See `autonomy/loki:4436-4456`. Prefer `loki start`.
+- `loki run` was removed and exits 2. Use `loki start` with the same arguments.
 
 The fuller codebase knowledge graph lives in local Claude project memory
 (`~/.claude/projects/<sanitized-repo-path>/memory/CODEBASE-KNOWLEDGE-GRAPH.md`),

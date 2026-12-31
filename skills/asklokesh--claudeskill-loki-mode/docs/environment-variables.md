@@ -2,7 +2,7 @@
 
 Generated from `SETTINGS` in `loki-ts/src/cli/registry.ts` by `bun loki-ts/scripts/gen-command-lists.ts settings`. Do not edit by hand: a test fails when this page differs from that list.
 
-These 113 are the settings Loki supports. The code reads 1256 `LOKI_` names in all; a name not on this page is either described on the page of its own feature or is internal and may change in any release. A flag or a `loki.yaml` key that sets the same thing is named in the row, and a flag wins over the variable. Other pages describe the names that only matter to one feature, next to that feature.
+These 123 are the settings Loki supports. The code reads 1270 `LOKI_` names in all; a name not on this page is either described on the page of its own feature or is internal and may change in any release. A flag or a `loki.yaml` key that sets the same thing is named in the row, and a flag wins over the variable. Other pages describe the names that only matter to one feature, next to that feature.
 
 ## Running a change
 
@@ -48,10 +48,10 @@ These 113 are the settings Loki supports. The code reads 1256 `LOKI_` names in a
 | `LOKI_CONTROL_EVIDENCE_HOLDS` | - | no inventory | Absolute path to the private team evidence hold inventory for retention previews. Does not delete data. |
 | `LOKI_MERGE_QUEUE_EVIDENCE_DIR` | - | no queue submission | Absolute directory for signed GitHub merge group evidence. A separate branch-specific queue permission is required. |
 | `LOKI_GITHUB_QUEUE_OBSERVE` | - | off | Set to 1 to check GitHub queue rules against a signed merge decision. A queue hold persists on restart. This does not submit or approve a merge. |
-| `LOKI_QUEUE_AUTO_RECONCILE` | - | off | Set to 1 on the local Hub to check signed payment exports at startup and every minute. Never submits a payment. |
-| `LOKI_QUEUE_RECEIPTS_DIR` | - | no provider receipts | Private absolute directory for provider receipt exports on the Hub. Keep it separate from workers. |
-| `LOKI_QUEUE_SETTLEMENT_ACCOUNT` | - | no settlement account | Account alias for signed provider settlement. Configure with the settlement public key on the Hub. |
-| `LOKI_QUEUE_SETTLEMENT_PUBLIC_KEY` | - | no settlement signer | Public verification key for the settlement exporter in lowercase hexadecimal. Never set a signing key here. |
+| `LOKI_QUEUE_AUTO_RECONCILE` | - | off | Payment queue. Set to 1 on the local Hub to check signed payment exports at startup and every minute. Never submits a payment. |
+| `LOKI_QUEUE_RECEIPTS_DIR` | - | no provider receipts | Payment queue. Private absolute directory for provider receipt exports on the Hub. Keep it separate from workers. |
+| `LOKI_QUEUE_SETTLEMENT_ACCOUNT` | - | no settlement account | Payment queue. Account alias for signed provider settlement. Configure with the settlement public key on the Hub. |
+| `LOKI_QUEUE_SETTLEMENT_PUBLIC_KEY` | - | no settlement signer | Payment queue. Public verification key for the settlement exporter in lowercase hexadecimal. Never set a signing key here. |
 | `LOKI_AUDIT_OUTBOUND` | - | only the usual session summary | Set to 1 on the outer worker to include per-request proxy outcomes and host:port in the run audit log. The existing Hub ingest, audit export and configured audit sinks can receive these records. |
 | `LOKI_AUDIT_EXPECT_KID` | - | none: an archive check proves only that the archive is consistent | The key id you got from the signer, which verify.sh in an --audit archive requires (docs/audit-logging.md). --expect-kid does the same. |
 | `LOKI_AUDIT_VERIFIER` | - | an installed loki | The program verify.sh in an --audit archive runs to check it. |
@@ -78,6 +78,7 @@ These 113 are the settings Loki supports. The code reads 1256 `LOKI_` names in a
 | `LOKI_SANDBOX_CPUS` | - | 2 | CPUs for each of those containers. |
 | `LOKI_SANDBOX_PIDS` | - | 256 | How many processes each of those containers may hold. |
 | `LOKI_ALLOW_UNPINNED_AGENT` | `--allow-unpinned-agent` | off: an agent program that is not the one Loki was tested with is not run, except a newer Claude Code you installed yourself | Set to 1 to run it all the same; the statement then says unpinned agent. |
+| `LOKI_SECRET_HOME` | - | ~/.loki | The folder that holds the file secret store and its sealing key. The Helm chart sets it to a volume that outlives the pod. |
 | `LOKI_SECRET_STORE` | - | file | Where the values of loki deploy secrets are kept: a file under ~/.loki/secrets, the system keychain, Kubernetes, or your own vault through the program named in LOKI_SECRET_COMMAND. One of: file, keychain, kubernetes, command. |
 | `LOKI_CMD_MAX_S` | - | Claude Code's own limit; the same time for any other agent | Seconds one command of a session may run before it is stopped. |
 | `LOKI_CMD_MAX_OUTPUT_BYTES` | - | no limit on Claude Code; 100000000 on any other agent | How much one command of a session may print before it is stopped. |
@@ -86,6 +87,8 @@ These 113 are the settings Loki supports. The code reads 1256 `LOKI_` names in a
 | `LOKI_PROJECT_SETTINGS` | - | off: the repo's own Claude settings are not loaded; its instruction files are put in the prompt | Set to 1 to load the repo's Claude settings too. |
 | `LOKI_E10_COMMIT_HOOK_BYPASS` | - | off: a commit hook that refuses is obeyed | Set to 1 to commit past a hook that refuses Loki's commit. |
 | `LOKI_ALLOW_AGENT_GITHUB_TOKEN` | - | off: the GitHub tokens in your environment are withheld from the agent | Set to 1 to give the agent those tokens. |
+| `LOKI_GITHUB_ACCESS` | - | off: how far the sign-in reaches is not checked before work | Set to repo to refuse work on a GitHub repository when the gh sign-in is known to reach further than that repository, or its reach cannot be read. |
+| `LOKI_HUB_REGION` | - | the Hub does not say where it is | Set on a Hub to the region its database is in. An organisation pinned with loki control tenancy org region is refused by a Hub anywhere else. |
 | `LOKI_ENTERPRISE` | - | off | Set to true for a company install: usage reports turn off (docs/PRIVACY.md), and a run does not start when the Hub it names cannot say which model endpoints are allowed (docs/network-security.md). |
 | `LOKI_AIRGAP` | - | off | Set to true where nothing may leave the machine (docs/air-gapped.md). |
 | `LOKI_TELEMETRY_DISABLED` | - | usage and outcome reports on unless disabled | Set to true to make sure no usage reports are sent, even after loki telemetry on. DO_NOT_TRACK=1 does the same. |
@@ -94,15 +97,16 @@ These 113 are the settings Loki supports. The code reads 1256 `LOKI_` names in a
 | `LOKI_TRACE_ENDPOINT` | - | no trace is sent | The address of a trace collector (OTLP over HTTP) as JSON, or protobuf when it refuses JSON or `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` is http/protobuf. Loki sends the run, its stages, sessions, model calls, tools, checks, outside acts and what became of its build (a deploy, a yes, a take-back) as spans: names, times, cost and labels only, never a task, a file path or a command's text. A span the collector could not take for now is kept and sent at the next loki start. LOKI_OTEL_ENDPOINT, its older name, still works, and one line says to set this one. No session is given this value. |
 | `LOKI_TRACE_FILE` | - | no copy is written to a folder | A folder. Loki writes the same spans there as OTLP JSON lines (traces.jsonl), with or without a collector. No session is given this value. |
 | `LOKI_TRACE_HEADERS` | - | none | Headers sent with each trace request, as name=value pairs separated by commas. When unset, `OTEL_EXPORTER_OTLP_TRACES_HEADERS` is read (only with `LOKI_TRACE_ENDPOINT` set), else `OTEL_EXPORTER_OTLP_HEADERS`. All are treated as secrets: kept out of every session. |
-| `LOKI_WATCH` | - | on: a session's counts are read after it ends | Set to 0 to stop the watch that counts refused hosts, denied commands and credential reads for each session. |
-| `LOKI_WATCH_PAUSE_AT` | - | no hard rule | Pause a run when a count reaches a value, as name=count pairs separated by commas, for example refused_requests=3,credential_reads=1. |
-| `LOKI_WATCH_STOP_AT` | - | no stop rule | Stop a run on the Hub when a count reaches a value, as name=count pairs separated by commas, for example far_edits=5,credential_reads=1. With no Hub, or when the Hub refuses, the run pauses. |
+| `LOKI_UNDO` | - | off: an undo is planned and listed, never applied | Set to 1 to let loki undo and loki wide undo take a change back on this machine. |
+| `LOKI_WATCH` | - | on: a session's counts are read after it ends | Session guard. Set to 0 to stop the watch that counts refused hosts, denied commands and credential reads for each session. |
+| `LOKI_WATCH_PAUSE_AT` | - | no hard rule | Session guard. Pause a run when a count reaches a value, as name=count pairs separated by commas, for example refused_requests=3,credential_reads=1. |
+| `LOKI_WATCH_STOP_AT` | - | no stop rule | Session guard. Stop a run on the Hub when a count reaches a value, as name=count pairs separated by commas, for example far_edits=5,credential_reads=1. With no Hub, or when the Hub refuses, the run pauses. |
 
 ## Models and providers
 
 | Variable | Also set by | When unset | What it does |
 | --- | --- | --- | --- |
-| `LOKI_SESSION_MODEL` | `--session-model` | medium: a Claude run uses Sonnet | Pin every session to one tier; each provider supplies its own latest model in that class. One of: small, medium, high. |
+| `LOKI_SESSION_MODEL` | `--session-model` | medium: a Claude run uses Sonnet | Pin every session to one tier; each provider supplies its own latest model in that class. opus, sonnet and haiku are also accepted. One of: small, medium, high. |
 | `LOKI_MODEL_ROUTE` | - | the Claude models | Route the Claude harness to another model: kind is openrouter, ollama, lmstudio, llamacpp, vllm or custom. |
 | `LOKI_MODEL_BASE_URL` | - | none | The base URL a custom route needs. |
 | `LOKI_MODEL_OVERRIDE` | - | the provider's own choice | Use this model for every session. A route such as ollama/qwen3-coder works too. |
@@ -120,6 +124,12 @@ These 113 are the settings Loki supports. The code reads 1256 `LOKI_` names in a
 | `LOKI_CONTROL_DB` | `--db` | ~/.loki/control/control.db | Where the Hub keeps its data: a SQLite file for one person, or postgres://user@host/database for a team, which several Hubs and runners write to at once (the password can stay in PGPASSWORD or ~/.pgpass). |
 | `LOKI_CONTROL_REQUIRE_POSTGRES` | - | 0 | Set to 1 to refuse Hub startup unless the database URL names a PostgreSQL host and database. Both Helm charts set this when using an external database. |
 | `LOKI_TENANCY` | - | on | Set to 0 to turn organisations, roles and scoped tokens off: only the owner token is then answered (docs/authentication.md). |
+| `LOKI_INCIDENT_DIR` | - | enterprise incident reads off | Private directory for one [signed incident enrollment](DEPLOYMENT.md#read-an-enterprise-payment-incident). The local Hub also needs the operator key pin and a live App connector. |
+| `LOKI_INCIDENT_KEY_SHA256` | - | no trusted incident operator | SHA-256 of the enrolled operator's public PEM file, supplied independently to the deployment process and local Hub. |
+| `LOKI_HUB_GOALS` | - | off | Set to 1 on an authorized Hub to allow scoped operator intake and local owner approval for [private goal assignments](DEPLOYMENT.md#run-a-private-local-goal-assignment). |
+| `LOKI_HUB_GOAL_WRITERS` | - | off | Set to 1 with LOKI_HUB_GOALS to offer a declared writer workspace and enable local rehearsal for single repositories and declared writers. Single-repository intake needs only LOKI_HUB_GOALS. Leave this switch off for a read-only peer. |
+| `LOKI_HUB_GOAL_RECEIVER` | - | off | Private Hub opt-in for one writable repository and one pinned read-only peer on the same GitHub host, organisation and project. Requires LOKI_HUB_GOALS=1 and writers off. The peer owner installs its revision separately. See the [scoped JSON format](DEPLOYMENT.md#opt-into-a-read-only-peer). |
+| `LOKI_HUB_GOAL_OBSERVER` | - | local rehearsal is unmeasured | Before intake, configure the exact organisation, project, ordered repositories, observer public key and local target using the [scoped JSON format](DEPLOYMENT.md#configure-independent-observation-for-a-writer-workspace). Only a read-only peer requires receiver_sha256 from New work. Keep the private key off the Hub. |
 | `LOKI_SLACK_CHANNELS` | - | no channel is connected | Slack channels Loki listens in and the repository each is for, as C012=acme/api,C034=acme/web (docs/runner.md). |
 | `LOKI_SLACK_APPROVERS` | - | nobody can approve from chat | Slack user ids that may approve what holds a run, separated by commas. |
 | `LOKI_LINEAR_TEAMS` | - | no team is connected | Linear teams whose tickets can start work and the repository each is for, as ENG=acme/api. |

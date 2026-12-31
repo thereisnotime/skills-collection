@@ -4,8 +4,8 @@
 // autonomy/acp-agent.py.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { agent, methods, RequestError, type AgentContext, type AnyMessage, type ContentBlock, type PromptResponse, type Stream } from "@agentclientprotocol/sdk";
 import { ACP_VERSION, stdioStream } from "../runner/provider_acp.ts";
@@ -23,7 +23,7 @@ export function editorLabel(exit: number | null, outcome: string): { label: Edit
   const done = exit === 6 || exit === 20; // 20: the same outcomes with LOKI_DURABLE_STATE=1
   if (done && outcome === "TESTED") return { label: "TESTED", why: "Every line you asked for has a check that passed. A few items wait for you, listed above." };
   if (exit === 6 || (exit === 20 && outcome !== "FAILED")) return { label: "NOT PROVEN", why: "What is left is listed above." };
-  if (exit === 3) return { label: "NOT PROVEN", why: "A spend or time limit stopped the run before it finished." };
+  if (exit === 3) return { label: "NOT PROVEN", why: "A limit or a company rule stopped the run. The reason is above." };
   if (exit === 4) return { label: "NOT PROVEN", why: "The run has a question for you, listed above." };
   return { label: "FAILED", why: exit === null ? "The run was stopped by a signal." : "The run did not finish the work." };
 }
@@ -49,7 +49,10 @@ interface EditorSession { cwd: string; run: ChildProcess | null; cancelled: bool
 /** One prompt: the run, its output as it comes, its label. */
 async function runPrompt(to: AgentContext, sessionId: string, s: EditorSession, text: string): Promise<PromptResponse> {
   const say = (line: string): Promise<void> => to.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: line } } });
-  if (text === "") return { stopReason: "end_turn" };
+  if (text === "") { // every reply ends with a label
+    await say("Label: NOT PROVEN. Nothing ran: the prompt had no text.\n");
+    return { stopReason: "end_turn", _meta: { loki: { label: "NOT PROVEN", exit_code: null } } };
+  }
   const argv = runArgv(text);
   const child = spawn(argv[0]!, argv.slice(1), { cwd: s.cwd, env: { ...process.env, LOKI_NO_BROWSER: "1" }, stdio: ["ignore", "pipe", "pipe"] });
   s.run = child;
@@ -121,7 +124,7 @@ export async function runAcp(args: readonly string[]): Promise<number> {
       authMethods: [],
     }))
     .onRequest(methods.agent.session.new, ({ params }) => {
-      if (!existsSync(params.cwd)) throw RequestError.invalidParams(undefined, `${params.cwd} is not a folder here`);
+      if (!isAbsolute(params.cwd) || !statSync(params.cwd, { throwIfNoEntry: false })?.isDirectory()) throw RequestError.invalidParams(undefined, `${params.cwd} is not a folder here; give its full path`);
       const sessionId = `loki-${randomUUID()}`;
       sessions.set(sessionId, { cwd: params.cwd, run: null, cancelled: false });
       return { sessionId };

@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Fixture for the 13.4.0 keep lane: full flush, torn-tail repair, parent watch and Slack dedup confirm. Usage: bun runtime-keep.ts <repo root>
 // New file: no fixture owns these. Uses its own HOME and temp folder; no network, no model.
 import { appendFileSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -52,15 +53,32 @@ try {
   check("watchParent calls onGone once when the parent is gone", gone === 1);
   stop();
   const kid = join(tmp, "kid.ts"), starter = join(tmp, "starter.ts");
-  writeFileSync(kid, `const { endWithStarter } = await import(${JSON.stringify(src("util/run_control.ts"))}); endWithStarter(process.env, 50); console.log(process.pid); setInterval(() => {}, 1000);`);
-  writeFileSync(starter, `Bun.spawn([process.execPath, ${JSON.stringify(kid)}], { stdout: "inherit", env: { ...process.env, LOKI_E10_END_WITH: String(process.pid) } }); setInterval(() => {}, 1000);`);
-  const first = Bun.spawn([process.execPath, starter], { stdout: "pipe" }), kidPid = Number(new TextDecoder().decode((await first.stdout.getReader().read()).value)), lives = (): boolean => { try { process.kill(kidPid, 0); return true; } catch { return false; } };
-  await new Promise((r2) => setTimeout(r2, 200));
-  const before = lives();
-  first.kill("SIGKILL");
-  for (let i = 0; i < 40 && lives(); i++) await new Promise((r2) => setTimeout(r2, 50));
-  check("a run that ends with its starter lives while it does and stops after a hard kill of it", before && !lives());
-  if (lives()) process.kill(kidPid, "SIGKILL");
+  // The grandchild reports its own shutdown and has a separate hard deadline.
+  // Never signal a PID parsed from stdout, even during cleanup.
+  const stopped = join(tmp, "stopped");
+  writeFileSync(kid, `
+    import { writeFileSync } from "node:fs";
+    setTimeout(() => process.exit(124), 5000);
+    const { endWithStarter } = await import(${JSON.stringify(src("util/run_control.ts"))});
+    process.once("SIGTERM", () => { writeFileSync(${JSON.stringify(stopped)}, String(process.pid)); process.exit(0); });
+    endWithStarter(process.env, 50);
+    console.log(process.pid);
+  `);
+  writeFileSync(starter, `Bun.spawn([process.execPath, ${JSON.stringify(kid)}], { stdout: "inherit", env: { ...process.env, LOKI_E10_END_WITH: String(process.pid) } }); setTimeout(() => process.exit(124), 8000);`);
+  const first = Bun.spawn([process.execPath, starter], { stdout: "pipe" });
+  const childStopped = (): string => { try { return readFileSync(stopped, "utf8"); } catch { return ""; } };
+  let kidPid = "", before = false;
+  try {
+    kidPid = new TextDecoder().decode((await first.stdout.getReader().read()).value).trim();
+    await Bun.sleep(200);
+    before = /^[1-9][0-9]*$/.test(kidPid) && Number(kidPid) > 1 && first.exitCode === null && first.signalCode === null && !childStopped();
+  } finally {
+    if (first.exitCode === null && first.signalCode === null) first.kill("SIGKILL");
+    await first.exited;
+  }
+  for (let i = 0; i < 40 && !childStopped(); i++) await Bun.sleep(50);
+  check("a run that ends with its starter lives while it does and stops after a hard kill of it",
+    before && first.signalCode === "SIGKILL" && childStopped() === kidPid);
 
   const s = await import(src("contrib/slack_inbound.ts"));
   const dd = join(tmp, "dedup");
@@ -73,6 +91,41 @@ try {
   s.firstSeen(st, "Ev2", false);
   s.forgetSeen(st, "Ev2");
   check("forgetSeen makes the id new again", s.firstSeen(st, "Ev2", false) === true);
+  // one thread mention arrives as app_mention and message: two event ids, one ts
+  for (const order of [["app_mention", "message"], ["message", "app_mention"]]) {
+    const ts = s.newInboundState();
+    ts.threads.set(s.threadKey("C1", "1.0"), { runId: "e10-a", task: "t", state: "blocked", question: "q" });
+    let starts = 0, steers = 0, posts = 0;
+    const deps = { allowed: () => new Set(["*"]), post: async () => { posts++; }, steer: async () => { steers++; return "steered"; },
+      startRun: async () => { starts++; return { runId: "e10-b", done: new Promise(() => {}) }; } };
+    const bodies: string[] = [];
+    for (const [i, type] of order.entries())
+      bodies.push((await s.handleSlackEvent(ts, deps, { type: "event_callback", event_id: `Ev-${i}`, event: { type, user: "U1", channel: "C1", ts: "2.0", thread_ts: "1.0", text: "<@U012AB3CD> use the blue one" } })).body);
+    await Bun.sleep(20);
+    check(`a blocked thread acts once on ${order.join(" then ")}`, bodies.join() === "answer,duplicate" && starts === 1 && steers === 0 && posts === 1, JSON.stringify({ bodies, starts, steers, posts }));
+  }
+  // two launches at once, each run dir showing up after a delay: each call gets its own run
+  const launchRepo = join(tmp, "launch");
+  mkdirSync(launchRepo, { recursive: true });
+  let spawned = 0;
+  const spawnLate = () => {
+    const n = ++spawned;
+    setTimeout(() => mkdirSync(join(launchRepo, ".loki", "runs", `e10-${n}`), { recursive: true }), 150 * n);
+    return { pid: n, on: () => {} };
+  };
+  const launcher = s.spawnRunDeps(launchRepo, {}, "loki-not-run", spawnLate);
+  const ids = (await Promise.all([launcher.startRun("first task"), launcher.startRun("second task")])).map((h: { runId: string }) => h.runId);
+  check("two concurrent startRun calls get their own run ids", ids.join() === "e10-1,e10-2", ids.join());
+  const allowFile = join(tmp, "allowed-users");
+  writeFileSync(allowFile, "U1 U2\n");
+  let warned = "";
+  const realErr = process.stderr.write;
+  process.stderr.write = ((chunk: string) => { warned += chunk; return true; }) as typeof process.stderr.write;
+  let served = -1;
+  try {
+    served = await s.runSlackCli(["serve"], { SLACK_BOT_TOKEN: "not-a-token", SLACK_SIGNING_SECRET: "not-a-secret", LOKI_SLACK_ALLOWED_USERS_FILE: allowFile }, { serve: () => ({ port: 1 }), wait: false });
+  } finally { process.stderr.write = realErr; }
+  check("slack serve with only an allow file does not warn that every mention is rejected", served === 0 && !warned.includes("every mention is rejected"), `${served} ${warned}`);
   mkdirSync(join(tmp, "x"), { recursive: true });
   // what a model writes, as the chat system shows it (toMrkdwn). Plant: escaped() returning its text unchanged.
   const md = (name: string, text: string, want: string): void => { const got = s.toMrkdwn(text); check(`chat marks: ${name}`, got === want, JSON.stringify(got)); };

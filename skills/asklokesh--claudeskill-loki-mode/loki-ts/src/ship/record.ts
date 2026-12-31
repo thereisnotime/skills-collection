@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync,
 import { spawn, spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { signDeployRecord, signProvenance } from "../util/receipt_signer.ts";
+import { atomicWriteText } from "../util/atomic.ts";
 import { safeGitSpawn } from "../util/safe_git.ts";
 import { SAFE_BUN_FLAGS } from "../runner/worker_proc.ts";
 import type { LinesResult } from "./after_deploy.ts";
@@ -112,9 +113,8 @@ export function writeDeployRecord(dir: string, f: DeployFacts, env: NodeJS.Proce
   };
   try {
     const signed = signDeployRecord(body);
-    if (signed) writeFileSync(path, JSON.stringify(signed, null, 2) + "\n");
-    else {
-      writeFileSync(path, JSON.stringify(body, null, 2) + "\n");
+    atomicWriteText(path, JSON.stringify(signed ?? body, null, 2) + "\n");
+    if (!signed) {
       process.stderr.write(`${YELLOW}WARNING: the deploy record is UNSIGNED (no signing key); it verifies as UNCHECKED.${NC}\n`);
     }
   } catch { return ""; }
@@ -151,7 +151,10 @@ function parseEnvFile(path: string, label: string): Map<string, string> {
     const k = line.slice(0, eq).trim();
     let v = line.slice(eq + 1).trim();
     if (!ENV_KEY.test(k)) throw new Error(`${label} line ${i + 1} has an invalid key name`);
-    if (v.length >= 2 && v[0] === v[v.length - 1] && (v[0] === '"' || v[0] === "'")) v = v.slice(1, -1);
+    const quoted = /^(["'])((?:(?!\1).)*)\1\s+#/.exec(v); // a quoted value with a comment after it
+    if (quoted) v = quoted[2]!;
+    else if (v.length >= 2 && v[0] === v[v.length - 1] && (v[0] === '"' || v[0] === "'")) v = v.slice(1, -1);
+    else if (v.startsWith("#") && /^\s/.test(line.slice(eq + 1))) v = ""; // `KEY=#x` is a value; only `KEY= #x` is a comment
     else if (v.includes(" #")) v = v.slice(0, v.indexOf(" #")).trimEnd();
     if (v.includes("\0")) throw new Error(`${label} key ${k} has a NUL byte in its value`);
     found.set(k, v);

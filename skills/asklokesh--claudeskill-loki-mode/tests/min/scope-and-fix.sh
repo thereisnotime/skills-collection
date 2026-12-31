@@ -373,6 +373,11 @@
 
 ORIG_HOME="$HOME" # cargo's rustup proxy finds its toolchain under the real home; lib.sh swaps HOME for a throwaway one
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+if _min_offline; then
+    LOKI_STACKS_REQUIRE=1; export LOKI_STACKS_REQUIRE
+    [ -n "${RV_PREINSTALLED_ROOT:-}" ] && [ -d "$RV_PREINSTALLED_ROOT" ] ||
+        { echo "FAIL: scope-and-fix requires preinstalled Vitest 2.1.9 and 5.1.0 via RV_PREINSTALLED_ROOT" >&2; exit 2; }
+fi
 need bun
 need git
 need python3
@@ -546,6 +551,34 @@ console.log([
   off(() => x(S("pkg/x/x.go", "pkg/y/x_reach_test.go"))),
 ].join(" | "));' 2>&1)"
 [ "$TKR" = "- | - | packages/b/src/b.test.ts | - | pkg/y/y_test.go | - | - | packages/e2e/src/a.test.ts | pkg/y/x_reach_test.go" ] && ok "TK J3 keeps a test that imports the changed code (package name, relative path, Go import path), still drops one that does not; Python src-layout and Rust tests/ are never candidates; =0 restores the drop ($TKR)" || bad "TK J3 reach gave: $TKR"
+# J3 on a file the person had untracked before the run and the run edited: left out of the commit, kept on disk. Plant: seal.ts commitStage: drop `&& !theirs.has(f)`
+# (reads "gone").
+OU="$T/own-untracked"; rm -rf "$OU"; mkdir -p "$OU/repo/packages/a/src" "$OU/repo/packages/b/src" "$OU/run"
+printf '{"name":"root","private":true,"workspaces":["packages/*"]}\n' > "$OU/repo/package.json"; printf '{"name":"@acme/a"}\n' > "$OU/repo/packages/a/package.json"; printf '{"name":"@acme/b"}\n' > "$OU/repo/packages/b/package.json"
+printf 'export const a = 1;\n' > "$OU/repo/packages/a/src/a.ts"; printf 'x\n' > "$OU/repo/packages/b/src/b.ts"
+git -C "$OU/repo" init -q -b main; git -C "$OU/repo" config user.name t; git -C "$OU/repo" config user.email t@example.invalid; git -C "$OU/repo" add -A; git -C "$OU/repo" commit -q -m base
+OUR="$(cd "$ROOT/loki-ts" && OU="$OU" bun -e '
+import { existsSync, readFileSync, writeFileSync } from "node:fs"; import { execFileSync } from "node:child_process";
+const { commitStage } = await import("./src/engine10/stages/seal.ts"), p = await import("./src/e10ext/preexisting_dirty.ts");
+const R = `${process.env.OU}/repo`, git = (...a) => execFileSync("git", ["-C", R, ...a]).toString().trim(), mine = "packages/b/src/mine.test.ts";
+writeFileSync(`${R}/${mine}`, "mine\n");
+const intake = { title: "t", task: "fix a", preexisting_untracked: p.untrackedAtIntake(R), preexisting_untracked_blobs: p.snapshotUntracked(R) };
+writeFileSync(`${R}/${mine}`, "mine, edited by the run\n"); writeFileSync(`${R}/packages/a/src/a.ts`, "export const a = 2;\n"); writeFileSync(`${R}/packages/a/src/a.test.ts`, "test\n"); // the change keeps a test of its own, so J3 runs
+const r = await commitStage.run({ repoDir: R, runDir: `${process.env.OU}/run`, runId: "e10-own", branch: "main", baseSha: git("rev-parse", "HEAD"), provider: "claude", model: "sonnet", emit: () => {}, outputs: () => ({ intake }) });
+console.log(r.status, existsSync(`${R}/${mine}`) ? readFileSync(`${R}/${mine}`, "utf8").trim() : "gone", "|", git("show", "--name-only", "--format=", "HEAD"));' 2>&1)"
+[ "$OUR" = $'completed mine, edited by the run | packages/a/src/a.test.ts\npackages/a/src/a.ts' ] && ok "J3 scope: a file the person had untracked before the run is left out of the commit and stays on disk" || bad "J3 own untracked file gave: $OUR"
+# The same file when only a check run rewrote it (regenerated.json). Plant: seal.ts commitStage: pass regen0 whole to guardRegenDrops (reads "gone").
+git -C "$OU/repo" reset -q --hard HEAD~1; git -C "$OU/repo" clean -qfd; mkdir -p "$OU/run2"; printf '{"paths":["packages/a/src/cache.json"]}\n' > "$OU/run2/regenerated.json"
+OURG="$(cd "$ROOT/loki-ts" && OU="$OU" bun -e '
+import { existsSync, writeFileSync } from "node:fs"; import { execFileSync } from "node:child_process";
+const { commitStage } = await import("./src/engine10/stages/seal.ts"), p = await import("./src/e10ext/preexisting_dirty.ts");
+const R = `${process.env.OU}/repo`, git = (...a) => execFileSync("git", ["-C", R, ...a]).toString().trim(), mine = "packages/a/src/cache.json";
+writeFileSync(`${R}/${mine}`, "mine\n");
+const intake = { title: "t", task: "fix a", preexisting_untracked: p.untrackedAtIntake(R), preexisting_untracked_blobs: p.snapshotUntracked(R) };
+writeFileSync(`${R}/${mine}`, "rewritten by a check\n"); writeFileSync(`${R}/packages/a/src/a.ts`, "export const a = 3;\n");
+const r = await commitStage.run({ repoDir: R, runDir: `${process.env.OU}/run2`, runId: "e10-own2", branch: "main", baseSha: git("rev-parse", "HEAD"), provider: "claude", model: "sonnet", emit: () => {}, outputs: () => ({ intake }) });
+console.log(r.status, existsSync(`${R}/${mine}`) ? "kept" : "gone", "|", git("show", "--name-only", "--format=", "HEAD"));' 2>&1)"
+[ "$OURG" = "completed kept | packages/a/src/a.ts" ] && ok "J3 scope: a check-rewritten file the person had untracked is left out of the commit and stays on disk" || bad "J3 check-rewritten own file gave: $OURG"
 # ---- RW-02 TEST-REACH-HELPERS. J3 keeps a test that reaches the changed package through a helper file it imports by a relative path
 # (one hop), the shape of playwright 44124: tests/page/page-aria-snapshot.spec.ts imports only '@playwright/test', './pageTest' and '../config/utils', and
 # tests/config/utils.ts imports 'playwright-core', the package the change was in. A test whose helpers do not import the changed package is still dropped, a
@@ -569,7 +602,7 @@ console.log([x("tests/page/a.spec.ts"), x("tests/page/b.spec.ts"), x("tests/page
 [ "$RHR" = "- | tests/page/b.spec.ts | tests/page/c.spec.ts | tests/page/a.spec.ts" ] && ok "RW-02 J3 keeps an edited test whose own helper imports the changed package (one hop); a test with no such helper and a two-hop reach are still dropped; =0 restores the drop ($RHR)" || bad "RW-02 J3 helper reach gave: $RHR"
 # ---- end RW-02 ----
 SJ3="$ROOT/loki-ts/src/engine10/stages/seal.ts"
-grep -q 'const xpkg = scopeTestDropEnabled() ? crossPackageTestEdits(ctx.repoDir, staged.filter' "$SJ3" && grep -q 'const dropped = new Set(\[...drop.map(({ f }) => f), ...xpkg\])' "$SJ3" && grep -q 'const notes = \[...xpkg.map(crossPackageTestNote),' "$SJ3" && ok "J3 wiring: the commit stage resets the cross-package test edits before commit, keeps them out of the formatter pass and names each one" || bad "J3 wiring: the commit stage does not reset and name the cross-package test edits"
+grep -q 'const xpkg = scopeTestDropEnabled() ? crossPackageTestEdits(ctx.repoDir, staged.filter' "$SJ3" && grep -q 'const dropped = new Set(\[...drop.map(({ f }) => f), ...xpkg\])' "$SJ3" && grep -q 'const notes = \[...xpkg.map((f) => crossPackageTestNote(f) + ' "$SJ3" && ok "J3 wiring: the commit stage resets the cross-package test edits before commit, keeps them out of the formatter pass and names each one" || bad "J3 wiring: the commit stage does not reset and name the cross-package test edits"
 grep -q 'out.split("\\0").filter(Boolean), (() => { try { return readFileSync(withheldFile(ctx.runDir, PROOF_SCRIPT), "utf8"); } catch { return ""; } })()) : \[\]; // F2' "$SJ3" && ok "F2 wiring: the commit stage passes the kept proof script (runDir loki-proof.sh) to J3" || bad "F2 wiring: J3 is not given the kept proof script"
 
 run_engine "$TASK" E2E_STUB_MODE=done E2E_STUB_TEST_EDIT=delete # proof opt-out: the deleted assertion alone must cap, not the agent-only-proof rule
@@ -892,6 +925,26 @@ const fx = await import("./src/engine10/stages/fix.ts"), t = new Set(["packages/
 const rows = [fx.structuralAttribution("packages/a", t, reach), fx.structuralAttribution("packages/b", t, reach), fx.structuralAttribution("packages/z", t, reach), fx.structuralAttribution("packages/z", t, null), fx.structuralAttribution(null, t, reach), fx.structuralAttribution(".", t, reach)];
 const v = fx.attributionVerdictsOf({ verdicts: [{ n: 1, attribution: "cannot_tell", reason: "r" }, { n: 2, attribution: "maybe", reason: "r" }, { n: 9, attribution: "attributable", reason: "r" }] }, 2);
 console.log([rows.map(String).join(","), v?.length].join("|"));' 2>&1)"
+# A package check is read by its own file (not attributed here: the change touches another package), and a check's record is found by the group's name, not its
+# place in the list. Plants: fix.ts pkgOf drops fileOfCheck (row 1 reads completed); attributeGroups pairs names[i] with groups[i] (row 2 reads BBBFAIL).
+D1P="$T/d1-pkg"; mkdir -p "$D1P/packages/a" "$D1P/packages/b" "$D1P/run"
+(cd "$D1P" && printf '{"name":"root","private":true,"workspaces":["packages/*"]}\n' > package.json && : > bun.lock \
+    && printf '{"name":"a","scripts":{"test":"bun test"}}\n' > packages/a/package.json && printf '{"name":"b","scripts":{"test":"bun test"}}\n' > packages/b/package.json \
+    && : > packages/b/x.test.ts && mkdir .loki && python3 -I -c 'import json
+pkg = lambda n: {"name": n, "root": "packages/" + n, "runner": None, "commands": {"test": {"cmd": "bun test", "cwd": "packages/" + n, "cite": ["packages/%s/package.json" % n]}, "lint": None, "build": None, "start": None}, "ui": {"present": False, "boot": None, "cite": []}, "cite": ["packages/%s/package.json" % n], "install": None, "dependsOn": []}
+json.dump({"schema": "loki.v10.project/1", "key": "k", "status": "ok", "workspaceKind": "multi-root", "workspaceCite": ["package.json"], "fingerprintFiles": ["package.json"], "packages": [pkg("a"), pkg("b")]}, open(".loki/project.json", "w"))' && git init -q && git add package.json bun.lock packages && git -c user.name=t -c user.email=t@example.invalid commit -q -m base && echo 'export const n = 1;' > packages/a/n.ts)
+D1G="$(cd "$ROOT/loki-ts" && D1P="$D1P" bun --no-env-file --config=/dev/null -e '
+for (const k of Object.keys(process.env)) if (k.startsWith("LOKI_")) delete process.env[k];
+process.env.LOKI_JUDGE = "off";
+const fx = await import("./src/engine10/stages/fix.ts"), repo = process.env.D1P;
+const sha = (await import("node:child_process")).execFileSync("git", ["-C", repo, "rev-parse", "HEAD"]).toString().trim();
+const off = { state: "not started", fresh: 0, names_changed: false, evidence: "" }, on = { state: "compared", fresh: 1, names_changed: false, evidence: "" };
+let brief = "";
+const run = (outputs) => fx.fixStage.run({ provider: "claude", model: "sonnet", runId: "r", repoDir: repo, runDir: repo + "/run", baseSha: sha, emit: () => {}, cost: { read: () => ({ cacheReadTokens: 0 }) }, outputs: () => outputs, sessions: { run: async (o) => { brief = o.brief; throw new Error("seen"); } } }, new AbortController().signal);
+const one = await run({ intake: { task: "t" }, verify: { blocking_checks: ["bun:packages/b/x.test.ts"], failures_grouped: [{ signature: "bun:packages/b/x.test.ts boom", count: 1, sample: "boom" }], exogenous_attribution: { "bun:packages/b/x.test.ts": off }, checks: [{ name: "bun:packages/b/x.test.ts", cmd: "bun test x.test.ts" }] } });
+await run({ intake: { task: "t" }, fix: { cannot_tell_handed: ["bun:b.test.ts"] }, verify: { blocking_checks: ["bun:b.test.ts", "bun:a.test.ts"], failures_grouped: [{ signature: "bun:a.test.ts AAAFAIL", count: 1, sample: "AAAFAIL" }, { signature: "bun:b.test.ts BBBFAIL", count: 1, sample: "BBBFAIL" }], exogenous_attribution: { "bun:a.test.ts": on, "bun:b.test.ts": off } } }).catch(() => {});
+console.log([one.status, brief.includes("AAAFAIL"), brief.includes("BBBFAIL")].join(" "));' 2>&1 | tail -1)"
+[ "$D1G" = "skipped true false" ] && ok "D1 attribution: a package check is read by its own file, and each group gets its own check's record in any order" || bad "D1 attribution by name gave: $D1G"
 [ "$D1F" = "attributable,attributable,not_attributable,null,null,attributable|1" ] && ok "D1 attribution: touched and dependent packages are attributable, an untouched one with known edges is held, unknown structure goes to the judge, the judge answer is schema-checked" || bad "D1 attribution gave: $D1F"
 
 run_engine "$TASK" E2E_STUB_MODE=wallphantom E2E_STUB_FIX=wallconflict E2E_STUB_WALL_SLEEP=3 LOKI_SESSION_MODEL=haiku E2E_STUB_ARGV_LOG="$T/argv.log"
@@ -1964,6 +2017,8 @@ res("maintainer comment beats the sibling vote: no call, basis stays maintainer"
 process.env.LOKI_E10_PRECEDENT = "0";
 const vO = await voteOpenChoices(Q, { repoDir: PR }, stub("OPTION 2")), rO = one(Q, { repoDir: PR, votes: [1] })!;
 res("knob off: LOKI_E10_PRECEDENT=0 makes no call and adds no precedent even with a vote", calls === 0 && vO.length === 0 && rO.basis === "none" && !rO.precedent);
+process.env.LOKI_E10_PRECEDENT = " Off ";
+res("knob off: off, false and no opt out too, trimmed and in any case", (await voteOpenChoices(Q, { repoDir: PR }, stub("OPTION 2"))).length === 0 && !one(Q, { repoDir: PR, votes: [1] })!.precedent && ["FALSE", "no"].every((v) => { process.env.LOKI_E10_PRECEDENT = v; return !one(Q, { repoDir: PR, votes: [1] })!.precedent; }));
 delete process.env.LOKI_E10_PRECEDENT;
 const vF = await voteOpenChoices(Q, { repoDir: PR }, stub(null)), rF = one(Q, { repoDir: PR, votes: vF })!;
 res("failed or capped call: no vote, no precedent hint is emitted without a vote", calls === 1 && vF[0] === undefined && rF.basis === "none" && !rF.precedent && emitChoiceLines([rF]).length === 0);
@@ -2433,6 +2488,11 @@ writeFileSync(join(r, "go.mod"), "module example.com/app\n\ngo 1.21\n"); writeFi
 writeFileSync(join(r, "api/api_test.go"), "package api\n\nimport (\n\t\"encoding/json\"\n\t\"testing\"\n)\n"); writeFileSync(join(r, "tests/x_test.go"), "package tests\n\nimport \"example.com/app/pkg/util\"\n");
 const m = await tm.buildTestMap(r); console.log(["internal/json/enc.go", "pkg/util/u.go"].map((f) => f + "=" + (tm.impactedRefs(m, [f]).map((t) => t.path).join(",") || "-")).join(" "));' "$T" 2>&1)"
 [ "$GJ" = "internal/json/enc.go=- pkg/util/u.go=tests/x_test.go" ] && ok "go map: imports are keyed on the module import path (internal/json is not encoding/json)" || bad "go map (module path) gave: $GJ"
+PI="$(cd "$ROOT/loki-ts" && bun -e '
+const { importTargets } = await import("./src/features/dependents.ts");
+const t = importTargets("t.py", "from pkg import (\n    a,  # first (old)\n    b,\n)\nfrom pkg import \\\n    c\n");
+console.log(["pkg/a.py", "pkg/b.py", "pkg/c.py"].filter((f) => t.includes(f)).join(","));' 2>&1)"
+[ "$PI" = "pkg/a.py,pkg/b.py,pkg/c.py" ] && ok "python imports: a comment inside the parentheses and a backslash continuation hide no imported name" || bad "python imports gave: $PI"
 # EVIDENCE-PER-PACKAGE: a multi-module repo whose nested _examples/rest/go.mod sorts before every root file, with a Project Model naming both
 # packages (runner null, as discovery writes it): the root module keeps its go runner and its tests (go-chi/chi: the map read 0 tests).
 GE="$(cd "$ROOT/loki-ts" && bun -e '
@@ -2579,8 +2639,10 @@ o.push(wl.wallInstallReject(rr, task2, ["cargo"], false)("loki_wall_c.rs", wallN
 writeFileSync(join(rr, "src", "lib.rs"), "pub struct Counter { n: u32 }\nimpl Counter {\n    pub fn new(start: u32) -> Self { Counter { n: start } }\n    pub fn bump(&mut self, by: u32) { self.n += by; }\n}\n");
 o.push(wl.wallInstallReject(rr, task2, ["cargo"], true)("loki_wall_c.rs", wallNew) ? "changed=rejected" : "changed=kept");
 o.push(wl.wallInstallReject(rr, task2, ["cargo"], true)("loki_wall_c.rs", "fn t() { Counter::new(); }") ? "stale=rejected" : "stale=kept");
+writeFileSync(join(rr, "src", "pair.rs"), "pub struct Pair;\nimpl Pair {\n    pub fn open(url: &str, n: u32) -> Self { Pair }\n}\n"); // a "//" inside a string starts no comment
+o.push(cv.rustCallClash(rr, "loki_wall_p.rs", "fn t() {\n    let p = Pair::open(\"http://x\", 1);\n    assert_eq!(p.id(), \"a\");\n}\n", task2) ? "url=rejected" : "url=kept");
 console.log(o.join(" "));' "$T" 2>&1)"
-[ "$G" = "wrong=rejected same=kept x=kept brief=ok rs=rejected rsok=kept rsnamed=kept blackbox=ok otherpkg=vacuous before=kept changed=kept stale=rejected" ] \
+[ "$G" = "wrong=rejected same=kept x=kept brief=ok rs=rejected rsok=kept rsnamed=kept blackbox=ok otherpkg=vacuous before=kept changed=kept stale=rejected url=kept" ] \
     && ok "grounding: Go package clause and Rust constructor arity are checked against the repo, and the brief names the package and import path" || bad "grounding unit gave: $G"
 
 # go wall / rust wall: the same rejection on the real engine, end to end on the stub provider.
@@ -2676,12 +2738,25 @@ else
     if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "pytest pub cap: pytest is not installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: pytest pub cap: pytest is not installed"; fi
 fi
 
-# pub cap on the REAL vitest, 2.x and latest (rule 22): installed into a throwaway dir; skipped cleanly when npm or the network is not there.
+
+# Offline release uses the exact preinstalled runner profiles.
+prepare_scope_vitest() {
+    local dest="$1" profile="$2" version=2.1.9
+    shift 2
+    mkdir -p "$dest" && printf '{"name":"c","private":true,"type":"module"}\n' > "$dest/package.json" || return 1
+    if _min_offline || [ -n "${RV_PREINSTALLED_ROOT:-}" ]; then
+        [ "$profile" != latest ] || version=5.1.0
+        local tsc=()
+        if [ "${1:-}" = typescript@5 ]; then tsc=("$ROOT/loki-ts/node_modules/typescript"); fi
+        bash "$ROOT/tests/min/run-safety.sh" --stage-fixture-node-modules "$version" "$dest/node_modules" vitest "$version" vitest ${tsc[@]+"${tsc[@]}"}
+    else
+        (cd "$dest" && npm install --no-audit --no-fund --silent "vitest@$profile" "$@" >/dev/null 2>&1)
+    fi
+}
 for vt in 2 latest; do
     VT_NM="$T/vt-$vt/node_modules"
-    if [ ! -d "$VT_NM/vitest" ]; then mkdir -p "$T/vt-$vt"; printf '{"name":"c","private":true,"type":"module"}\n' > "$T/vt-$vt/package.json"; (cd "$T/vt-$vt" && npm install --no-audit --no-fund --silent "vitest@$vt" >/dev/null 2>&1); fi
-    if [ ! -x "$VT_NM/.bin/vitest" ]; then
-        if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "vitest $vt pub cap: vitest@$vt could not be installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: vitest $vt pub cap: vitest@$vt could not be installed (offline?)"; fi
+    if ! prepare_scope_vitest "$T/vt-$vt" "$vt" || [ ! -x "$VT_NM/.bin/vitest" ]; then
+        if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "vitest $vt pub cap: required runner is unavailable (LOKI_STACKS_REQUIRE=1)"; else echo "  SKIP: vitest $vt pub cap: vitest@$vt could not be prepared"; fi
         continue
     fi
     export VT_NM
@@ -2818,8 +2893,8 @@ sys.exit(0 if len(d)==1 and len(n)==1 and d[0].startswith("no check shows the ch
 FR="$(cd "$ROOT/loki-ts" && bun -e 'const { onlyFullSuiteRed } = await import("./src/engine10/machine.ts"); const { fixStage } = await import("./src/engine10/stages/fix.ts"); const g = (s: string) => ({ signature: s }); console.log([onlyFullSuiteRed({ failures_grouped: [g("full suite: vitest FAIL a")] }), onlyFullSuiteRed({ failures_grouped: [g("full suite: npm x"), g("vitest:a.test.ts FAIL b")] }), onlyFullSuiteRed({ failures_grouped: [] }), onlyFullSuiteRed(undefined), onlyFullSuiteRed({ failures_grouped: [{ signature: "vitest:a.test.ts", sample: "Error: No test files found, exiting with code 1" }] }), onlyFullSuiteRed({ failures_grouped: [{ signature: "pytest:t.py", sample: "ERROR collecting t.py: errors during collection" }, g("vitest:b.test.ts expected 1 to be 2")] }), fixStage.limitS, onlyFullSuiteRed({ failures_grouped: [{ signature: "vitest:src/a.test.ts", sample: "Error: Cannot find module './helperz' imported from /r/src/a.ts" }] }), onlyFullSuiteRed({ failures_grouped: [{ signature: "pytest:tests/t.py", sample: "ImportError: cannot import name 'parse_v2'\nInterrupted: 1 error during collection" }] }), onlyFullSuiteRed({ failures_grouped: [{ signature: "jest:src/a.test.ts", sample: "Test suite failed to run\nSyntaxError: Unexpected token" }] })].join(","))' 2>&1 | tail -1)"
 [ "$FR" = "true,false,false,false,true,false,180,false,false,false" ] && ok "fix rounds: only-full-suite or no-tests red caps at one round; mixed, empty and the change's own import, collection and syntax errors do not; fix limit 180 s ($FR)" || bad "fix rounds: got '$FR'"
 # LOKI_E10_SUITE_FIX_SKIP (default on, =0 opts out): no fix round when only full suites fail, none of their failing ids names a changed file, nothing held out failed and a targeted test of the change passed.
-SK="$(cd "$ROOT/loki-ts" && bun -e 'const m = await import("./src/engine10/machine.ts"); const full = { name: "full suite: vitest", result: "fail", ids: ["other.test.ts > x"] }, tgt = { name: "vitest:a.test.ts", result: "pass", n: 3 }, g = [{ signature: "full suite: vitest FAIL other" }], v = (o) => ({ failures_grouped: g, changed_files: ["src/a.ts"], checks: [full, tgt], ...o });
-console.log([m.suiteOnlyRed(v({})), m.suiteOnlyRed(v({ checks: [full, { ...tgt, n: 0 }] })), m.suiteOnlyRed(v({ checks: [{ ...full, ids: ["src/a.ts > y"] }, tgt] })), m.suiteOnlyRed(v({ holdout_failed: 1 })), m.suiteOnlyRed(v({ failures_grouped: [...g, { signature: "vitest:a.test.ts FAIL b" }] })), m.suiteOnlyRed(v({ checks: [full, { ...tgt, name: "lint:tsc" }] })), m.suiteFixSkipEnabled({}), m.suiteFixSkipEnabled({ LOKI_E10_SUITE_FIX_SKIP: "0" }), m.SUITE_FIX_SKIP_NOTE.includes("NOT PROVEN")].join(","));' 2>&1)"
+SK="$(cd "$ROOT/loki-ts" && bun -e 'const m = await import("./src/engine10/machine.ts"), { SUITE_FIX_SKIP_NOTE } = await import("./src/util/check_result.ts"); const full = { name: "full suite: vitest", result: "fail", ids: ["other.test.ts > x"] }, tgt = { name: "vitest:a.test.ts", result: "pass", n: 3 }, g = [{ signature: "full suite: vitest FAIL other" }], v = (o) => ({ failures_grouped: g, changed_files: ["src/a.ts"], checks: [full, tgt], ...o });
+console.log([m.suiteOnlyRed(v({})), m.suiteOnlyRed(v({ checks: [full, { ...tgt, n: 0 }] })), m.suiteOnlyRed(v({ checks: [{ ...full, ids: ["src/a.ts > y"] }, tgt] })), m.suiteOnlyRed(v({ holdout_failed: 1 })), m.suiteOnlyRed(v({ failures_grouped: [...g, { signature: "vitest:a.test.ts FAIL b" }] })), m.suiteOnlyRed(v({ checks: [full, { ...tgt, name: "lint:tsc" }] })), m.suiteFixSkipEnabled({}), m.suiteFixSkipEnabled({ LOKI_E10_SUITE_FIX_SKIP: "0" }), SUITE_FIX_SKIP_NOTE.includes("NOT PROVEN")].join(","));' 2>&1)"
 [ "$SK" = "true,false,false,false,false,false,true,false,true" ] && ok "suite fix skip: only a suite-only red with a passing targeted test and no failing id in a changed file skips the round; =0 runs it; the receipt line says NOT PROVEN ($SK)" || bad "suite fix skip: got '$SK'"
 WD="$(cd "$ROOT/loki-ts" && bun -e 'const { wallEnabled } = await import("./src/engine10/sizing.ts"); console.log([wallEnabled({}), wallEnabled({ LOKI_E10_WALL: "" }), wallEnabled({ LOKI_E10_WALL: "0" }), wallEnabled({ LOKI_E10_WALL: "1" }), wallEnabled({ LOKI_E10_WALL: "on" })].join(","))' 2>&1)"
 [ "$WD" = "false,false,false,true,true" ] && ok "wall default: the Wall session is off unless LOKI_E10_WALL=1/on ($WD)" || bad "wall default: wallEnabled gave '$WD'"
@@ -3485,6 +3560,22 @@ console.log(out.join(" ; "));
 TS
 )" 2>&1 | tail -1)"
 [ "$J2" = 'same ; same ; same ; yes|a.test.ts ; yes|a.test.ts ; a.test.ts|serial' ] && ok "mutation-proof jobs J2 (#737): JOBS=2 lists every base-red file as the serial run does, a file that passes alone is not listed, a deadline after the first confirmation keeps it, one Wall file stays serial ($J2)" || bad "mutation-proof jobs J2 (#737): got '$J2'"
+# A Wall author that left no file is said in the result, and a last check after a resume that moved the base measures from the new base.
+WN="$T/wall-none"; mkdir -p "$WN/repo"
+WNO="$(cd "$ROOT/loki-ts" && WN="$WN/repo" bun --no-env-file --config=/dev/null -e '
+const w = await import("./src/engine10/stages/wall.ts"), d = process.env.WN;
+const r = w.installWall({ runId: "r", repoDir: d, runDir: d + "/.loki/runs/r", emit: () => {} }, { kind: "authored", generated: [], contents: new Map(), discarded: [], runners: [], targetDir: d, task: "t", sizeName: "normal", model: "m", iterationId: "i" }, d);
+console.log((r.data.not_proven ?? []).join(";"));' 2>&1 | tail -1)"
+[ "$WNO" = "the Wall author left no test file, so no independent test was written" ] && ok "wall: an author that left no test file is said in not_proven" || bad "empty wall gave: $WNO"
+DB="$T/deep-base"; mkdir -p "$DB"
+(cd "$DB" && git init -q -b main && git config user.name e2e && git config user.email e2e@example.invalid && printf 'x\n' > README && git add README && git commit -q -m base && printf 'key = "%s%s"\n' AKIA Q7ZP4XNMW2KD9RTB > from-target.txt && git add from-target.txt && git commit -q -m target) >/dev/null 2>&1
+DBO="$(cd "$ROOT/loki-ts" && DB="$DB" bun --no-env-file --config=/dev/null -e '
+const dp = await import("./src/engine10/stages/deep.ts"), { execFileSync } = await import("node:child_process"), fs = await import("node:fs"), d = process.env.DB;
+const sha = (r) => execFileSync("git", ["-C", d, "rev-parse", r], { encoding: "utf8" }).trim(), run = d + "/.loki/runs/r1", ev = (seq, type, stage, data) => JSON.stringify({ v: 1, seq, ts: "2026-12-01T00:00:00.000Z", run: "r1", type, stage, data });
+fs.mkdirSync(run, { recursive: true }); fs.writeFileSync(run + "/events.jsonl", [ev(0, "stage.completed", "intake", { base_sha: sha("HEAD~1") }), ev(1, "run.resumed", null, { base_sha: sha("HEAD") })].join("\n") + "\n");
+process.chdir(d); await dp.deepWorker(["r1"], { opts: { env: {}, appProbe: async () => ({ checks: [], pid: null, url: null }) } });
+console.log(JSON.parse(fs.readFileSync(run + "/receipt-addendum-1.json", "utf8")).checks.find((c) => c.name === "security scan")?.result);' 2>&1 | tail -1)"
+[ "$DBO" = "pass" ] && ok "last check: after a resume that merged a moved target, only lines past the new base are scanned" || bad "deep base after resume gave: $DBO"
 # REPORTED-KIND wiring (acc-150; pyjwt: reportedErrors gave only an observed type, IncompleteRead, and RealBaseTestRunner read the test source only when an exact
 # observed error existed, so assertsResult saw "" and the base run read assertFail 0). Through the real RealBaseTestRunner and real pytest: a base failure
 # raising the issue-reported type in a test that expects the wanted type is red by assertion; the same file under an issue that reports nothing is not.
@@ -3498,6 +3589,12 @@ const task = "fetch() raises a raw `http.client.IncompleteRead`:\n\n    http.cli
 const run = (t) => new w.RealBaseTestRunner(undefined, 60000, { PYTHONPATH: process.env.RW }, true, c.reportedErrors(t)).run(process.env.RW, [{ runner: "pytest", path: "tests/test_client.py" }]).assertFail;
 console.log(`${c.reportedNeedsSource(c.reportedErrors(task))},${run(task)},${run("fetch is slow")}`);' 2>&1 | tail -1)"
 [ "$RWO" = "true,1,0" ] && ok "reported-kind wiring: an issue-reported type alone makes the base runner read the test source, so a real pytest failure raising it in a test expecting the wanted type is red by assertion; with nothing reported it is not" || bad "reported-kind wiring gave: $RWO"
+mkdir -p "$RW/only"; printf 'X = 1\n' > "$RW/only/onlyhere.py"
+printf 'import onlyhere\n\ndef test_seen():\n    assert onlyhere.X == 1\n' > "$RW/tests/test_env.py"
+RWE="$(cd "$ROOT/loki-ts" && RW="$RW" bun -e '
+const w = await import("./src/engine10/stages/wall.ts"), run = new w.RealBaseTestRunner(undefined, 60000, { PYTHONPATH: process.env.RW + "/only" }, true);
+const [r] = await run.runEach(process.env.RW, [{ runner: "pytest", path: "tests/test_env.py" }], 2); console.log(`${r.pass},${r.fail},${r.not_run}`);' 2>&1 | tail -1)"
+[ "$RWE" = "1,0,0" ] && ok "base runner: a concurrent run is given the same extra environment as a serial one" || bad "concurrent base run env gave: $RWE"
 else
     if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "reported-kind wiring: pytest is not installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: reported-kind wiring: pytest is not installed"; fi
 fi
@@ -3512,6 +3609,39 @@ const v = await import("./src/engine10/stages/verify.ts"), d = process.env.SN, s
 const one = async (c) => { const r = await v.runOnce(d + "/bin/" + c, [], d, sig, opts); return `${r.missing}:${r.spawnTool ?? "-"}`; };
 const r = [await one("uvx"), await one("sh127"), await one("longtest")]; process.env.LOKI_E10_SPAWN_NOT_RUN = "0"; r.push(await one("uvx")); console.log(r.join(","));' 2>&1)"
 [ "$SR" = "true:ruff,true:ruff,false:-,false:-" ] && ok "spawn-not-run: a tool that could not start (uv spawn error, shell exit 127) is a missing tool, not a failure; a long test output naming ENOENT and LOKI_E10_SPAWN_NOT_RUN=0 stay failures" || bad "spawn-not-run gave: $SR"
+# CARGO-NOT-RUN: a cargo that could not be started is never a failed test, a failed test that quotes rustup still is one, and a missing cargo is said for this
+# machine only. Stand-in cargo and docker; through runCheck, runOnce and the Wall's base runner. rustup's words as rustup 1.29 prints them.
+# Plants, each alone: check_result.ts spawnFailedTool without the custom-toolchain words (custom reads fail), without the fetch line (fetch reads fail), without
+# the 6-line bound (quoted reads missing), without loki-check (image-without reads false:-); verify.ts runOnce asking this machine's PATH on a container run
+# (image-with reads missing); check_result.ts notRunReason without Bun.which (slow says cargo) or without checksInContainer (boxed says cargo).
+CN="$T/cargonr"; mkdir -p "$CN/custom" "$CN/fetch" "$CN/quoted" "$CN/slow" "$CN/with" "$CN/without" "$CN/empty" "$CN/repo/tests"; : > "$CN/repo/tests/w.rs"
+printf '#!/bin/sh\necho "error: custom toolchain %s specified in override file %s is not installed" >&2\nexit 1\n' "'mine'" "'/r/rust-toolchain'" > "$CN/custom/cargo"
+printf '#!/bin/sh\necho "info: syncing channel updates for 1.60.0-x86_64-unknown-linux-gnu" >&2\necho "error: could not download file from x" >&2\nexit 1\n' > "$CN/fetch/cargo"
+printf '#!/bin/sh\nfor i in 1 2 3 4 5 6 7; do echo "test t$i ... ok"; done\necho "error: rustup could not choose a version of cargo to run"\necho "test t8 ... FAILED"\nexit 101\n' > "$CN/quoted/cargo"
+printf '#!/bin/sh\nexec /bin/sleep 30\n' > "$CN/slow/cargo"
+printf '#!/bin/sh\necho "test result: ok. 1 passed; 0 failed"\nexit 0\n' > "$CN/with/docker"
+printf '#!/bin/sh\necho "loki-check: line 1: cargo: command not found" >&2\nexit 127\n' > "$CN/without/docker"
+chmod +x "$CN"/custom/cargo "$CN"/fetch/cargo "$CN"/quoted/cargo "$CN"/slow/cargo "$CN"/with/docker "$CN"/without/docker
+CNO="$(cd "$ROOT/loki-ts" && env -u LOKI_ISOLATION -u LOKI_BOX_DRIVER CN="$CN" bun --no-env-file --config=/dev/null -e '
+const v = await import("./src/engine10/stages/verify.ts"), w = await import("./src/engine10/stages/wall.ts"), d = process.env.CN, sig = new AbortController().signal, base = process.env.PATH;
+const ctx = { repoDir: d + "/repo", baseSha: "", emit: () => {}, outputs: () => ({}) };
+const check = async (s) => { const c = await v.runCheck(ctx, "cargo:t", "cargo", ["test"], sig, [], { kind: "test", path: d + "/" + s + ":" + base }); return c.result + " " + c.reason; };
+const q = await v.runOnce(d + "/quoted/cargo", [], d, sig, {});
+const wall = (path) => { process.env.PATH = path; const r = new w.RealBaseTestRunner(null, 1000); r.run(d + "/repo", [{ runner: "cargo", path: "tests/w.rs" }]); process.env.PATH = base; return r.lastNotRunFiles[0]?.reason; };
+const out = [await check("custom"), await check("fetch"), `quoted ${q.missing}`, wall(d + "/empty"), wall(d + "/slow")];
+process.env.LOKI_ISOLATION = "container"; // the image legs first: the hardening flags are read once, and need bash on PATH
+for (const s of ["with", "without"]) { process.env.PATH = d + "/" + s + ":" + base; const a = await v.runOnce("cargo", ["test"], d + "/repo", sig, { path: d + "/empty" }); out.push(`image-${s} ${a.missing}:${a.spawnTool ?? "-"}`); }
+process.env.PATH = base; out.push(wall(d + "/empty"));
+console.log(out.join("\n"));' 2>&1)"
+CNW="not_run cargo could not be started (run: rustup toolchain link mine <the folder that holds it>)
+not_run cargo could not be started (run: rustup toolchain install 1.60.0-x86_64-unknown-linux-gnu)
+quoted false
+cargo could not start, so no test ran (install it: Rust with rustup from https://rustup.rs, then run: rustup default stable)
+the test runner did not start or timed out"
+# The last line: with checks in a container and no cargo on this machine, the base run never says cargo is missing.
+[ "$(sed -n 1,7p <<< "$CNO")" = "$CNW
+image-with false:-
+image-without true:cargo" ] && [ -n "$(sed -n 8p <<< "$CNO")" ] && ! sed -n 8p <<< "$CNO" | grep -q '^cargo could not' && ok "cargo-not-run: a toolchain rustup cannot start or fetch is not run, a failing test that quotes rustup stays a result, a missing cargo and a slow one are told apart, and a cargo that only the image has is run there" || bad "cargo-not-run gave: $CNO"
 # NOT-STARTED (probes p-tsc and p-lint, 2026-12-26: `npx --no-install tsc` with no compiler installed read FAILED, "caused by the change"). A static check whose tool cannot print its own
 # version and that names no file of the repository did not run: not run, the tool named, how to install it, and it holds the label beside a proof that stands. Never a failure of the change, and never let through:
 # what the tool would have found nothing else may see (false-verified.sh X_noTsc*, X_noEslint*, X_noRuff*). Through the real runLintChecks and verdictOf, with stand-ins for npx, uv and uvx.
@@ -3780,8 +3910,7 @@ fl_run() { MAKE_REPO=make_fl_repo run_engine "$FL_TASK" E2E_WALL= E2E_STUB_MODE=
     E2E_STUB_TEST_FILE2='frontend/src/app/(dashboard)/search/__tests__/page.test.ts' E2E_STUB_TEST_APPEND2=$'import { expect, test } from "vitest";\nimport * as api from "../../../../lib/api";\n\ntest("searchIssues filters the issue list", () => {\n  const search = (api as { searchIssues?: (q: string) => string[] }).searchIssues;\n  expect(search ? search("a").length : -1).toBe(1);\n});' LOKI_E10_PLAN=auto "$@"; }
 fl_sig() { printf '%s|%s|fix=%s|%s' "$(outcome)" "$(python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print(";".join(sorted(c["name"].split(":",1)[1].split("/")[-3]+"/"+c["name"].rsplit("/",1)[-1] for c in r["checks"] if c["result"]=="fail" and c["name"].startswith("vitest:"))))' "$RUNDIR/receipt.json" 2>/dev/null)" "$(fix_sessions)" "$(python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print("quick" if any(n.startswith("quick re-verify only") for n in r["not_proven"]) else "complete")' "$RUNDIR/receipt.json" 2>/dev/null)"; }
 FL_VT_NM="$T/vt-fl/node_modules"
-if [ ! -x "$FL_VT_NM/.bin/vitest" ]; then mkdir -p "$T/vt-fl"; printf '{"name":"c","private":true,"type":"module"}\n' > "$T/vt-fl/package.json"; (cd "$T/vt-fl" && timeout 300 npm install --no-audit --no-fund --silent vitest@2 >/dev/null 2>&1); fi
-if [ -x "$FL_VT_NM/.bin/vitest" ]; then
+if prepare_scope_vitest "$T/vt-fl" 2 && [ -x "$FL_VT_NM/.bin/vitest" ]; then
     VT_NM="$FL_VT_NM"; export VT_NM
     FL_ALL='[id]/page.test.ts;charts/issue-trends-chart.test.ts;issues/page.test.ts;layout/Sidebar.test.ts;login/page.test.ts'
     FL_OFF="LOKI_E10_NAMED_EXACT=0 LOKI_E10_OWN_BY_PATH=0 LOKI_E10_TOUCHED_BASE_RED=0 LOKI_E10_COLLATERAL_BASELINE=0 LOKI_E10_ID_PKG_RELATIVE=0 LOKI_E10_PROOF_PROJECT_API=0 LOKI_E10_DEFAULT_BUDGETS=1 LOKI_SESSION_MODEL=sonnet" # the FireLater#24 run had budgets (one stall round)
@@ -3965,8 +4094,7 @@ done
 # Fix-round input on the REAL tsc and the real vitest (rule 22): an unused-declaration error in a file the change neither touched nor the task named (legacy.ts) is pre-existing and starts no fix
 # session; the same error in a file the change wrote is fix-round input; a tsconfig edit keeps even an untouched-file error blocking. Skipped cleanly when npm or the network is not there.
 TSC_DIR="$T/tsc-vt"; TSC_NM="$TSC_DIR/node_modules"
-if [ ! -x "$TSC_NM/.bin/tsc" ] || [ ! -x "$TSC_NM/.bin/vitest" ]; then mkdir -p "$TSC_DIR"; printf '{"name":"c","private":true,"type":"module"}\n' > "$TSC_DIR/package.json"; (cd "$TSC_DIR" && npm install --no-audit --no-fund --silent vitest@latest typescript@5 >/dev/null 2>&1); fi
-if [ -x "$TSC_NM/.bin/tsc" ] && [ -x "$TSC_NM/.bin/vitest" ]; then
+if prepare_scope_vitest "$TSC_DIR" latest typescript@5 && [ -x "$TSC_NM/.bin/tsc" ] && [ -x "$TSC_NM/.bin/vitest" ]; then
     make_tsc_repo() {
         VT_NM="$TSC_NM" make_vt_repo "$1"
         printf '{"compilerOptions":{"strict":true,"noEmit":true,"noUnusedLocals":true,"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","skipLibCheck":true},"include":["*.ts"]}\n' > "$1/tsconfig.json"
@@ -4090,6 +4218,14 @@ for (const k of process.argv[2]!.split(" ")) {
   const env0 = { ...process.env }; if (k === "off") process.env["LOKI_E10_DECLARED_INSTALLS"] = "0"; if (k === "pyve") process.env["VIRTUAL_ENV"] = d + "/outside-venv"; if (k === "pynopip") process.env["G2_VENV_NOPIP"] = "1"; if (k === "pyfail") process.env["G2_VENV_FAIL"] = "1"; if (k === "pyfailrec") process.env["G2_PIP_FAIL"] = "1";
   const model = { installFor: () => ({ cmd: cmdOf[k] ?? "poetry install", cwd: ".", cite: citeOf[k] ?? ["pyproject.toml"] }), packages: () => [] } as any;
   const r = await prepareDeps({ repoDir: d + "/" + k, model, failed: [{ root: ".", harnessOwned: true }], signal: new AbortController().signal, timeoutMs: 60000, opts: { runId: "di-" + k }, intake: k !== "pyverify" });
+  if (k === "script") {
+    const pending = new AbortController();
+    pending.abort();
+    const retry = { repoDir: d + "/" + k, model, failed: [{ root: ".", harnessOwned: true }], timeoutMs: 60000, opts: { runId: "di-aborted" } };
+    const stopped = await prepareDeps({ ...retry, signal: pending.signal });
+    const resumed = await prepareDeps({ ...retry, signal: new AbortController().signal });
+    if (stopped.checks[0]?.reason !== "aborted" || resumed.checks[0]?.result !== "pass") throw Error("an untouched install must remain retryable");
+  }
   for (const x of ["LOKI_E10_DECLARED_INSTALLS", "VIRTUAL_ENV", "G2_VENV_NOPIP", "G2_VENV_FAIL", "G2_PIP_FAIL"]) { if (env0[x] === undefined) delete process.env[x]; else process.env[x] = env0[x]; }
   const und = r.notProven.filter((l) => l.startsWith(UNDECLARED_INSTALL)), na = unusedInstallNotes(r.notProven, model, [], [], d + "/" + k);
   const f = (n: string) => existsSync(d + "/" + k + "/" + n) ? 1 : 0;
@@ -4113,6 +4249,9 @@ for (const k of process.argv[2]!.split(" ")) {
 console.log(out.join(" "));' "$DI" "$CELLS" 2>&1 | tail -1)"
 DI_WANT="guide:pass:100:0:0/0 cite:pass:100:0:0/0 ci:pass:100:0:0/0 script:pass:100:0:0/0 bare:not_run:000:1:0/1 off:pass:100:0:0/0 npmfresh:pass:100:0:0/0 npmhave:not_run:000:1:0/1 pyreq:pass:011:0:0/0 receipt:true baseline:false,0 pyproj:pass:011:0:0/0 pip311:pass:011:0:0/0 pyhave:not_run:001:1:0/1 keep:mine pyve:not_run:000:1:0/1 pynopip:not_run:001:1:0/1 pyfail:not_run:000:1:0/1 failnote:true pyverify:not_run:000:1:0/1 pyfailrec:not_run:001:0:0/1 rec:.venv/:0:0"
 [ "$DI_OUT" = "$DI_WANT" ] && ok "declared installs and intake venv: declared non-pip installs run, an invented one does not; an unlocked pip install gets a Loki-made .venv at intake and runs only through its python -m pip; an existing .venv or VIRTUAL_ENV is never replaced; no pip or a failed venv is skipped with the note; never outside intake; the receipt names it and it is the baseline ($DI_OUT)" || bad "declared installs and intake venv: got '$DI_OUT' want '$DI_WANT'"
+mkdir -p "$DI/spaced dir/.venv/bin" && printf '#!/bin/sh\nexit 0\n' > "$DI/spaced dir/.venv/bin/python" && chmod +x "$DI/spaced dir/.venv/bin/python"
+PV="$(cd "$ROOT/loki-ts" && timeout 60 bun -e 'const { pipInVenv } = await import("./src/project_model/install.ts"); const { spawnSync } = await import("node:child_process"); const c = pipInVenv("pip install -r r.txt", process.argv[1]); console.log(c ? spawnSync("bash", ["-c", c]).status : "null");' "$DI/spaced dir/.venv" 2>&1 | tail -1)"
+[ "$PV" = 0 ] && ok "intake venv: the pip command for a venv under a path with a space runs under bash -c" || bad "intake venv under a spaced path gave: $PV"
 
 # INSTALL-TOGETHER (install.ts prepareDeps, not yet run): packages in separate folders install side by side; nested ones, and unsure commands, one after the other; lines keep root order.
 IT="$T/inst-together"; rm -rf "$IT"; mkdir -p "$IT/bin" "$IT/side/a" "$IT/side/b" "$IT/nest/sub" "$IT/link/a" "$IT/link/b" "$IT/ws/a" "$IT/ws/b"
@@ -4186,6 +4325,10 @@ for (const k of ["jslock", "pyreq", "nodeps", "have", "linked"]) {
 console.log(out.join(" "));' "$DU" 2>&1 | tail -1)"
 DU_WANT="jslock:install:.=pass:1 pyreq:install:.=pass:1 nodeps:none:0 have:none:0 linked:none:0"
 [ "$DU_OUT" = "$DU_WANT" ] && ok "deps-unknown-model: with no Project Model, intake installs what a root manifest declares (a lockfile's install, requirements.txt through the intake .venv) once; a manifest declaring nothing, an installed checkout and a symlinked node_modules install nothing ($DU_OUT)" || bad "deps-unknown-model: got '$DU_OUT' want '$DU_WANT'"
+mkdir -p "$DU/uni/pkgé/node_modules/x" "$DU/uni/b"; for k in pkgé b; do printf '{"name":"c"}\n' > "$DU/uni/$k/package.json"; done; printf 'node_modules\n' > "$DU/uni/.gitignore"
+(cd "$DU/uni" && git init -q -b main && git add -- . && git -c user.name=e2e -c user.email=e2e@example.invalid commit -q -m base)
+AR="$(cd "$ROOT/loki-ts" && timeout 60 bun -e 'const { absentDepRoots } = await import("./src/project_model/install.ts"); const m = { known: () => true, packages: () => [{ root: "pkgé" }, { root: "b" }], installFor: (r: string) => ({ cmd: "npm ci", cwd: r, cite: [r + "/package.json"] }) }; console.log(absentDepRoots(process.argv[1], m as never).join(","));' "$DU/uni" 2>&1 | tail -1)"
+[ "$AR" = b ] && ok "absent deps: a package folder with a non-ASCII name that holds node_modules is not listed as absent" || bad "absent deps under a non-ASCII folder gave: $AR"
 
 # G2 ENV-GUARD, lint (rule 22, real pytest, fake uv on PATH): a uv project (uv.lock) whose uv ignores UV_PROJECT_ENVIRONMENT, so the lint Loki chose (`uv run -- ruff`) creates a
 # .venv in the checkout, as `uv run ruff` did on hm155462; the tests run through the same uv on the real pytest. The .venv is Loki's own change: the guard removes it, the receipt carries "Loki's own command changed the environment" under N/A, no hold, and the Python fix stays VERIFIED. Plant 253g: guardEnv returns run() unguarded
@@ -4994,6 +5137,13 @@ console.log(out.join(" | "));' 2>&1)"
 [ "$R2R" = "Router@svc/router.py:1,Mirror@svc/mirror.py:1 | Mirror:open | 0,svc/mirror.py | it-ns:true:true|true|svc/mirror.py | Mirror:why;Mirror:open;Mirror:open;Mirror:why;none | named site unchanged without a reason: Mirror (svc/mirror.py:1),0,0,1,0,1 | 2,true,0" ] && ok "R2 named sites: both named classes resolve; the hedged one the diff left alone is open, a reason restating the hedge does not close it and a reason about the code does; one -ns resume names it and records the reason; seal reads the final diff (open without a reason, and for a winning extra attempt with no reason of its own); the fold carries the named-site line; with every acceptance line met by checks that ran, the site is a note and holds nothing" || bad "R2 named sites gave: $R2R"
 grep -q 'const r = await resumeForNamedSites(ctx, { ...unchained(), iterationId: ids\[ids.length - 1\]! }, session, task);' "$ROOT/loki-ts/src/engine10/stages/implement.ts" && grep -q 'named_sites: namedRec' "$ROOT/loki-ts/src/engine10/stages/implement.ts" && grep -q 'const named = namedSiteNotes(namedOpen, allLinesMet && proofRun?.exit === 0);' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q 'because("change", named.holds)\];' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q 'named_unchanged: namedOpen.map' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q 'winner_site_lines: (r.sessions\[r.winner\]?.summary' "$ROOT/loki-ts/src/features/attempts.ts" && ok "R2 wiring: implement resumes for named sites and records them, seal caps VERIFIED on an unaccounted one and writes named_unchanged, a winning extra attempt carries its own reasons" || bad "R2 wiring missing in implement.ts, seal.ts or attempts.ts"
 
+# A file name outside ASCII: git quotes it unless asked for -z, and the quoted name matched no named site.
+printf 'class Cafe:\n    pass\n' > "$R2D/svc/café.py"; git -C "$R2D" add -- svc/café.py && git -C "$R2D" -c user.name=f -c user.email=f@x commit -q -m cafe
+R2U="$(printf 'class Cafe:\n    x = 1\n' > "$R2D/svc/café.py"; cd "$ROOT/loki-ts" && R2D="$R2D" bun -e '
+const cr = await import("./src/util/conflict_resume.ts");
+console.log(cr.namedUnchanged(process.env.R2D, "HEAD", [{ symbol: "Cafe", path: "svc/café.py", line: 1 }], {}).length);' 2>&1)"
+[ "$R2U" = 0 ] && ok "R2 named sites: a changed file with a non-ASCII name is not listed as unchanged" || bad "R2 non-ASCII name gave: $R2U"
+
 # acc-145 R3 intake guard. (a) LOKI_E10_PLAN_SCOPE_ANCHOR (default on, =0 opts out): a plan-scope list holding none of the files or symbols the task names is discarded, so
 # the fix file named only by its class is never "outside stated scope". Synthetic repo: a VERSION file the prose word "version" matches, and the class in pkg/fetch.py.
 # (b) LOKI_E10_INTAKE_CAP_S (opt-in since acc-148: unset, 0 or a non-number is off; a positive number of seconds turns it on): the root baseline and the suite baselines
@@ -5498,6 +5648,9 @@ res("TEARDOWN a tearDown added to an existing class with no new case still caps"
 res("TEARDOWN an afterAll with a process exit added beside a new case still caps", weakensTest(routes, routes.replace("  it('returns results'", "  afterAll(() => { process.exit(0); });\n  it('added', async () => {\n    expect(1).toBe(1);\n  });\n  it('returns results'")));
 res("TEARDOWN a beforeEach added beside a new case in an existing describe still caps (setup can stub the subject)", weakensTest(routes, routes.replace("  it('returns results'", "  beforeEach(() => {\n    stub();\n  });\n  it('added', async () => {\n    expect(1).toBe(1);\n  });\n  it('returns results'")));
 rmSync(R, { recursive: true, force: true });
+const rs = "#[test]\nfn a() {\n    assert_eq!(f(), 1);\n}\n", gt = "func TestA(t *testing.T) {\n\tif f() != 1 {\n\t\tt.Errorf(\"got\")\n\t}\n}\n";
+const { assertionCount } = await import(root + "/loki-ts/src/util/wall_owned.ts");
+res("OTHER-FORMS a dropped Rust assert! or Go t.Errorf, and an added #[ignore] or unittest skipIf, are weakened; assert_eq! counts as an assertion", weakensTest(rs, rs.replace("    assert_eq!(f(), 1);\n", "    f();\n")) && weakensTest(gt, gt.replace("t.Errorf(\"got\")", "t.Log(\"got\")")) && weakensTest(rs, "#[ignore]\n" + rs) && weakensTest(py, py.replace("    def test_a", "    @unittest.skipIf(True, 'x')\n    def test_a")) && assertionCount(rs) === 1);
 // MOCK-PKG (FireLater#24 run 1e48: header.tsx gained useRouter from 'next/navigation' and Header.test.tsx mocks that package). The excuse holds only when the
 // file that gains the import is the test's own subject (a base relative import, or the test's stem in its directory or the parent, names without case).
 const R2 = join(T, "weak-pkg"); rmSync(R2, { recursive: true, force: true }); mkdirSync(join(R2, "src/components/layout/__tests__"), { recursive: true }); mkdirSync(join(R2, "src/components/nav"), { recursive: true });
@@ -5521,7 +5674,7 @@ rmSync(R2, { recursive: true, force: true });
 TS
 out="$(cd "$ROOT/loki-ts" && bun "$T/fl24-weak.ts" "$ROOT" "$T" 2>&1; echo "EXIT $?")"
 grep -q '^EXIT 0$' <<< "$out" || bad "fl24-weak unit script crashed or exited non-zero"
-[ "$(printf '%s\n' "$out" | grep -c '^OK ')" = 25 ] || bad "fl24-weak unit script produced $(printf '%s\n' "$out" | grep -c '^OK ') passing legs, want 25"
+[ "$(printf '%s\n' "$out" | grep -c '^OK ')" = 26 ] || bad "fl24-weak unit script produced $(printf '%s\n' "$out" | grep -c '^OK ') passing legs, want 26"
 while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
 done <<< "$out"
@@ -5726,6 +5879,26 @@ res("SCOPE two packages with one name are told apart by their directory", e.run.
 const f = ps.scopedSuites(specs, ["packages/types/src/t.ts"], (r: string) => (r === "packages/app" ? ["packages/types"] : dependsOn(r)), ["packages/types", ...specs.map((x) => x.cwd)]);
 res("SCOPE a change in a package with no test command still runs the suites of the packages that depend on it", names(f.run) === "app,ui" && f.skipped.length === 4);
 res("SCOPE the not-run note is an n/a note that names the package, its command and the reason", ps.naNote(ps.scopedOutNote(specs[4])) && ps.scopedOutNote(specs[4]).includes("full suite: slow") && ps.scopedOutNote(specs[4]).includes("(cd packages/slow && bun test)") && /not run: .*no changed file/.test(ps.scopedOutNote(specs[4])));
+// ---- no root package; twin names; the cached model and the tracked list
+res("SCOPE with no root package a changed source file no package holds runs every suite, a README none", ps.scopedSuites(specs, ["shared/util.py"], dependsOn).run.length === 6 && ps.scopedSuites(specs, ["README.md"], dependsOn).run.length === 0);
+const pk2 = [{ name: "opencode", root: "." }, { name: "opencode", root: "packages/cli" }, { name: "solo", root: "packages/solo" }];
+res("SCOPE two packages with one name get distinct check names, a unique name is unchanged", pk2.map((p) => ps.suiteName(pk2, p)).join("|") === "full suite: opencode@.|full suite: opencode@packages/cli|full suite: solo");
+{
+  const rs = await import(root + "/loki-ts/src/project_model/resolve.ts"), gt = await import(root + "/loki-ts/src/project_model/gather.ts");
+  const M = T + "/rw-model"; rmSync(M, { recursive: true, force: true }); mkdirSync(M + "/.loki", { recursive: true }); writeFileSync(M + "/go.mod", "module x\n");
+  writeFileSync(M + "/.loki/project.json", JSON.stringify({ schema: "loki.v10.project/1", status: "ok", workspaceKind: "single", workspaceCite: ["go.mod"], fingerprintFiles: ["go.mod"], packages: [{ name: "x", root: ".", runner: null, commands: { test: null, lint: null, build: null, start: null }, ui: { present: false, boot: null, cite: [] }, cite: ["go.mod"] }] }));
+  res("MODEL a hand-written .loki/project.json with status ok and no key is read", rs.loadProjectApi(M, {})?.packages()[0]?.name === "x");
+  execFileSync("git", ["init", "-q", M]);
+  const blob = execFileSync("git", ["-C", M, "hash-object", "-w", "--stdin"], { input: "x\n", encoding: "utf8" }).trim();
+  const paths = [...Array.from({ length: 20_001 }, (_, i) => `a/b/c/f${i}`), "z/package.json"];
+  execFileSync("git", ["-C", M, "update-index", "--index-info"], { input: paths.map((f) => `100644 ${blob}\t${f}\n`).join("") });
+  res("MODEL more deep files than the list cap do not crowd out a later shallow package", gt.shallowDirs(M).includes("z"));
+}
+{
+  const twin = [{ name: "opencode", root: ".", commands: { test: { cmd: "bun test", cwd: "." } } }, { name: "opencode", root: "packages/cli", commands: { test: { cmd: "bun test", cwd: "packages/cli" } } }];
+  const api = { packages: () => twin, packageOf: (f: string) => twin[f.startsWith("packages/cli/") ? 1 : 0] } as never;
+  res("SCOPE a test file of a same-named package is looked up under the suite name its base record has", ps.suiteOfPath(api, "packages/cli/a.test.ts") === "full suite: opencode@packages/cli" && ps.suiteOfPath(api, "a.test.ts") === "full suite: opencode@.");
+}
 // ---- #805: a workspace whose root test script tests every package with one command: the command is told which packages, and the receipt lists the ones left out
 {
   const W = T + "/rw805", w = (f: string, t: string) => { mkdirSync(W + "/" + f.slice(0, f.lastIndexOf("/") + 1), { recursive: true }); writeFileSync(W + "/" + f, t); };
@@ -5815,7 +5988,7 @@ res("BUDGET a suite's timeout is the time left of the stage, at most 300 s with 
 TS
 out="$(cd "$ROOT/loki-ts" && bun "$T/rw01.ts" "$ROOT" "$T" 2>&1; echo "EXIT $?")"
 grep -q '^EXIT 0$' <<< "$out" || bad "rw01 unit script crashed or exited non-zero: $(printf '%s\n' "$out" | tail -3)"
-[ "$(printf '%s\n' "$out" | grep -c '^OK ')" = 42 ] || bad "rw01 unit script produced $(printf '%s\n' "$out" | grep -c '^OK ') passing legs, want 42"
+[ "$(printf '%s\n' "$out" | grep -c '^OK ')" = 47 ] || bad "rw01 unit script produced $(printf '%s\n' "$out" | grep -c '^OK ') passing legs, want 47"
 while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
 done <<< "$out"
@@ -5849,10 +6022,12 @@ res("JS-RESOLVE a directory import maps the index file", sel("src/store/index.ts
 res("JS-RESOLVE the <stem>.test.ts name floor is kept", has("web/other/gateway.test.ts"));
 process.env.LOKI_E10_JS_IMPORT_RESOLVE = "0"; const off = sel("src/store/gateway.ts"); delete process.env.LOKI_E10_JS_IMPORT_RESOLVE;
 res("JS-RESOLVE =0 maps by basename as before (the other gateway modules and the Python tests come back)", ["src/api/client.test.ts", "src/views/other.test.ts", "tests/test_client.py"].every((p) => off.includes(p)) && !tm.jsImportResolveOn({ LOKI_E10_JS_IMPORT_RESOLVE: "0" }) && tm.jsImportResolveOn({}));
+put("tsconfig.json", "\uFEFF{ \"compilerOptions\": { \"baseUrl\": \".\", \"paths\": { \"@app/*\": [\"src/*\"] } } }\n");
+res("JS-RESOLVE a tsconfig saved with a byte order mark keeps its aliases", !sel("src/store/gateway.ts").includes("src/views/other.test.ts"));
 TS
 out="$(cd "$ROOT/loki-ts" && bun "$T/jsres.ts" "$ROOT" "$T" 2>&1; echo "EXIT $?")"
 grep -q '^EXIT 0$' <<< "$out" || bad "js-resolve unit script crashed or exited non-zero"
-[ "$(printf '%s\n' "$out" | grep -c '^OK ')" = 10 ] || bad "js-resolve unit script produced $(printf '%s\n' "$out" | grep -c '^OK ') passing legs, want 10"
+[ "$(printf '%s\n' "$out" | grep -c '^OK ')" = 11 ] || bad "js-resolve unit script produced $(printf '%s\n' "$out" | grep -c '^OK ') passing legs, want 11"
 while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
 done <<< "$out"
@@ -6497,19 +6672,30 @@ const rv = (level: string, notes: string[], extra: Record<string, unknown> = {})
 res("L5 review merge: a part that did not run is never a pass; a block in any part blocks; every note is kept with its kind", xr.mergeReviews("claude", [rv("pass", []), rv("not_run", ["cross-review not run: claude exited 1 (part 2 of 2)"])], null).level === "not_run" && (() => { const m = xr.mergeReviews("claude", [rv("flag", ["cross-review flag (claude): DEFECT: a"], { kinds: ["DEFECT"] }), rv("block", ["cross-review block (claude): b"])], null); return m.level === "block" && m.notes.length === 2 && m.kinds?.[0] === "DEFECT" && m.kinds?.[1] === null && m.parts === 2; })());
 res("L5 review merge: STILL OPEN is the union of the parts, and unknown when one part gave none", JSON.stringify(xr.mergeReviews("claude", [rv("flag", [], { still_open: [1] }), rv("flag", [], { still_open: [3] })], 3).still_open) === "[1,3]" && xr.mergeReviews("claude", [rv("flag", [], { still_open: [1] }), rv("flag", [])], 3).still_open === null);
 res("L5 review: the parts' cost is summed into the one cost file seal reads", JSON.parse(xr.summedCostJson([JSON.stringify({ total_cost_usd: 0.5, usage: { input_tokens: 10 } }), JSON.stringify({ total_cost_usd: 0.25, usage: { input_tokens: 5 } })])).total_cost_usd === 0.75);
+res("L5 review: a part with no price leaves the review cost unknown", !("total_cost_usd" in JSON.parse(xr.summedCostJson([JSON.stringify({ total_cost_usd: 0.5 }), ""]))));
+res("L5 review: a file whose name git quotes is named in its part", xr.diffParts('diff --git "a/d\\303\\251.ts" "b/d\\303\\251.ts"\n@@ -0,0 +1 @@\n+x\n', 100_000)[0].files[0] === "d\u00e9.ts");
 res("L5 review: the receipt says the diff was reviewed in parts", (xr.reviewReceipt("claude", { provider: "claude", level: "pass", notes: [], parts: 3, reviewed_by: "model" } as never, {}).review?.observations ?? []).some((o: string) => o.includes("reviewed in 3 parts")));
 // 6. the config fence reads the whole task, a spec handed over as its file included.
 res("L5 fence: the task is not cut at 8000 characters; a name past it allows the edit", fe.fenceTask({ LOKI_E10_TASK_TEXT: "y".repeat(9000) + " now enable tsconfig strict" }).length === 9027 && fe.allowFor("y".repeat(9000) + " now enable tsconfig strict")("tsconfig.json") === true);
 { const sp = await import(root + "/loki-ts/src/util/spec_file.ts"), f = join(W, "spec.md"), text = "# Spec\n" + "filler line\n".repeat(12000) + "Then enable tsconfig strict mode.\n"; writeFileSync(f, text);
   const pointer = sp.specTaskText(f, text);
   res("L5 fence: a spec handed over as its file is matched over the whole file, not its head", pointer.length < text.length && !pointer.includes("strict") && fe.allowFor(pointer)("tsconfig.json") === true && fe.allowFor(pointer)("vitest.config.ts") === false); }
+{ const sp = await import(root + "/loki-ts/src/util/spec_file.ts"), crit = { intent: "x", criteria: ["a"] };
+  const long = "## Acceptance criteria\n\n- " + "word ".repeat(100) + "\n";
+  let lines = 0; try { lines = sp.parseSpec(sp.renderSpec(long, crit, sp.extractClauses(long))).criteria.length; } catch { /* refused */ }
+  res("SPEC a clause over the line limit is clipped so the rendered spec parses", lines === 2);
+  const o = { task: "Add a flag", repoDir: join(W, "spec-repo"), force: true };
+  const run = async (s: { outputs: string[] }) => { writeFileSync(s.outputs[0]!, JSON.stringify(crit)); return { exit: 0, killed: false }; };
+  await sp.generateSpec({ ...o, sessions: { run } });
+  let stale = false; try { await sp.generateSpec({ ...o, sessions: { run: async () => ({ exit: 0, killed: false }) } }); stale = true; } catch { /* refused */ }
+  res("SPEC a forced rerun whose session writes nothing does not read the last answer", !stale); }
 TS
 out="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null "$T/l5-scope.ts" "$ROOT" "$T" 2>&1; echo "EXIT $?")"
 grep -q '^EXIT 0$' <<< "$out" || bad "L5 scope unit script crashed or exited non-zero: $(tail -5 <<< "$out")"
 while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
 done <<< "$out"
-[ "$(grep -c '^OK ' <<< "$out")" = 39 ] || bad "L5 scope unit script produced $(grep -c '^OK ' <<< "$out") passing legs, want 39" # 31 plus the four line check votes legs of #934 and the four implied-line legs
+[ "$(grep -c '^OK ' <<< "$out")" = 43 ] || bad "L5 scope unit script produced $(grep -c '^OK ' <<< "$out") passing legs, want 43" # 31 plus the four line check votes legs of #934, the four implied-line legs and two spec legs, the two review legs for an unpriced part and a quoted file name
 # L5 end
 
 # ---- LANE 1 legs (12.0.0) begin ----
@@ -6715,5 +6901,11 @@ const one = m.selfSaidText(said, none, h), two = m.selfSaidText(said, none, h);
 console.log([builder(said) === "", builder(plain).includes("item 1: the line"), one.includes("- item 1: a"), one.includes("by the exit code"), two === "", m.selfSaidText(plain, none, new Set()) === ""].join("|"));
 ' 2>&1 | tail -1)"
 [ "$r" = 'true|true|true|true|true|true' ] && ok "misread check: the builder is not asked about it, the prover is told once, an ordinary failing check goes to the builder as before" || bad "misread check gave: $r"
+
+# Checks by kind of file, migration rules, and the pytest batch of the verify stage: their drivers.
+if kc="$(bun "$ROOT/tests/min/fixtures/kind-checks.ts" 2>&1)"; then ok "kind checks: which check runs for which changed file, and what is said to be unchecked"; else bad "kind checks: $(grep -v '^PASS' <<< "$kc" | head -5 | tr '\n' ' ' | cut -c1-600)"; fi
+if mr="$(bun "$ROOT/tests/min/fixtures/migration-rules.ts" 2>&1)"; then ok "migration rules at verify time"; else bad "migration rules: $(grep -v '^ok' <<< "$mr" | head -5 | tr '\n' ' ' | cut -c1-600)"; fi
+PB="$(mktemp -d "$T/pytest-batch.XXXXXX")"; mkdir -p "$PB/home"
+if pb="$(HOME="$PB/home" bun "$ROOT/tests/min/fixtures/verify-pytest-batch.ts" "$ROOT" "$PB" 2>&1)" && grep -q '^PASS ' <<< "$pb"; then ok "pytest batch of the verify stage"; else bad "pytest batch: $(grep -v '^PASS' <<< "$pb" | head -5 | tr '\n' ' ' | cut -c1-600)"; fi
 
 finish

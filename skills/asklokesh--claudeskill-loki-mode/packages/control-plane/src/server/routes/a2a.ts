@@ -6,11 +6,9 @@
 // Behind the switch "a2a" and, except the card, the Hub's own sign-in. The caller's text is data. Nothing starts before a plain yes on the same task from
 // a person's token, or from a service an administrator named, inside its limit.
 import { createHash, randomBytes } from "node:crypto";
-import { request } from "node:https";
-import { isIP } from "node:net";
 import { join } from "node:path";
 import type { Context } from "hono";
-import { CARD_PATH, cardOf, RPC, safePushAddress, type Message, type StreamResponse, type Task, type TaskState } from "../../../../../loki-ts/src/integrations/a2a.ts";
+import { CARD_PATH, cardOf, postPublic, RPC, safePushAddress, type Message, type StreamResponse, type Task, type TaskState } from "../../../../../loki-ts/src/integrations/a2a.ts";
 import { MEASURES } from "../../../../../loki-ts/src/measures/defs.ts";
 import { traceOfAct } from "../../../../../loki-ts/src/trace/ids.ts";
 import { maskForModel } from "../../../../../loki-ts/src/util/redact.ts";
@@ -47,18 +45,11 @@ const usd = (n: number): string => `$${n.toFixed(2)}`;
 /** The one secret a caller's push may carry: an administrator stores it on the Hub under this name. A caller can name no other secret. */
 const pushSecretName = (org: string, caller: string): string => `A2A_PUSH_${createHash("sha256").update(`${org}|${caller}`).digest("hex").slice(0, 12).toUpperCase()}_TOKEN`;
 
-/** One POST to the address safePushAddress resolved; the TLS name and the Host header stay the registered host. No redirect is followed. */
 async function post(url: string, auth: string | null, body: StreamResponse): Promise<string> {
-  const safe = await safePushAddress(url);
-  if (!safe.ok) return `refused: ${safe.why}`;
-  const u = new URL(url), host = u.hostname.replace(/^\[|\]$/g, ""), data = JSON.stringify(body);
-  return new Promise((done) => {
-    const req = request({ host: safe.ip, port: u.port || 443, path: `${u.pathname}${u.search}`, method: "POST", ...(isIP(host) ? {} : { servername: host }),
-      headers: { host: u.host, "content-type": "application/a2a+json", "content-length": String(Buffer.byteLength(data)), ...(auth ? { authorization: auth } : {}) } },
-      (res) => { res.resume(); done(`HTTP ${res.statusCode}`); });
-    req.on("error", (e) => done(`failed: ${e.message.slice(0, 200)}`));
-    req.end(data);
-  });
+  try {
+    const r = await postPublic(url, { "content-type": "application/a2a+json", ...(auth ? { authorization: auth } : {}) }, JSON.stringify(body));
+    return "refused" in r ? `refused: ${r.refused}` : `HTTP ${r.status}`;
+  } catch (e) { return `failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`; }
 }
 
 export function mount(ctx: RouteCtx): void {
@@ -87,6 +78,8 @@ export function mount(ctx: RouteCtx): void {
       say = line ?? (state === "TASK_STATE_SUBMITTED" ? "Waiting for a runner." : state === "TASK_STATE_WORKING" ? "Loki is working on it." : "Cancelled.");
       if (state !== r.state) set(r.id, state, line);
     } else if (state === "TASK_STATE_CANCELED") say = "Cancelled.";
+    // the queue forgets finished work after a while: what was kept is said, never the quote that asks for a yes
+    else if (r.item_id) say = (ENDED.includes(state) ? line : null) ?? "The queue no longer keeps this work, so its outcome is not known.";
     else if (state === "TASK_STATE_SUBMITTED" && !r.item_id) say = "The start of this work was cut off. Cancel this task and send it again.";
     else if (state === "TASK_STATE_INPUT_REQUIRED" && line) say = `${line}\n${say}`; // why the last yes started nothing
     const message: Message = { messageId: `${r.id}-${state}`, contextId: r.context_id ?? undefined, taskId: r.id, role: "ROLE_AGENT", parts: [{ text: say }] };
@@ -178,8 +171,8 @@ export function mount(ctx: RouteCtx): void {
   /** The task's state as an event stream, read from the same row and work state the poll reads. It closes when the task has ended or the caller goes away. */
   const stream = (c: Context, taskId: string, rpcId: string | number | null): Response => {
     const enc = new TextEncoder();
-    let timer: ReturnType<typeof setInterval> | undefined, last: TaskState | null = null, closed = false;
-    const stop = (): void => { closed = true; clearInterval(timer); };
+    let timer: ReturnType<typeof setInterval> | undefined, beat: ReturnType<typeof setInterval> | undefined, last: TaskState | null = null, closed = false;
+    const stop = (): void => { closed = true; clearInterval(timer); clearInterval(beat); };
     const body = new ReadableStream<Uint8Array>({
       start(ctl) {
         const send = (result: StreamResponse): void => ctl.enqueue(enc.encode(`data: ${JSON.stringify({ jsonrpc: "2.0", id: rpcId, result })}\n\n`));
@@ -201,7 +194,10 @@ export function mount(ctx: RouteCtx): void {
         };
         c.req.raw.signal?.addEventListener("abort", end);
         tick();
-        if (!closed) timer = setInterval(tick, 1000);
+        if (closed) return;
+        timer = setInterval(tick, 1000);
+        // a quiet stream is cut by the server's idle timeout, and the caller would never hear how the task ended
+        beat = setInterval(() => { if (!closed) try { ctl.enqueue(enc.encode(": heartbeat\n\n")); } catch { end(); } }, Number(process.env.LOKI_CONTROL_STREAM_HEARTBEAT_MS) || 15000);
       },
       cancel: stop,
     });
@@ -242,7 +238,7 @@ export function mount(ctx: RouteCtx): void {
     let ref: string | null = null;
     if (auth !== undefined) {
       const name = pushSecretName(r.org_id, r.caller);
-      if (String(auth.scheme).toLowerCase() !== "bearer" || auth.credentials !== name) return { no: `authentication is scheme Bearer with credentials ${name}, the name of the secret an administrator stores on this Hub for you` };
+      if (String(auth?.scheme).toLowerCase() !== "bearer" || auth?.credentials !== name) return { no: `authentication is scheme Bearer with credentials ${name}, the name of the secret an administrator stores on this Hub for you` };
       const got = keyRef(name);
       if ("no" in got) return { no: got.no };
       ref = got.ref;

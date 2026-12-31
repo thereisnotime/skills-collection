@@ -69,9 +69,8 @@ export function startBody(repo: string, f: StartForm, prsChecked = true, blocked
   return f.where === "checkout" ? { ...base, checkout: f.checkout! } : base;
 }
 
-/** Select all: every row that can be picked, in list order, at most ISSUES_AT_ONCE (the most one start takes). */
+/** The numbers of the rows that can be picked, in list order. */
 export const selectable = (issues: readonly IssueRow[]): number[] => issues.filter((i) => issueBlock(i) === null).map((i) => i.number);
-export const selectFirst = (issues: readonly IssueRow[]): number[] => selectable(issues).slice(0, ISSUES_AT_ONCE);
 /** The selection kept after a refresh: only numbers still listed and still free. */
 export const keepSelected = (selected: readonly number[], issues: readonly IssueRow[]): number[] => {
   const free = new Set(selectable(issues));
@@ -176,6 +175,7 @@ export function plainRefusal(msg: string): string {
   if (/repo is not a known project/i.test(m)) return "This repository is not on this machine yet. Add it, then press Start again.";
   if (/loopback JSON requests only|origin not allowed|loopback only/i.test(m)) return "Start only works from the Hub on the machine that runs Loki. Open the Hub there, then press Start again.";
   if (/already starting or running/i.test(m)) return "Loki is already working on this. Follow it under Work, or start again when it ends.";
+  if (/no contract preview with this id|contract preview expired|previewed (run can|options) no longer/i.test(m)) return "That preview can no longer be started. Your words are still here: press See what it promises and costs first again.";
   if (m === "") return "The start did not go through. Press Start to try again.";
   const one = /[.!?]$/.test(m) ? m : `${m}.`;
   return /(again|instead|first|then|pick|change|choose|install|check|run |open|ask|wait|sign in)/i.test(one) ? one : `${one} Change it above and press Start again.`;

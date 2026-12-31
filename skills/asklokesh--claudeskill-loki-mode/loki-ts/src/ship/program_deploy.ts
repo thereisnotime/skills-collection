@@ -4,28 +4,36 @@
 // folders from the goal record. Every step is checked before the first one moves. When a step fails, those that moved are taken back. When a step stops with its new
 // build there (held for a person, or nobody knows), the steps before it stay: taken back, that build would run against an older one. The same command goes on later.
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { readEvents } from "../engine10/events.ts";
-import { contractOf, HOME_REPO } from "../knowledge/change_order.ts";
-import type { ProgramRecord } from "../plan/record.ts";
+import { contractOf, contractStep, HOME_REPO } from "../knowledge/change_order.ts";
+import { delegatedWorkspaceMatches, delegatedWritersMatch, hubGoalRequest, matchesHubApproval, outcomeAgreementProblem, partLanded, planOutcomeState, receiverCurrent, singleWriterDigest, workspaceHeadLineage, type WriterScope, type OutcomeExpectation, type ProgramOutcome, type ProgramRecord } from "../plan/record.ts";
 import { traceIdOfLog } from "../trace/ids.ts";
 import { sendShip } from "../trace/send.ts";
-import { PROGRAM_COMPOSITE_SCHEMA, compatibilityPath, programHolds, workspaceHold, type ProgramComposite, type ProgramStep } from "../util/composite_seal.ts";
+import { writerArchiveMatches, writerArchivePin, type WriterArchive, type WriterArchivePin } from "./providers.ts";
+import { PROGRAM_COMPOSITE_SCHEMA, compatibilityPath, programHolds, workspaceHold, workspaceWriterHeadsDigest, type ProgramComposite, type ProgramStep } from "../util/composite_seal.ts";
 import { RECEIPT_SIGNER_BASENAME, repeatedName, signedRecordProblem } from "../util/receipt_signer.ts";
 import { redactSecrets, UNSAFE_TERMINAL_CHARS_RE } from "../util/redact.ts";
 import { windowOpen, productionPolicy, simpleRehearsal, loopbackRehearsal, type ReportKeys, type TargetSpec } from "./targets.ts";
 import { safeGit, safeGitSpawn } from "../util/safe_git.ts";
+import { approvedSlugOnHost, ghHost } from "../util/code_host.ts";
+import { readOriginUrl } from "../util/engine_origin.ts";
 import { healthUrl, probeHealth } from "./after_deploy.ts";
-import { paymentFinding } from "./after_ship.ts";
-import { admitReport, readJourneyReport, type JourneyMonitor, type CustomerCheck, type CustomerSample } from "./journeys.ts";
+import { paymentFinding, paymentWatchAdmission } from "./after_ship.ts";
+import { applyWriterAdjustment, outcomePredecessor, withoutPermit, type AppliedOutcomeEffect, type LocalOutcomeAdapter,
+  type OutcomePredecessor, type ProgramAdjustmentRequest } from "./business_outcome.ts";
+export type { ProgramAdjustmentRequest } from "./business_outcome.ts";
+import { admitReport, paymentJournalLines, readJourneyReport, type JourneyMonitor, type CustomerCheck, type CustomerSample } from "./journeys.ts";
 import { commitOf } from "./change.ts";
+import { runStep, stepSecrets } from "./secrets.ts";
 import { programMergeTurn, type ProgramPull } from "./deliver.ts";
-import { ensureSub, recordDir, repoId, withGate, writeAtomic } from "../util/repo_record.ts";
-import { inspectBuild, startPointerMatches, NEEDS, type Prepared, atSetup, busyReason, completed, goesBackTo, installedInRehearsal, linesFor, moveJournal, moveTo, placeOf, prepare, REHEARSAL_CHANGED, rehearsalMatches, rollBack, running, yesLine, yesTo, type MoveEnd, type Place } from "./environments.ts";
-import { actOf, alive, appendShip, effectBytes, isMove, newShipId, nowOf, personOf, privateReport, readShip, readShipJournal, sessionProblem, settled, shipFile, shipRecordDir, standings, type Environment, type ReadLine } from "./ledger.ts";
+import { ensureSub, parseRemote, recordDir, registeredCheckouts, repoId, withGate, writeAtomic } from "../util/repo_record.ts";
+import type { SourceControlAdapter } from "../integrations/adapter.ts";
+import { inspectBuild, startPointerMatches, NEEDS, type Prepared, atSetup, busyReason, completed, controllerObservation, goesBackTo, installedInRehearsal, linesFor, moveJournal, moveTo, placeOf, prepare, REHEARSAL_CHANGED, rehearsalMatches, rollBack, running, yesLine, yesTo, type MoveEnd, type Place } from "./environments.ts";
+import { actOf, alive, appendShip, effectBytes, isEnvironment, isMove, newShipId, nowOf, paymentDeployScope, paymentIncidentOrigin, personOf, privateReport, readShip, readShipJournal, sessionProblem, settled, shipFile, shipRecordDir, standings, type Environment, type ReadLine } from "./ledger.ts";
 
 export interface ProgramStepMove { step: string; repo_dir: string; commit: string; ship_id: string | null; end: MoveEnd | "refused" | "not reached" | "not there" /* a take-back found this build was not there */; say: string[] }
 interface PhaseHealth {
@@ -50,11 +58,55 @@ interface Phases {
   builds: Map<string, NonNullable<Place["phaseBuild"]>>;
 }
 interface Review { target: string; outcome?: string; inspected: Map<string, Prepared> }
-interface Walk { checkouts?: string; review?: Review; phases?: Phases; statement: ProgramComposite; currentButHeld?: true; merged?: { release: string; steps: ProgramStep[]; customers: ReadonlyMap<string, CustomerCheck> }; digest?: string; dirs: Map<string, string>; places: Map<string, Place>; refused: string[]; rehearsal: boolean; /** the run that built each step, by the goal record */ runs: Map<string, string>; /** the trace of those runs: every act of the change stands in it */ trace: string | null; workspace?: { sequence?: Phases; digest: string; hold: () => string | null } }
+// Trusted in-process Hub reader. The composite pin is the hash of the exact
+// signed file bytes, while the public command pins its canonical signing hash.
+export type WriterTerminalPin = { assignment_sha256: string; composite_sha256: string } & WriterScope;
+export interface ProtectedWriterGroup {
+  receipt_sha256: string; state: "planned" | "merged";
+  reviews?: Readonly<Partial<Record<"preview" | "staging", string>>>;
+  members: readonly { repo: string; head: string; tree: string; archive_sha256: string; archive: Buffer }[];
+}
+export type WriterTerminalAuthority = (pin: Readonly<WriterTerminalPin>) =>
+  { item_id: string; result_sha256: string; protected?: ProtectedWriterGroup } | null;
+export function writerTerminalDigest(pin: Readonly<WriterTerminalPin>, item: string, result: string): string {
+  const { assignment_sha256, composite_sha256 } = pin;
+  const scope = pin.scope_kind === "paired_receiver"
+    ? { assignment_sha256, scope_kind: pin.scope_kind, single_sha256: pin.single_sha256, receiver_sha256: pin.receiver_sha256, composite_sha256 }
+    : pin.scope_kind === "single_repository"
+    ? { assignment_sha256, scope_kind: pin.scope_kind, single_sha256: pin.single_sha256, composite_sha256 }
+    : { assignment_sha256, workspace_sha256: pin.workspace_sha256, heads_sha256: pin.heads_sha256, composite_sha256 };
+  return sha256(JSON.stringify(["loki.goal.writer-terminal/1", scope, item, result]));
+}
+/** Everything one production replacement is: a change to any of it is a different permit. */
+export interface RecoveryPin {
+  program: string; target: string; environment: Environment; composite_sha256: string; expectation_sha256: string;
+  miss: string; miss_sha256: string; builds: { step: string; commit: string; setup: string }[];
+}
+/** Held by the Hub. check: the digest of a permit that allows exactly this, or null. spend: use it up, once. */
+export type RecoveryAuthority = (pin: RecoveryPin, act: "check" | "spend" | "on") => string | null;
+
+interface Walk {
+  recovery?: RecoveryAuthority;
+  filesCurrent?: () => boolean;
+  observedAgreement?: OutcomeExpectation;
+  predecessor?: OutcomePredecessor;
+  outcomeGate?: { boundary_sha256: string; record: string; sha256: string; move: string };
+  assignedSingle?: true;
+  assignedReceiver?: true;
+  receiverScope?: import("./business_outcome.ts").WriterReceiverScope;
+  writers?: { authority: WriterTerminalAuthority; receipt_sha256: string; current: () => string | null; protected?: {
+    receipt_sha256: string; state: ProtectedWriterGroup["state"]; byStep: ReadonlyMap<string, WriterArchive>;
+    reviews: NonNullable<ProtectedWriterGroup["reviews"]>;
+  } };
+  checkouts?: string; review?: Review; phases?: Phases; statement: ProgramComposite; currentButHeld?: true; merged?: { release: string; steps: ProgramStep[]; customers: ReadonlyMap<string, CustomerCheck> }; digest?: string; dirs: Map<string, string>; places: Map<string, Place>; refused: string[]; rehearsal: boolean; /** the run that built each step, by the goal record */ runs: Map<string, string>; /** the trace of those runs: every act of the change stands in it */ trace: string | null; workspace?: { roots: ReadonlyMap<string, string>; sequence?: Phases; digest: string; hold: () => string | null } }
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
 // Merged steps carry the tested merge commits. Never index them in the original PR array.
 const programSteps = (walk: Walk) => walk.merged?.steps ?? walk.statement.steps;
+function programExpectation(walk: Walk) {
+  const { expectation_sha256, goal_sha256 } = walk.statement;
+  return expectation_sha256 && walk.digest ? { goal_sha256, expectation_sha256, composite_sha256: walk.digest } : undefined;
+}
 const words = (s: ProgramStep): string => s.title || s.name;
 
 /** The folder of a step: the home checkout for ".", the repository's contract step is the folder of that repository. */
@@ -76,10 +128,10 @@ function sameBase(dir: string, tip: string, base: string, head: string): boolean
 const programRecord = (dir: string, env: NodeJS.ProcessEnv, walk: Walk) =>
   walk.review ? recordDir(repoId(dir), env) : shipRecordDir(dir, env);
 
-function programPlace(dir: string, env: NodeJS.ProcessEnv, walk: Walk): Place {
-  if (!walk.review) return placeOf(dir, env);
-  const record = programRecord(dir, env, walk);
-  const lines = moveJournal(record, walk.review.target, true);
+function programPlace(dir: string, env: NodeJS.ProcessEnv, walk: Walk, readOnlyTarget?: string): Place {
+  if (!walk.review && readOnlyTarget === undefined) return placeOf(dir, env);
+  const record = recordDir(repoId(dir), env);
+  const lines = moveJournal(record, readOnlyTarget ?? walk.review!.target, true);
   if (!lines) walk.refused.push("A deployment journal is incomplete or untrusted. Review the local history first.");
   return { repoDir: dir, recordDir: record, lines: lines ?? [], policy: productionPolicy(dir), env, now: () => new Date(), tell: () => undefined };
 }
@@ -90,10 +142,62 @@ function busyAt(walk: Walk, lines: readonly ReadLine[], a: Ask) {
     : running(lines, a.target, a.environment);
 }
 
+const writerHold = "The Hub terminal receipt for these exact authorized writers could not be confirmed. Reopen the original assignment.";
+
+function bindWriterAuthority(walk: Walk, pin: Readonly<WriterTerminalPin>,
+    members: readonly { alias: string; repo: string }[], roots: ReadonlyMap<string, string>,
+    authority: WriterTerminalAuthority): Walk["writers"] {
+  const readAuthority = (retainBytes = false): {
+    receipt_sha256: string; protectedGroup?: NonNullable<NonNullable<Walk["writers"]>["protected"]>; pinned?: string;
+  } | null => {
+    try {
+      const receipt = authority(pin);
+      if (!receipt || typeof receipt.item_id !== "string" || !/^q-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(receipt.item_id) ||
+          !digestField(receipt.result_sha256) || /^0+$/.test(receipt.result_sha256)) return null;
+      const receipt_sha256 = writerTerminalDigest(pin, receipt.item_id, receipt.result_sha256);
+      const group = receipt.protected;
+      if (group === undefined) return { receipt_sha256 };
+      if (!group || !digestField(group.receipt_sha256) || /^0+$/.test(group.receipt_sha256) ||
+          !["planned","merged"].includes(group.state) || !Array.isArray(group.members) ||
+          group.members.length !== members.length) return null;
+      const byStep = new Map<string, WriterArchive>();
+      const pins = [];
+      for (const [i, member] of members.entries()) {
+        const supplied = group.members[i], dir = roots.get(member.alias), step = walk.statement.steps.find(s => s.name === member.alias);
+        if (!supplied || !dir || !step || supplied.repo !== member.repo || supplied.head !== step.head ||
+            safeGit(dir, ["--no-replace-objects", "rev-parse", "--verify", `${step.head}^{tree}`]).trim() !== supplied.tree) return null;
+        const binding = { receipt_sha256: group.receipt_sha256, tree: supplied.tree, archive_sha256: supplied.archive_sha256 };
+        if (!writerArchiveMatches(binding, supplied.archive)) return null;
+        if (retainBytes) byStep.set(member.alias, { ...binding, archive: Buffer.from(supplied.archive) });
+        pins.push([member.alias, member.repo, step.head, supplied.tree, supplied.archive_sha256]);
+      }
+      const reviews = Object.freeze({ ...group.reviews });
+      if (Object.keys(reviews).some(stage => stage !== "preview" && stage !== "staging") ||
+          Object.values(reviews).some(review => !digestField(review) || /^0+$/.test(review)) ||
+          (reviews.staging && (!reviews.preview || reviews.staging === reviews.preview)) ||
+          (group.state === "planned" && Object.keys(reviews).length)) return null;
+      const protectedGroup = { receipt_sha256: group.receipt_sha256, state: group.state, byStep, reviews };
+      return { receipt_sha256, protectedGroup, pinned: sha256(JSON.stringify([group.receipt_sha256, group.state, pins, reviews])) };
+    } catch { return null; }
+  };
+  const retained = readAuthority(true);
+  if (!retained) return undefined;
+  return { authority, receipt_sha256: retained.receipt_sha256, protected: retained.protectedGroup,
+    current: () => {
+      const current = readAuthority();
+      return current && current.receipt_sha256 === retained.receipt_sha256 && current.pinned === retained.pinned ? null : writerHold;
+    } };
+}
+
 /** The statement, checked: its signature and rows by `loki verify`'s own reader, and the folders of its steps. Every problem is a sentence in refused. */
-export async function readProgramBuilds(home: string, a: Pick<Ask, "program" | "composite_sha256" | "require_workspace_digest">, env: NodeJS.ProcessEnv, review?: Review): Promise<Walk> {
+export async function readProgramBuilds(home: string, a: Pick<Ask, "program" | "composite_sha256" | "require_workspace_digest">, env: NodeJS.ProcessEnv,
+    review?: Review, writerAuthority?: WriterTerminalAuthority): Promise<Walk> {
   const walk: Walk = { review, statement: null as unknown as ProgramComposite, dirs: new Map(), places: new Map(), refused: [], rehearsal: false, runs: new Map(), trace: null };
   const no = (why: string): Walk => (walk.refused.push(why), walk);
+  if (review) {
+    const why = keyProblem();
+    if (why) return no(why);
+  }
   if (!ID.test(a.program)) return no(`${a.program} is not a program id`);
   const file = join(home, ".loki", "milestones", `${a.program}.composite`, "composite.json");
   if (!existsSync(file)) return no(`program ${a.program} has no signed statement here (${file.replace(home, ".")}); it is written when the program is built`);
@@ -118,8 +222,23 @@ export async function readProgramBuilds(home: string, a: Pick<Ask, "program" | "
   const record = join(home, ".loki", "milestones", `${a.program}.json`);
   let rec: Partial<ProgramRecord> = {}, saved = "";
   try { saved = readFileSync(record, "utf8"); rec = JSON.parse(saved) ?? {}; } catch { rec = {}; }
+  if (rec.hub_request?.assignment && !statement.workspace && !rec.workspace && !rec.workspace_result)
+    walk.assignedSingle = true;
+  if (!matchesHubApproval(rec, statement) || (statement.goal_context?.hub_plan_sha256 &&
+      (repeatedName(saved) !== null || !rec.goal || !hubGoalRequest(rec.hub_request, home, rec.goal))))
+    return no("the signed program and its Hub decision differ. Reopen the original approved goal before delivery");
   if (rec.spec_sha256 && statement.goal_sha256 !== rec.spec_sha256) return no("the signed statement names another goal");
+  // Verification can be followed by asynchronous host and approval reads.
+  // Reopen the exact bytes the verifier examined, including each child proof.
+  walk.filesCurrent = () => {
+    try {
+      return readFileSync(file, "utf8") === bytes && readFileSync(record, "utf8") === saved &&
+        statement.steps.every(s => s.proofs.every(p =>
+          sha256(readFileSync(join(dirname(file), p.receipt))) === p.receipt_sha256));
+    } catch { return false; }
+  };
   const roots = new Map<string, string>();
+  let writerBuilds: Phases["builds"] | undefined;
   if (statement.workspace || rec.workspace || rec.workspace_result) {
     try {
       const w = statement.workspace, { workspaceOf } = await import("../plan/orders.ts");
@@ -146,10 +265,99 @@ export async function readProgramBuilds(home: string, a: Pick<Ask, "program" | "
       if (rec.workspace.home !== now.home || !isDeepStrictEqual(rec.workspace.members, Object.fromEntries(now.repos.map((m) => [m.name, m.id]))))
         return no("the saved workspace members differ from the current checkouts");
       if (w.members.length !== roots.size) return no("the signed observation is missing a workspace member");
+      const approval = statement.goal_context?.workspace_approval;
+      const assignment = rec.hub_request?.assignment;
+      const receiver = assignment?.receiver_sha256, writers = assignment?.workspace_sha256;
+      let writerCurrent: (() => string | null) | undefined;
+      if (writers) {
+        const heads_sha256 = workspaceWriterHeadsDigest(writers, approval, w, statement.steps);
+        if (!delegatedWritersMatch(rec) || !heads_sha256 || !assignment || !writerAuthority)
+          return no(writerHold);
+        const pin = Object.freeze({ assignment_sha256: assignment.assignment_sha256, workspace_sha256: writers,
+          heads_sha256, composite_sha256: sha256(bytes) });
+        if (!approval) return no(writerHold);
+        walk.writers = bindWriterAuthority(walk, pin, approval.members, roots, writerAuthority);
+        if (!walk.writers) return no(writerHold);
+        writerCurrent = walk.writers.current;
+      }
+      if (assignment && !writers && (!receiver || !delegatedWorkspaceMatches(rec) ||
+          !receiverCurrent(home, now, receiver, env) || statement.steps.length !== 1 || statement.steps[0]?.name !== "." ||
+          w.members.some(m => m.key !== "." && (m.head !== m.base || m.expanded))))
+        return no("the owner-approved receiver must be unchanged and only the primary repository may have a work order");
+      if (receiver) {
+        // A matching peer checkout is not an active Hub permission. Keep the
+        // grant, primary output and terminal settlement in the same callback
+        // used before each move, readback and restart. No CLI substitute.
+        walk.assignedReceiver = true;
+        const member = approval?.members[0], head = statement.steps[0]?.head;
+        const single_sha256 = member && head && singleWriterDigest({ ...member, head });
+        const hold = "Reopen this completed assignment in the local Hub. Delivery needs the exact signed primary output and current read-only receiver permission.";
+        if (!writerAuthority || !assignment || writers || !member || member.alias !== "." || !single_sha256 ||
+            !statement.expectation_sha256 || !approval || approval.members.length !== 2) return no(hold);
+        const peer = approval.members[1];
+        if (!peer || peer.alias === "." || peer.base_sha !== peer.start_sha) return no(hold);
+        walk.receiverScope = Object.freeze({ assignment_sha256: assignment.assignment_sha256,
+          single_sha256, receiver_sha256: receiver, alias: peer.alias, host: peer.host,
+          repo: peer.repo, base_ref: peer.base_ref, head: peer.start_sha });
+        const pin = Object.freeze({ assignment_sha256: assignment.assignment_sha256, scope_kind: "paired_receiver" as const,
+          single_sha256, receiver_sha256: receiver, composite_sha256: sha256(bytes) });
+        walk.writers = bindWriterAuthority(walk, pin, [member], roots, writerAuthority);
+        if (!walk.writers) return no(hold);
+        writerCurrent = walk.writers.current;
+      }
+      if (statement.goal_context?.hub_plan_sha256 && (!approval ||
+          approval.revision !== w.revision || approval.members.length !== roots.size ||
+          !workspaceHeadLineage(rec as ProgramRecord)))
+        return no("the Hub decision does not cover this entire workspace");
+      const approved = new Map(approval?.members.map(member => [member.alias, member]));
+      const transitions = new Map(approval?.transitions?.map(t => [t.member, t]));
+      if (approval && (approved.size !== roots.size || new Set(w.members.map(m => m.key)).size !== roots.size))
+        return no("each approved repository needs exactly one signed workspace result");
+      if (approval && (transitions.size !== (approval.transitions?.length ?? 0) ||
+          transitions.size !== w.members.filter(m => !!m.expanded).length ||
+          transitions.size !== statement.steps.filter(s => contractOf(s.name) !== null).length))
+        return no("the compatibility steps differ from those the owner reviewed");
+      if (approval) {
+        // A chain of matching strings can still name a commit that never
+        // belonged to this checkout. Resolve every recorded advance here.
+        for (const edge of rec.workspace_advances ?? []) {
+          const dir = roots.get(contractOf(edge.alias) ?? edge.alias);
+          if (!dir || edge.before === edge.after || (edge.before !== null &&
+              safeGitSpawn(dir, ["merge-base", "--is-ancestor", edge.before, edge.after]).status !== 0))
+            return no("a recorded workspace advance does not belong to the approved branch history");
+        }
+      }
       for (const m of w.members) {
         const id = m.key === "." ? now.home : now.repos.find((r) => r.name === m.key)?.id;
         const dir = roots.get(m.key);
         if (m.id !== id || !dir) return no("the signed workspace member names differ from the checkout");
+        if (approval) {
+          const pin = approved.get(m.key);
+          // Execution may advance the reviewed head, including a compatibility
+          // expansion. It must preserve that head in the same repository.
+          if (!pin || rec.workspace_heads?.[m.key] !== (m.expanded ?? m.head) ||
+              pin.repo !== m.id.toLowerCase() || pin.host !== ghHost(env) || pin.base_sha !== m.base ||
+              approvedSlugOnHost(readOriginUrl(dir), env) !== pin.repo ||
+              safeGitSpawn(dir, ["check-ref-format", pin.base_ref]).status !== 0 ||
+              safeGitSpawn(dir, ["merge-base", "--is-ancestor", pin.start_sha, m.expanded ?? m.head]).status !== 0 ||
+              (m.head === m.base && pin.start_sha !== m.head))
+            return no("the signed builds do not descend from the approved repositories and starting commits");
+          const transition = transitions.get(m.key);
+          if (transition || m.expanded) {
+            const initial = position.get(m.key), later = position.get(contractStep(m.key));
+            if (!transition || !m.expanded || transition.alias !== contractStep(m.key) ||
+                rec.workspace_heads?.[transition.alias] !== m.head ||
+                initial === undefined || later === undefined || initial >= later ||
+                transition.base_ref !== "refs/heads/" + statement.steps[initial]!.branch ||
+                transition.base_ref !== "refs/heads/" + statement.steps[later]!.base ||
+                statement.steps[initial]!.head !== m.expanded || statement.steps[later]!.head !== m.head ||
+                (transition.base_sha !== null && transition.base_sha !== pin.start_sha) ||
+                (transition.start_sha !== null && (!transition.base_sha ||
+                 safeGitSpawn(dir, ["merge-base", "--is-ancestor", transition.start_sha, m.head]).status !== 0)) ||
+                safeGitSpawn(dir, ["merge-base", "--is-ancestor", m.expanded, m.head]).status !== 0)
+              return no("a compatibility change lacks its approved predecessor or starting commit");
+          }
+        }
       }
       // The signature covers each receipt. Its commit must actually have landed in the corresponding repository and branch.
       const parts = new Map((rec.waves ?? []).flatMap((wave) => Object.entries(wave.parts)));
@@ -157,6 +365,8 @@ export async function readProgramBuilds(home: string, a: Pick<Ask, "program" | "
       const refs = statement.steps.map((s) => {
         const name = contractOf(s.name) ?? s.name, m = w.members.find((item) => item.key === name)!, dir = roots.get(name)!;
         const r = s.name === "." ? rec : rec.repos?.[s.name], base = name === s.name ? m.base : m.expanded;
+        if (approval && s.branch !== "loki/prog-" + a.program + (name === s.name ? "" : "-contract")) return null;
+        if (approval && name === s.name && approved.get(name)?.base_ref !== "refs/heads/" + s.base) return null;
         if (!r || !base || !s.branch || !s.base || r.branch !== s.branch || r.base_branch !== s.base || r.label_on?.tree !== s.head || r.label_on.base !== base ||
             (s.name !== "." && realpathSync(resolve(home, rec.repos![s.name]!.path)) !== dir) ||
             safeGitSpawn(dir, ["merge-base", "--is-ancestor", base, s.head]).status !== 0) return null;
@@ -169,7 +379,7 @@ export async function readProgramBuilds(home: string, a: Pick<Ask, "program" | "
               !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(own.head_sha) || !partLanded(dir, own.head_sha, s.head)) return null;
           // The program integrates a worker with a merge commit. The sealed worker
           // must be an ancestor (above), and its entire tested tree must survive.
-          if (w.compatibility && own.run_id && own.receipt_sha256 && /^[a-f0-9]{64}$/.test(own.receipt_sha256) && own.tree &&
+          if ((w.compatibility || writers || receiver) && own.run_id && own.receipt_sha256 && /^[a-f0-9]{64}$/.test(own.receipt_sha256) && own.tree &&
               own.tree === safeGit(dir, ["rev-parse", own.head_sha + "^{tree}"]).trim() &&
               own.tree === safeGit(dir, ["rev-parse", s.head + "^{tree}"]).trim())
             builds.set(s.name, { commit: s.head, run: own.run_id, receipt_sha256: own.receipt_sha256 });
@@ -177,16 +387,36 @@ export async function readProgramBuilds(home: string, a: Pick<Ask, "program" | "
         return { dir, base, s };
       });
       if (refs.includes(null)) return no("a workspace branch, base, checkout, proof or labelled commit differs from its signed step");
+      if (walk.writers?.protected) {
+        if (builds.size !== statement.steps.length)
+          return no("Each protected writer archive needs the original worker receipt for its exact tree.");
+        writerBuilds = builds;
+      }
       const current = (): string | null => {
         try {
           if (readFileSync(file, "utf8") !== bytes || readFileSync(record, "utf8") !== saved || workspaceOf(home, env, w.name)?.revision !== w.revision)
             return "the verified workspace, statement or configuration changed";
+          const authorityHold = writerCurrent?.();
+          if (authorityHold) return authorityHold;
+          if (receiver && !receiverCurrent(home, now, receiver, env)) return "the approved read-only receiver changed";
+          for (const [name, pin] of approved) {
+            const dir = roots.get(name)!;
+            if (pin.host !== ghHost(env) || approvedSlugOnHost(readOriginUrl(dir), env) !== pin.repo)
+              return "a repository no longer matches the owner-approved destination";
+            if (!position.has(name) && (safeGit(dir, ["symbolic-ref", "-q", "HEAD"]).trim() !== pin.base_ref ||
+                commitOf(dir, "HEAD") !== pin.base_sha)) return "an unchanged repository moved off the approved base";
+            if (name !== "." && !rec.repos?.[name] &&
+                safeGitSpawn(dir, ["show-ref", "--quiet", "--verify", "refs/heads/loki/prog-" + a.program]).status !== 1)
+              return "the program branch on an untouched repository is no longer confirmed absent";
+          }
           for (const m of w.members) if (m.head === m.base && commitOf(roots.get(m.key)!, "HEAD") !== m.head)
             return `${m.id}: an unchanged service moved since the workspace was checked`;
           for (const ref of refs) {
             const { dir, base, s } = ref!;
             const tip = (name: string) => safeGit(dir, ["show-ref", "--verify", "--hash", "refs/heads/" + name]).trim();
-            if (tip(s.branch) !== s.head || !sameBase(dir, tip(s.base!), base, s.head)) return `${s.name}: the workspace branch or base moved since verification`;
+            const liveBase = tip(s.base!);
+            if (tip(s.branch) !== s.head || (writers || receiver ? liveBase !== base : !sameBase(dir, liveBase, base, s.head)))
+              return `${s.name}: the workspace branch or base moved since verification`;
             for (const p of s.proofs) if (createHash("sha256").update(readFileSync(join(dirname(file), p.receipt))).digest("hex") !== p.receipt_sha256)
               return `${s.name}: a workspace proof changed since verification`;
           }
@@ -202,7 +432,7 @@ export async function readProgramBuilds(home: string, a: Pick<Ask, "program" | "
         walk.currentButHeld = true;
         return no("workspace delivery needs a VERIFIED goal and joint checks: " + (issue || "rerun the goal with the current verification rules"));
       }
-      const workspace: NonNullable<Walk["workspace"]> = { digest: v.receiptSha256, hold: current };
+      const workspace: NonNullable<Walk["workspace"]> = { roots, digest: v.receiptSha256, hold: current };
       if (w.compatibility) {
         const path = compatibilityPath(w.members, w.compatibility.order);
         if (!path) return no("the signed deployment sequence could not be confirmed");
@@ -219,19 +449,80 @@ export async function readProgramBuilds(home: string, a: Pick<Ask, "program" | "
       walk.workspace = workspace;
     } catch { return no("the workspace checkouts could not be confirmed"); }
   }
+  if (walk.assignedSingle) {
+    const assignment = rec.hub_request!.assignment!, step = statement.steps[0], base = rec.label_on?.base;
+    if (!writerAuthority || assignment.receiver_sha256 || assignment.workspace_sha256 ||
+        !statement.expectation_sha256 || v.programOutcome !== "VERIFIED" || statement.verdict !== "VERIFIED" || programHolds(statement).length ||
+        statement.steps.length !== 1 || step?.name !== "." || step.label !== "VERIFIED" ||
+        !step.base || !step.origin || !base || Object.keys(rec.repos ?? {}).length ||
+        statement.goal_context?.workspace_approval || rec.workspace_approval ||
+        step.branch !== `loki/prog-${a.program}` || step.branch !== rec.branch || step.base !== rec.base_branch ||
+        step.head !== rec.label_on?.tree) return no(writerHold);
+    const host = ghHost(env);
+    if (!host) return no(writerHold);
+    const member = { alias: ".", host, repo: step.origin, base_ref: "refs/heads/" + step.base,
+      base_sha: base, start_sha: base, head: step.head };
+    const single_sha256 = singleWriterDigest(member);
+    if (!single_sha256) return no(writerHold);
+    try {
+      const dir = realpathSync(home);
+      const refsCurrent = () => {
+        try {
+          const tip = (ref: string) => safeGit(dir, ["--no-replace-objects", "rev-parse", "--verify", ref]).trim();
+          return realpathSync(home) === dir && ghHost(env) === member.host &&
+            approvedSlugOnHost(readOriginUrl(dir), env) === member.repo &&
+            tip(member.base_ref) === base && tip("refs/heads/" + step.branch) === step.head &&
+            safeGitSpawn(dir, ["--no-replace-objects", "merge-base", "--is-ancestor", base, step.head]).status === 0;
+        } catch { return false; }
+      };
+      if (!refsCurrent()) return no("The single repository's exact approved origin, base or built branch changed.");
+      roots.set(".", dir);
+      const pin = Object.freeze({ assignment_sha256: assignment.assignment_sha256, scope_kind: "single_repository" as const,
+        single_sha256, composite_sha256: sha256(bytes) });
+      const bound = bindWriterAuthority(walk, pin, [member], roots, writerAuthority);
+      if (!bound) return no(writerHold);
+      const filesCurrent = walk.filesCurrent;
+      walk.writers = { ...bound, current: () => bound.current() ??
+        (refsCurrent() && filesCurrent?.() ? null : "The single repository's verified refs or receipts changed.") };
+      const parts = new Map((rec.waves ?? []).flatMap(wave => Object.entries(wave.parts)));
+      const tree = (head: string) => safeGit(dir, ["--no-replace-objects", "rev-parse", "--verify", head + "^{tree}"]).trim();
+      const built = tree(step.head);
+      const builds: NonNullable<Place["expectedBuild"]>[] = [];
+      for (const proof of step.proofs) {
+        const child = JSON.parse(readFileSync(join(dirname(file), proof.receipt), "utf8"));
+        const part = parts.get(proof.part);
+        if (part?.state !== "done" || (part.repo ?? ".") !== "." || part.result?.verdict !== "VERIFIED" ||
+            child.run_id !== part.run_id || !child.run_id || part.result.head_sha !== child.head_sha ||
+            !/^[a-f0-9]{40}$/.test(child.head_sha) || !partLanded(dir, child.head_sha, step.head))
+          return no("The single repository's signed child does not match the approved work and integrated head.");
+        if (digestField(child.receipt_sha256) && built && child.tree === built && tree(child.head_sha) === built)
+          builds.push({ commit: step.head, run: child.run_id, receipt_sha256: child.receipt_sha256 });
+      }
+      if (builds.length !== 1)
+        return no("The protected single repository requires one original verified worker receipt for the exact deployable tree.");
+      writerBuilds = new Map([[".", builds[0]!]]);
+      const hold = walk.writers.current();
+      if (hold) return no(hold);
+    } catch { return no("The single repository's original verified build could not be confirmed."); }
+  }
   for (const s of statement.steps) {
     if (walk.dirs.has(s.name)) return no("the statement contains a duplicate repository step");
     const dir = folderOf(home, rec, s.name);
     if (!dir || !existsSync(dir)) { walk.refused.push(`${words(s)}: its checkout is not known here`); continue; }
     if (roots.size && roots.get(contractOf(s.name) ?? s.name) !== realpathSync(dir)) return no(`${words(s)}: the checkout differs from its workspace member`);
     walk.dirs.set(s.name, dir);
-    const part = (rec.waves ?? []).map((w) => w.parts?.[s.proofs.at(-1)?.part ?? ""]).find((x) => x?.run_id);
-    if (!review && part?.run_id) {
+    const part = (rec.waves ?? []).map((w) => w.parts?.[s.proofs.at(-1)?.part ?? ""]).findLast((x) => x?.run_id);
+    if (part?.run_id && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(part.run_id) && !part.run_id.includes("..")) {
       walk.runs.set(s.name, part.run_id);
-      const at = part.result?.receipt ? dirname(resolve(home, part.result.receipt)) : join(home, ".loki", "runs", part.run_id);
-      walk.trace ??= traceIdOfLog(readEvents(join(at, "events.jsonl")));
+      if (!review) {
+        const at = part.result?.receipt ? dirname(resolve(home, part.result.receipt)) : join(home, ".loki", "runs", part.run_id);
+        walk.trace ??= traceIdOfLog(readEvents(join(at, "events.jsonl")));
+      }
     }
-    walk.places.set(s.name, programPlace(dir, env, walk));
+    const writerArchive = walk.writers?.protected?.state === "merged" ? walk.writers.protected.byStep.get(s.name) : undefined;
+    const expectedBuild = writerBuilds?.get(s.name);
+    walk.places.set(s.name, { ...programPlace(dir, env, walk), ...(writerArchive ? { writerArchive } : {}),
+      ...(expectedBuild ? { expectedBuild } : {}) });
   }
   return walk;
 }
@@ -277,7 +568,7 @@ export async function verifyMergedRehearsal(home: string, ask: Pick<Ask, "progra
   return result;
 }
 
-type LocalMonitor = LocalHost & { monitor: string; current(): boolean };
+type LocalMonitor = LocalHost & { monitor: string; current(): boolean; review?: Review };
 async function mergedEvidence(home: string, ask: Pick<Ask, "program" | "composite_sha256" | "target">, local: LocalChecks | LocalMonitor, env: NodeJS.ProcessEnv) {
   const { verifyWorkspace } = await import("../plan/integrate.ts"), { workspaceOf } = await import("../plan/orders.ts");
   const { signDeployRecord } = await import("../util/receipt_signer.ts");
@@ -285,7 +576,7 @@ async function mergedEvidence(home: string, ask: Pick<Ask, "program" | "composit
   const a = { ...ask }, digest = a.composite_sha256;
   if (!digest || env["LOKI_TRACE_ENDPOINT"] || env["LOKI_OTEL_ENDPOINT"]) return no("A pinned workspace and offline checks are required.");
   env = { ...env, LOKI_CONTROL: "0", LOKI_JUDGE: "off" };
-  const walk = await readProgramBuilds(home, a, env);
+  const walk = await readProgramBuilds(home, a, env, "monitor" in local ? local.review : undefined);
   if (walk.refused.length || !walk.workspace) return no(walk.refused[0] || "No signed workspace.");
   const source = walk.statement, w = source.workspace!, ws = workspaceOf(home, env, w.name);
   if (walk.phases) return no("A phased release needs a fresh verified head and a separate merge decision for retirement.");
@@ -319,12 +610,13 @@ async function mergedEvidence(home: string, ask: Pick<Ask, "program" | "composit
     try {
       return !original() && (!("monitor" in local) || local.current()) && local.snapshot() === snapshot && steps.every((s, i) => {
         const dir = walk.dirs.get(s.name)!;
-        return commitOf(dir, "refs/heads/" + s.base) === s.head && rehearsalTarget(placeOf(dir, env), a.target) === targets[i];
+        return commitOf(dir, "refs/heads/" + s.base) === s.head && rehearsalTarget(programPlace(dir, env, walk), a.target) === targets[i];
       });
     } catch { return false; }
   };
   if (!fresh()) return no("The merged revisions, host or targets changed.");
-  const root = ensureSub(shipRecordDir(home, env), "merged-rehearsal"), built = new Map<string, { sha256: string; command: string; output_sha256: string }>();
+  const root = walk.review ? join(programRecord(home, env, walk), "merged-rehearsal") : ensureSub(shipRecordDir(home, env), "merged-rehearsal");
+  const built = new Map<string, { sha256: string; command: string; output_sha256: string }>();
   const literal = (id: string, ext: string) => {
     if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("Invalid digest");
     const path = join(root, id + ext);
@@ -448,6 +740,121 @@ async function mergedEvidence(home: string, ask: Pick<Ask, "program" | "composit
 }
 
 
+/** What the merge of one workspace pull request reads from the machine and the code host. */
+export interface MergeReads {
+  host(dir: string): { origin: string; adapter: SourceControlAdapter };
+  /** The freshly fetched tip of the base branch, null when it cannot be read. */
+  baseTip(dir: string, branch: string): string | null;
+}
+interface RecordedPull { home: string; program: string; rec: Partial<ProgramRecord> }
+
+const pullNumberOf = (url: string | undefined): string | null => /\/(\d+)\/?$/.exec(url ?? "")?.[1] ?? null;
+const commitIn = (dir: string, ref: string): string | null => {
+  const r = safeGitSpawn(dir, ["rev-parse", "--verify", "-q", ref + "^{commit}"]);
+  return r.status === 0 ? String(r.stdout).trim() : null;
+};
+
+/** The path of the local bare repository this checkout's origin resolves to, else null. A code host's origin is a URL, never a path. */
+function bareOrigin(repoDir: string): string | null {
+  const got = safeGitSpawn(repoDir, ["remote", "get-url", "origin"]);
+  const url = got.status === 0 ? String(got.stdout).trim() : "";
+  return isAbsolute(url) ? url : null;
+}
+
+/** Every program record on this machine that names this pull request of this repository. */
+function recordedPulls(repoDir: string, change: string, head: string, env: NodeJS.ProcessEnv): RecordedPull[] {
+  const here = repoId(repoDir).key, bare = bareOrigin(repoDir), found = new Map<string, RecordedPull>();
+  for (const home of new Set([repoDir, ...registeredCheckouts(env)].map(d => { try { return realpathSync(d); } catch { return d; } }))) {
+    const folder = join(home, ".loki", "milestones");
+    let names: string[] = [];
+    try { names = readdirSync(folder).filter(n => /^[a-f0-9]{16}\.json$/.test(n)); } catch { continue; }
+    for (const name of names) {
+      try {
+        const rec = JSON.parse(readFileSync(join(folder, name), "utf8")) as Partial<ProgramRecord>;
+        const places = [{ dir: home, branch: rec.branch, publish: rec.publish },
+          ...Object.values(rec.repos ?? {}).map(r => ({ dir: r.path, branch: r.branch, publish: r.publish }))];
+        for (const at of places) {
+          const number = pullNumberOf(at.publish?.url);
+          if (number !== null ? number !== change : !at.branch || commitIn(at.dir, "refs/heads/" + at.branch) !== head) continue;
+          // the same name, or the very same local bare repository: a clone of it can carry another name than the checkout the record lists
+          if ((parseRemote(at.publish?.origin ?? "")?.key ?? repoId(at.dir).key) !== here && !(bare && at.publish?.origin === bare)) continue;
+          found.set(home + "\0" + name, { home, program: name.slice(0, -5), rec });
+        }
+      } catch { /* a record that cannot be read names nothing; the branch check below still holds a program branch */ }
+    }
+  }
+  return [...found.values()];
+}
+
+/** Whether this pull request may be asked to merge now. A pull request of no workspace goal is not affected (member false).
+ *  For a workspace member every reading must be there and unmoved: the signed statement, each earlier pull request merged as
+ *  signed, this one and each later one exactly as verified. It only refuses: the caller's own approvals and rules still apply. */
+export async function workspaceMergeHold(repoDir: string, change: string, head: string, env: NodeJS.ProcessEnv,
+    reads: MergeReads): Promise<{ member: boolean; hold: string | null }> {
+  let member = false;
+  const held = (why: string) => ({ member: true, hold: `This pull request merges only in the signed order of its workspace goal: ${why}` });
+  try {
+    const found = recordedPulls(repoDir, change, head, env), workspace = found.filter(f => f.rec.workspace);
+    if (!workspace.length) {
+      if (found.length) return { member: false, hold: null };
+      const refs = safeGitSpawn(repoDir, ["for-each-ref", "--points-at", head, "--format=%(refname)", "refs/heads/loki", "refs/remotes/origin/loki"]);
+      return refs.status === 0 && /\/loki\/prog-/.test(String(refs.stdout))
+        ? held("its branch belongs to a program that is not recorded on this computer, so the order is unknown.")
+        : { member: false, hold: null };
+    }
+    member = true;
+    if (workspace.length !== 1) return held("more than one program record names it.");
+    const { home, program, rec } = workspace[0]!;
+    const walk = await readProgramBuilds(home, { program }, env);
+    if (walk.refused.length || !walk.workspace || walk.phases) return held(walk.refused[0] ?? "a phased release cannot merge in one pass.");
+    const s = walk.statement, w = s.workspace!;
+    if (s.verdict !== "VERIFIED" || w.goal_verdict !== "VERIFIED" || w.pull_requests !== true) return held("the signed goal does not authorize these pull requests.");
+    if (s.steps.length > 1 && (!w.compatibility || w.compatibility.order.length !== s.steps.length ||
+        s.steps.some((step, i) => step.name !== w.compatibility!.order[i]))) return held("the intermediate versions were not checked in this order.");
+    if (!s.steps.every(step => w.members.some(m => m.key === step.name && w.proof?.essential.includes(m.id)))) return held("the joint assertion does not cover every changed service.");
+    const stale = walk.workspace.hold();
+    if (stale) return held(stale);
+    const here = repoId(repoDir).key;
+    const pulls = s.steps.map(step => {
+      const dir = walk.dirs.get(step.name), place = step.name === HOME_REPO ? rec.publish : rec.repos?.[step.name]?.publish;
+      return { step, dir, number: pullNumberOf(place?.url) };
+    });
+    const bare = bareOrigin(repoDir);
+    const at = pulls.findIndex(p => p.number === change && !!p.dir && (repoId(p.dir).key === here || (!!bare && readOriginUrl(p.dir) === bare)));
+    if (at < 0) return held("it is not one of the signed steps.");
+    for (const [i, { step, dir, number }] of pulls.entries()) {
+      const was = w.members.find(m => m.key === step.name);
+      if (!dir || !number || !was || !step.base || was.expanded || was.head !== step.head) return held(`${words(step)} has no confirmed pull request.`);
+      const { origin, adapter } = reads.host(dir);
+      const seen = await adapter.mergeState({ repoDir: dir, pinnedOrigin: origin, env, change: number });
+      if (!seen.ok) return held(`${words(step)} could not be read from its code host.`);
+      const v = seen.value, tip = reads.baseTip(dir, step.base);
+      if (v.head !== step.head || v.base !== step.base || tip === null) return held(`the commit or target branch of ${words(step)} moved or could not be read.`);
+      if (i < at) {
+        const merge = v.merge_commit;
+        if (v.state !== "merged") return held(`${words(step)} merges first.`);
+        if (!merge || tip !== merge || commitIn(dir, merge + "^1") !== was.base ||
+            safeGit(dir, ["rev-parse", merge + "^{tree}"]).trim() !== safeGit(dir, ["rev-parse", step.head + "^{tree}"]).trim())
+          return held(`the merge of ${words(step)} or its target differs from what was verified.`);
+        continue;
+      }
+      if (v.state !== "open" || v.draft !== false || v.fork !== false || tip !== was.base) return held(`${words(step)} or its target moved since verification.`);
+      if (i > at && v.armed !== false) return held(`${words(step)} comes later and is already asked to merge, or that is unknown.`);
+      if (i === at && step.head !== head) return held("the commit of this request is not the signed one.");
+      if (i === at) {
+        const rules = await adapter.branchRules({ repoDir: dir, pinnedOrigin: origin, env, branch: step.base });
+        if (!rules.ok || !rules.value.strict_statuses?.length)
+          return held("its target branch must require an up to date head, so that a later move of the branch stops the merge.");
+      }
+    }
+    const moved = walk.workspace.hold();
+    return moved ? held(moved) : { member: true, hold: null };
+  } catch {
+    return member ? held("a reading it needs is unavailable.")
+      : { member: false, hold: "Whether this pull request belongs to a workspace goal could not be read, so nothing was armed." };
+  }
+}
+
 const stepMove = (s: ProgramStep, walk: Walk, end: ProgramStepMove["end"], r: { id?: string | null; say?: string[] } = {}): ProgramStepMove =>
   ({ step: s.name, repo_dir: walk.dirs.get(s.name) ?? "", commit: s.head, ship_id: r.id ?? null, end, say: r.say ?? [] });
 
@@ -457,12 +864,24 @@ function result(a: Ask, walk: Walk, parts: Partial<ProgramMove> & { ok: boolean 
 
 /** The folder of a step read again, as the move finds it, with what the move belongs to: this goal, the run that built the step, and the trace of the goal. */
 const placeIn = (s: ProgramStep, a: Ask, walk: Walk, env: NodeJS.ProcessEnv): Place =>
-  walk.review ? programPlace(walk.dirs.get(s.name)!, env, walk) :
-  ({ ...placeOf(walk.dirs.get(s.name)!, env), ...(walk.merged ? { merged: walk.places.get(s.name)!.merged! } : {}), act: { goal: a.program, work: `program-${a.program}`, ...(walk.runs.has(s.name) ? { run: walk.runs.get(s.name)! } : {}), trace_id: actOfProgram(a, walk, env).trace_id } });
+  walk.review ? { ...programPlace(walk.dirs.get(s.name)!, env, walk), ...buildBinding(s, walk) } :
+  ({ ...placeOf(walk.dirs.get(s.name)!, env), ...buildBinding(s, walk), act: { goal: a.program, work: `program-${a.program}`, ...(walk.runs.has(s.name) ? { run: walk.runs.get(s.name)! } : {}), trace_id: actOfProgram(a, walk, env).trace_id } });
+function buildBinding(s: ProgramStep, walk: Walk): Pick<Place,"writerArchive" | "merged" | "expectedBuild"> {
+  const place = walk.places.get(s.name);
+  return { ...(walk.merged ? { merged: place!.merged! } : {}), ...(place?.writerArchive ? { writerArchive: place.writerArchive } : {}),
+    ...(place?.expectedBuild ? { expectedBuild: place.expectedBuild } : {}) };
+}
 const actOfProgram = (a: Ask, walk: Walk, env: NodeJS.ProcessEnv): ReturnType<typeof actOf> => actOf([], null, env, { goal: a.program, work: `program-${a.program}`, run: `prog-${a.program}`, trace_id: walk.trace });
 
+function writerProtectedMembers(walk: Walk) {
+  return walk.writers?.protected && programSteps(walk).map(s => {
+    const archive = walk.writers!.protected!.byStep.get(s.name);
+    return archive ? { step: s.name, tree: archive.tree, archive_sha256: archive.archive_sha256 } : null;
+  });
+}
+
 interface MonitorRecovery { id: string; current: (lines: ReadLine[]) => boolean }
-interface ParentMove { id: string; owned: () => boolean }
+interface ParentMove { id: string; owned: () => boolean; receiverGuard?: () => boolean }
 /** The one move of the program in the ship record of the home repository: written before the first step, again after each one, and when it ended, so a move that is
  *  cut off leaves how far it got. busy: another move of the same place is running, and nothing was written. */
 function begin(home: string, a: Ask, walk: Walk, order: string[], reverse: boolean, env: NodeJS.ProcessEnv, monitor?: MonitorRecovery): { busy: string } | (ParentMove & { busy: null; write: (m: ProgramMove, going: boolean) => ProgramMove | null; done: (m: ProgramMove) => Promise<ProgramMove> }) {
@@ -471,6 +890,7 @@ function begin(home: string, a: Ask, walk: Walk, order: string[], reverse: boole
   // The coordinator can be a third repository. Each child must still belong to the exact
   // sequence this attempt wrote, even when another attempt of this release was interrupted.
   const written: ReadLine[] = [];
+  let receivers: InstalledMember[] | undefined;
   const owned = () => {
     if (!walk.rehearsal) return true;
     const lines = moveJournal(p.recordDir, a.target, true);
@@ -480,29 +900,65 @@ function begin(home: string, a: Ask, walk: Walk, order: string[], reverse: boole
   const write = (m: ProgramMove, going: boolean): ProgramMove | null => {
     if (written.length && !owned()) return { ...m, ok: false, move_id: id, refused: [...m.refused, REHEARSAL_CHANGED] };
     const saved = appendShip(p.recordDir, { id, kind: "program", at: p.now().toISOString(), target: a.target, environment: a.environment, commit: null, by: a.by,
-      data: { program: a.program, ...(walk.merged ? { release_sha256: walk.merged.release } : {}), composite_sha256: walk.digest, ...(walk.checkouts ? { checkouts_sha256: walk.checkouts } : {}), ...(walk.phases?.maxAge ? { observations: walk.phases.observations ?? [] } : {}), ...(monitor ? { monitor: monitor.id } : {}), ...(m.phase_health ? { phase_health: m.phase_health.slice() } : {}), order: m.order, moved: m.moved.map(row), rolled_back: m.rolled_back.map(row), reverse, rehearsal: m.rehearsal, ok: m.ok, waits: m.waits, ...(going ? { end: "started", pid: process.pid } : {}), ...actOfProgram(a, walk, env) } });
+      data: { program: a.program,
+        ...(receivers ? { receiver_pins: receivers } : {}),
+        ...(walk.receiverScope ? { writer_receiver_scope: walk.receiverScope } : {}),
+        ...(walk.writers ? { writer_terminal_sha256: walk.writers.receipt_sha256 } : {}),
+        ...(walk.writers?.protected ? { writer_protected_sha256: walk.writers.protected.receipt_sha256,
+          writer_review_sha256: writerReview(walk, a.environment),
+          writer_protected_members: writerProtectedMembers(walk) } : {}),
+        ...(!reverse && walk.outcomeGate ? { outcome_gate: walk.outcomeGate } : {}),
+        ...(!reverse && walk.predecessor ? { outcome_predecessor: walk.predecessor } : {}),
+        ...(walk.statement.expectation_sha256 ? { expectation_sha256: walk.statement.expectation_sha256, goal_sha256: walk.statement.goal_sha256 } : {}),
+        ...(walk.merged ? { release_sha256: walk.merged.release } : {}), composite_sha256: walk.digest, ...(walk.checkouts ? { checkouts_sha256: walk.checkouts } : {}), ...(walk.phases?.maxAge ? { observations: walk.phases.observations ?? [] } : {}), ...(monitor ? { monitor: monitor.id } : {}), ...(m.phase_health ? { phase_health: m.phase_health.slice() } : {}), order: m.order, moved: m.moved.map(row), rolled_back: m.rolled_back.map(row), reverse, rehearsal: m.rehearsal, ok: m.ok, waits: m.waits, ...(going ? { end: "started", pid: process.pid } : {}), ...actOfProgram(a, walk, env) } });
     if (walk.rehearsal) written.push({ ...saved, trusted: true });
     return null;
   };
   const other = withGate(`${shipFile(p.recordDir)}.gate`, () => {
+    const writerHold = walk.writers && (walk.workspace?.hold() ?? writerModeHold(a, walk, env));
+    if (writerHold) return writerHold;
     const latest = moveJournal(p.recordDir, a.target, walk.rehearsal);
     if (!latest || (monitor && !monitor.current(latest))) return REHEARSAL_CHANGED;
     const changed = checkoutHold(latest, a, walk);
     if (changed) return changed;
     const now = running(latest, a.target, a.environment);
     if (now) return busyReason(now);
+    // Reserve the unchanged installations before any provider write. A later
+    // read of the same revision cannot establish which deployment we reviewed.
+    try {
+      receivers = receiverPins(a, walk, env);
+      if (reverse && receivers && !isDeepStrictEqual(
+          runsOf(home, a, walk, env).at(-1)?.data["receiver_pins"], receivers)) return REHEARSAL_CHANGED;
+    } catch { return REHEARSAL_CHANGED; }
     // Another coordinator could have finished between the preflight and this lock.
     if (!reverse && walk.merged && walk.merged.steps.some((s) => !current(s, a, walk, env, new Map()))) return REHEARSAL_CHANGED;
     if (!reverse && walk.phases?.observations && !isDeepStrictEqual(walk.phases.observations, observations(home, a, walk, env)))
       return "The application observation changed before the move. Review the current boundary again.";
+    if (!reverse && walk.observedAgreement) {
+      try {
+        if (!isDeepStrictEqual(walk.predecessor, priorMiss(home, a, walk, env, walk.observedAgreement))) return changedOutcome;
+        // Used up before anything is written or deployed, whether or not the deployment then succeeds.
+        const permit = walk.predecessor?.recovery_sha256;
+        if (permit && walk.recovery?.(recoveryPin(a, walk, walk.statement.expectation_sha256!, walk.predecessor!), "spend") !== permit)
+          return "The approval for this build was used or withdrawn.";
+      } catch { return changedOutcome; }
+    }
     write(result(a, walk, { ok: false, order }), true);
     return null;
   });
   if (other) return { busy: other };
-  return { busy: null, id, owned, write, done: async (m) => {
+  const receiverGuard = receivers ? () => {
+    try { return isDeepStrictEqual(receivers, receiverPins(a, walk, env)); }
+    catch { return false; }
+  } : undefined;
+  return { busy: null, id, owned, write, ...(receiverGuard ? { receiverGuard } : {}), done: async (m) => {
+    if (m.ok && receiverGuard && !receiverGuard())
+      m = { ...m, ok: false, refused: [...m.refused, changedOutcome] };
+    const writerHold = m.ok && walk.writers && (walk.workspace?.hold() ?? writerModeHold(a, walk, env));
+    if (writerHold) m = { ...m, ok: false, refused: [...m.refused, writerHold] };
     const hold = write(m, false);
     if (hold) return hold;
-    await sendShip([p.recordDir], env);
+    if (!walk.writers) await sendShip([p.recordDir], env);
     if (walk.phases?.maxAge) {
       // The infrastructure result is already signed. A subsequent application observation
       // has to identify this new attempt, including failed or reversed moves.
@@ -518,10 +974,58 @@ function begin(home: string, a: Ask, walk: Walk, order: string[], reverse: boole
 /** A contract step changes the same repository as its expansion. */
 const repoOf = (s: ProgramStep): string => { const r = contractOf(s.name) ?? s.name; return r === "home" ? HOME_REPO : r; };
 
+// Preview and staging share bytes but require separate owner decisions.
+function writerReview(walk: Walk, environment: unknown) {
+  return environment === "preview" || environment === "staging"
+    ? walk.writers?.protected?.reviews[environment] : undefined;
+}
+
+function writerModeHold(a: Ask, walk: Walk, env: NodeJS.ProcessEnv, requireMerged = !walk.review): string | null {
+  if (!walk.writers) return null;
+  const currentHold = walk.writers.current();
+  if (currentHold) return currentHold;
+  if (!walk.writers.protected || (requireMerged && (walk.writers.protected.state !== "merged" ||
+      !writerReview(walk, a.environment))) || (!walk.review && a.by !== "owner"))
+    return "The exact private protected writer artifacts could not be confirmed. Reopen the original group through the Hub.";
+  const failure = "Authorized writer groups need the reviewed composite and distinct isolated local rehearsal targets in preview or staging.";
+  if ((!walk.workspace && !walk.assignedSingle) || a.composite_sha256 !== walk.digest || walk.merged || walk.phases || walk.workspace?.sequence ||
+      (a.environment !== "preview" && a.environment !== "staging") ||
+      env.LOKI_TRACE_ENDPOINT || env.LOKI_OTEL_ENDPOINT || env.LOKI_TRACE_FILE ||
+      walk.places.size !== walk.statement.steps.length) return failure;
+  const urls = new Set<string>();
+  try {
+    const distinct = (target: TargetSpec | undefined) => {
+      if (!loopbackRehearsal(target)) return false;
+      for (const environment of target.environments) {
+        const raw = healthUrl(target, target.url![environment]!);
+        if (!raw) return false;
+        const url = new URL(raw);
+        if (url.port === "0" || urls.has(url.href)) return false;
+        urls.add(url.href);
+      }
+      return true;
+    };
+    for (const place of walk.places.values()) {
+      const expected = place.policy.targets.find(t => t.name === a.target);
+      const target = productionPolicy(place.repoDir).targets.find(t => t.name === a.target);
+      if (!loopbackRehearsal(expected) || !target || !distinct(target) ||
+          yesTo(expected).setup !== yesTo(target).setup) return failure;
+    }
+    if (walk.assignedReceiver) {
+      // The peer must answer independently, but must never be a deployment destination.
+      const peer = walk.receiverScope && walk.workspace?.roots.get(walk.receiverScope.alias);
+      if (!peer || !distinct(productionPolicy(peer).targets.find(t => t.name === a.target))) return failure;
+    }
+    return null;
+  } catch { return failure; }
+}
+
 /** Calling a mixed rollout a rehearsal could hide real deployments. Check every step before moving any of them. */
 function checkMode(home: string, a: Ask, walk: Walk, env: NodeJS.ProcessEnv): void {
   const targets = [...walk.places.values()].flatMap((p) => p.policy.targets.filter((t) => t.name === a.target));
   walk.rehearsal = targets.length > 0 && targets.every((t) => t.provider === "rehearsal");
+  const writerHold = writerModeHold(a, walk, env);
+  if (writerHold) { walk.refused.push(writerHold); return; }
   if (!walk.workspace && !walk.refused.length) {
     try {
       walk.checkouts = checkoutDigest(walk);
@@ -578,7 +1082,9 @@ function checkMode(home: string, a: Ask, walk: Walk, env: NodeJS.ProcessEnv): vo
 function heldAt(p: Place, a: Ask) {
   const t = p.policy.targets.find((x) => x.name === a.target);
   const lines = t ? linesFor(p.lines, t) : p.lines;
-  const now = standings(lines).find((x) => x.target === a.target && x.environment === a.environment);
+  const site = standings(lines).find((x) => x.target === a.target && x.environment === a.environment);
+  const now = t?.provider === "gitops" && site?.state === "live" && !controllerObservation(p, t, site)
+    ? { ...site, state: "unknown" as const, healthy: false, verified: false, url: null } : site;
   return { now, matches: !!(t && now && atSetup(lines, t, now)), lines };
 }
 
@@ -588,7 +1094,7 @@ interface Observation {
   outcome_pinned?: true; reports_verified?: true; payment_observed_through?: string;
   environment: Environment; file: string; receiver_file?: string; expected_operations_sha256?: string; source: "operator_report" | "operation_pair"; state: "waiting" | "outstanding" | "observed_clear"; reason: string;
   move_id?: string; boundary_sha256?: string; not_before?: string; max_age_s: number;
-  sha256?: string; generation?: number; observed_at?: string;
+  sha256?: string; generation?: number; observed_at?: string; differing_orders?: string[];
   totals?: Record<"expected" | "settled" | "pending" | "failed" | "duplicate" | "unknown", number>;
 }
 const PAIR_BYTES = 65536, SIGNED_RECEIVER_BYTES = 131072;
@@ -618,18 +1124,58 @@ function operationDigest(expected: Map<string, string | null>, outcomes = false)
   return sha256(ids.map(id => outcomes ? id + " " + expected.get(id) : id).join("\n") + "\n");
 }
 
-/** Derive a fixed cohort from an intake export before either service supplies its report. */
-export function intakeExpectation(file: string) {
+/** An approved intake file, read in full or not at all. */
+function readIntake(file: string): { path: string; version: number; ids: Map<string, string | null> } | undefined {
   try {
     const path = resolve(file);
-    if (realpathSync(path) !== path) return null;
+    if (realpathSync(path) !== path) return;
     const text = new TextDecoder("utf-8", { fatal: true }).decode(privateReport(path, PAIR_BYTES));
     const v = JSON.parse(text);
-    if (repeatedName(text) !== null || (v?.version !== 1 && v?.version !== 2) || v.role !== "intake" || v.complete !== true || Object.keys(v).length !== 4) return null;
+    if (repeatedName(text) !== null || (v?.version !== 1 && v?.version !== 2) || v.role !== "intake" || v.complete !== true || Object.keys(v).length !== 4) return;
     const ids = operationSet(v.operations, v.version === 2);
-    return ids ? { authorized: false, count: ids.size, expected_operations_sha256: operationDigest(ids),
-      ...(v.version === 2 ? { expected_outcomes_sha256: operationDigest(ids, true) } : {}) } : null;
-  } catch { return null; }
+    return ids ? { path, version: v.version, ids } : undefined;
+  } catch { return; }
+}
+
+/** To name differing orders later, only the path of the approved intake is remembered, under its combined digest. No order
+ *  digest is copied, so naming ends when the intake file does, and a path whose file is gone is removed here. */
+const intakeDir = () => join(process.env["HOME"] || homedir(), ".loki", "intake-orders");
+function rememberIntake(path: string, digest: string): void {
+  try {
+    const dir = intakeDir();
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (const name of readdirSync(dir)) {
+      const kept = join(dir, name);
+      if (digestField(name) && !existsSync(readFileSync(kept, "utf8"))) unlinkSync(kept);
+    }
+    writeAtomic(join(dir, digest), path);
+  } catch { /* Naming orders is an aid. The combined digest still decides. */ }
+}
+function keptOrders(digest: string): Map<string, string | null> | undefined {
+  try {
+    const found = readIntake(readFileSync(join(intakeDir(), digest), "utf8"));
+    return found && operationDigest(found.ids, true) === digest ? found.ids : undefined;
+  } catch { return undefined; }
+}
+/** Orders that are missing, extra or carry another result, by the first 12 characters of their operation ID. */
+function differingOrders(agreed: Map<string, string | null>, sent: Map<string, string | null>): string[] {
+  return [...new Set([...agreed.keys(), ...sent.keys()])].filter(id => agreed.get(id) !== sent.get(id)).sort().map(id => id.slice(0, 12));
+}
+function mismatch(digest: string, sent: Map<string, string | null>): { note: string; differing_orders?: string[] } {
+  const agreed = keptOrders(digest);
+  if (!agreed) return { note: " To name the orders, run loki deploy expectations on the approved intake file." };
+  const orders = differingOrders(agreed, sent);
+  return { note: ` Orders that differ: ${orders.slice(0, 16).join(", ")}${orders.length > 16 ? ` and ${orders.length - 16} more` : ""}.`, differing_orders: orders };
+}
+
+/** Derive a fixed cohort from an intake export before either service supplies its report. */
+export function intakeExpectation(file: string) {
+  const found = readIntake(file);
+  if (!found) return null;
+  const { path, version, ids } = found;
+  if (version === 2) rememberIntake(path, operationDigest(ids, true));
+  return { authorized: false, count: ids.size, expected_operations_sha256: operationDigest(ids),
+    ...(version === 2 ? { expected_outcomes_sha256: operationDigest(ids, true) } : {}) };
 }
 
 function matchEffects(expected: Map<string, string | null>, received: unknown, affected?: string[]): Observation["totals"] {
@@ -662,8 +1208,15 @@ function paymentRows(rows: unknown, receiver: boolean) {
   const events = new Set<string>();
   const result = [];
   for (const row of rows) {
-    if (!row || typeof row !== "object" || Array.isArray(row) || Object.keys(row).length !== (receiver ? 5 : 4) ||
-        !digestField(row.id) || !digestField(row.event_id) || events.has(row.event_id) ||
+    if (!row || typeof row !== "object" || Array.isArray(row) || !digestField(row.id)) return;
+    // A signed non-settlement can only hold the order. Do not accept an
+    // event or amount which the null third element would leave unsigned.
+    if (receiver && (row.status === "pending" || row.status === "failed" || row.status === "unknown")) {
+      if (Object.keys(row).length !== 2 || !Object.hasOwn(row, "status") || !Object.hasOwn(row, "id")) return;
+      result.push({ id: row.id, status: row.status });
+      continue;
+    }
+    if (Object.keys(row).length !== (receiver ? 5 : 4) || !digestField(row.event_id) || events.has(row.event_id) ||
         typeof row.currency !== "string" || !/^[A-Z]{3}$/.test(row.currency) ||
         !Number.isSafeInteger(row.amount_minor) || row.amount_minor < 1 || (receiver && row.status !== "settled")) return;
     events.add(row.event_id);
@@ -675,44 +1228,77 @@ function paymentRows(rows: unknown, receiver: boolean) {
 
 /** Observation only. Both target monitors must still describe the active hosted releases at admission. */
 export function hostedPayments(repoDir: string, sender: JourneyMonitor, receiver: JourneyMonitor,
-    intake: { expected_operations_sha256: string; expected_outcomes_sha256: string }, env: NodeJS.ProcessEnv = process.env) {
+    intake: { expected_operations_sha256: string; expected_outcomes_sha256: string }, env: NodeJS.ProcessEnv = process.env,
+    feedbackBinding?: string) {
+  if (feedbackBinding !== undefined && !digestField(feedbackBinding)) return null;
   const a = sender.request, b = receiver.request, keys = { sender: sender.public_key, receiver: receiver.public_key };
   const { expected_operations_sha256: orders, expected_outcomes_sha256: digest } = intake;
-  if (!["preview", "staging"].includes(a.environment) || a.environment !== b.environment || a.rehearsal || b.rehearsal ||
-      a.repo !== sha256(repoId(repoDir).key) || a.repo !== b.repo || a.target === b.target ||
+  // Production is compared and nothing else: no observation is recorded, no finding opened and no recovery written.
+  const readOnly = a.environment === "production";
+  if (a.environment !== b.environment || a.rehearsal || b.rehearsal ||
+      a.repo !== sha256(repoId(repoDir).key) || a.repo !== b.repo || a.target === b.target || a.deploy === b.deploy ||
       keys.sender === keys.receiver || a.boundary_sha256 === b.boundary_sha256 ||
       ![orders, digest, keys.sender, keys.receiver, a.boundary_sha256, b.boundary_sha256].every(digestField) ||
       ![a, b].every(r => Number.isSafeInteger(r.max_age_s) && r.max_age_s > 0 && Number.isFinite(Date.parse(r.not_before)))) return null;
-  const boundary_sha256 = sha256(JSON.stringify(["loki-payments-v3", a.boundary_sha256, b.boundary_sha256, orders, digest]));
+  const boundary_sha256 = sha256(JSON.stringify(feedbackBinding
+    ? ["loki-feedback-payments-v1", feedbackBinding, a.boundary_sha256, b.boundary_sha256, orders, digest]
+    : ["loki-payments-v3", a.boundary_sha256, b.boundary_sha256, orders, digest]));
   const max_age_s = Math.min(a.max_age_s, b.max_age_s);
   const not_before = new Date(Math.max(Date.parse(a.not_before), Date.parse(b.not_before))).toISOString();
   const home = resolve(env.HOME || homedir()), root = recordDir(repoId(repoDir), env);
   const prefix = relative(home, join(root, "journeys", "reports", boundary_sha256));
   const file = prefix + ".sender.json", receiver_file = prefix + ".receiver.json";
   const current = () => sender.current() && receiver.current();
-  return { boundary_sha256, file, receiver_file, not_before, max_age_s, read() {
+  const inspect = (affected?: string[]) => readEffects(home, { environment: a.environment, source: "operation_pair", state: "waiting", reason: "",
+    file, receiver_file, boundary_sha256, not_before, max_age_s, expected_operations_sha256: orders, outcome_pinned: true },
+    [], { digest, keys }, true, affected);
+  /** Why read() answers null for signed reports that disagree with the intake: the orders, or none when that is not the reason. */
+  const differing = (): string[] => inspect().differing_orders ?? [];
+  return { boundary_sha256, file, receiver_file, not_before, max_age_s, differing, read(record = feedbackBinding === undefined, expectedReport?: string) {
+    if (readOnly) record = false;
     const affected: string[] = [];
-    const read = (affected?: string[]) => readEffects(home, { environment: a.environment, source: "operation_pair", state: "waiting", reason: "",
-      file, receiver_file, boundary_sha256, not_before, max_age_s, expected_operations_sha256: orders, outcome_pinned: true },
-      [], { digest, keys }, true, affected);
-    const report = read(affected);
+    const report = inspect(affected);
     const { generation, observed_at, payment_observed_through, sha256: hash, totals, state } = report;
-    if (!report.reports_verified || !generation || !observed_at || !payment_observed_through || !hash || !totals) return null;
+    if (!report.reports_verified || !generation || !observed_at || !payment_observed_through || !hash || !totals ||
+        (feedbackBinding && record && expectedReport !== hash)) return null;
     let team: string | null = null;
     try { team = productionPolicy(repoDir).team; } catch { /* No accountable team configured. */ }
-    const stillCurrent = () => current() && read().sha256 === hash && current();
-    const admitted = admitReport(root, { request: { ...a, boundary_sha256, max_age_s }, current: stillCurrent }, { boundary_sha256, generation, observed_at, payment_observed_through, sha256: hash },
-      true, { state, totals }, paymentFinding(boundary_sha256, team, affected));
-    if (admitted && team && state === "observed_clear") {
+    const journal = readShipJournal(root);
+    if (!journal.complete) return null;
+    const incidentScope = paymentDeployScope(journal.lines, a), receiverScope = paymentDeployScope(journal.lines, b);
+    if (!isDeepStrictEqual(incidentScope, receiverScope) || (incidentScope && (team !== incidentScope.team ||
+        !paymentIncidentOrigin(repoDir, incidentScope.host, incidentScope.repo)))) return null;
+    const scopeCurrent = () => {
+      if (!incidentScope) return true;
+      const journal = readShipJournal(root);
+      return journal.complete && isDeepStrictEqual(paymentDeployScope(journal.lines, a), incidentScope) &&
+        isDeepStrictEqual(paymentDeployScope(journal.lines, b), incidentScope) &&
+        paymentIncidentOrigin(repoDir, incidentScope.host, incidentScope.repo) && productionPolicy(repoDir).team === incidentScope.team;
+    };
+    const stillCurrent = () => current() && scopeCurrent() && inspect().sha256 === hash && current();
+    const payment_expectation = { expected_operations_sha256: orders, expected_outcomes_sha256: digest,
+      sender: a.target, sender_deploy: a.deploy, sender_boundary: a.boundary_sha256,
+      receiver: b.target, receiver_deploy: b.deploy, receiver_boundary: b.boundary_sha256 };
+    const observation = { boundary_sha256, generation, observed_at, payment_observed_through, sha256: hash,
+      ...(!feedbackBinding ? { payment_expectation, ...(state === "observed_clear" ? { payment_clear: true } : {}) } : {}) };
+    const admitted = admitReport(root, { request: { ...a, boundary_sha256, max_age_s }, current: stillCurrent }, observation,
+      record, { state, totals, ...(feedbackBinding ? { boundary_sha256, generation, observed_at, payment_observed_through, sha256: hash } : {}),
+        // Only the receiver may differ, so counts alone would leave the reader no order to reconcile. Never recorded.
+        ...(!feedbackBinding && affected.length ? { outstanding_orders: affected.map(id => id.slice(0, 12)).sort() } : {}) },
+      feedbackBinding ? undefined : paymentFinding(boundary_sha256, team, affected), incidentScope);
+    if (record && !feedbackBinding && admitted && team && state === "observed_clear") {
       // A cleared payment report is not itself a successful customer check. Resolve only the
       // latest failure on this installation after both independently watched services pass.
       withGate(shipFile(root) + ".gate", () => {
         const journal = readShipJournal(root);
         if (!journal.complete || !current() || productionPolicy(repoDir).team !== team || a.repo !== b.repo) return;
-        const history = journal.lines.filter(l => l.kind === "journey" && l.by === null && l.data.boundary_sha256 === boundary_sha256);
+        const lines = paymentJournalLines(journal.lines, boundary_sha256);
+        if (!lines) return;
+        const history = lines.filter(l => l.kind === "journey" && l.by === null && l.data.boundary_sha256 === boundary_sha256 &&
+          isDeepStrictEqual(l.data.incident_scope, incidentScope));
         const last = history.at(-1), failure = history.findLast(l => l.data.payment_failure);
         if (!failure || history.some(l => l.data.act === "payment_recovered" && l.data.failure === failure.id) ||
-            last?.data.act !== "reported" || last.data.sha256 !== hash ||
+            last?.data.act !== "reported" || last.data.sha256 !== hash || last.data.deploy !== a.deploy || failure.data.deploy !== a.deploy ||
             (failure.data.payment_failure as { team: string }).team !== team ||
             !(Date.parse(observed_at) > Date.parse(String(failure.data.payment_observed_through)))) return;
         const checks: string[] = [], watches: string[][] = [];
@@ -724,8 +1310,10 @@ export function hostedPayments(repoDir: string, sender: JourneyMonitor, receiver
           for (const c of site.checks) {
             const watched = journal.lines.findLast(l => l.kind === "journey" && l.by === null && l.data.act === "watched" &&
               l.target === site.target && l.environment === site.environment && l.commit === site.commit && l.data.deploy === site.deploy &&
-              l.data.setup === site.setup && l.data.id === c.id && l.data.confirmation === c.confirmation);
-            if (watched?.data.ok !== true || (watched.data.report as { sha256?: string } | undefined)?.sha256 !== report.pin.sha256) return;
+              l.data.setup === site.setup && l.data.id === c.id && l.data.confirmation === c.confirmation &&
+              isDeepStrictEqual(l.data.incident_scope, incidentScope));
+            if (watched?.data.ok !== true || !isDeepStrictEqual(watched.data.report, report.pin) ||
+                !paymentWatchAdmission(journal.lines, watched, report.pin)) return;
             ids.push(watched.id);
           }
           watches.push(ids);
@@ -733,11 +1321,12 @@ export function hostedPayments(repoDir: string, sender: JourneyMonitor, receiver
         }
         // Recheck both customer files and both signed effects under the same journal gate.
         if (![sender, receiver].every((m, i) => readJourneyReport(repoDir, m, env)?.pin.sha256 === checks[i]) ||
-            !current() || productionPolicy(repoDir).team !== team || read().sha256 !== hash) return;
+            !current() || !scopeCurrent() || productionPolicy(repoDir).team !== team || inspect().sha256 !== hash) return;
         const now = new Date();
         appendShip(root, { id: newShipId(now), kind: "journey", at: now.toISOString(), target: a.target,
           environment: a.environment, commit: a.commit, by: null,
-          data: { act: "payment_recovered", boundary_sha256, team, checks, watches, sha256: hash, failure: failure.id } });
+          data: { act: "payment_recovered", deploy: a.deploy, boundary_sha256, team, checks, watches, sha256: hash, failure: failure.id,
+            ...(incidentScope ? { incident_scope: incidentScope } : {}) } });
       });
     }
     return admitted;
@@ -810,15 +1399,20 @@ function readEffects(root: string, bound: Observation, journal: readonly ReadLin
       }
       const ids = operationSet(v.operations, !!policy);
       if (!ids) return invalid;
-      if (pin !== undefined && operationDigest(ids) !== pin)
-        return { ...b, reason: "The sender report differs from the operations fixed before rollout. Check for omitted or unexpected orders." };
+      if (pin !== undefined && operationDigest(ids) !== pin) {
+        const named = policy && mismatch(policy.digest, ids);
+        return { ...b, ...(named?.differing_orders ? { differing_orders: named.differing_orders } : {}),
+          reason: "The sender report differs from the operations fixed before rollout. Check for omitted or unexpected orders." + (named?.note ?? "") };
+      }
       totals = matchEffects(ids, other.operations, affected);
       if (!totals) return invalid;
       if (policy) {
         if (!signedOutcome(v, policy.keys.sender) || !signedOutcome(other, policy.keys.receiver))
           return { ...b, reason: "Both reports must be signed by their configured sources for this move." };
-        if (operationDigest(ids, true) !== policy.digest)
-          return { ...b, reason: "The sender report differs from the results fixed before rollout." };
+        if (operationDigest(ids, true) !== policy.digest) {
+          const { note, ...named } = mismatch(policy.digest, ids);
+          return { ...b, ...named, reason: "The sender report differs from the results fixed before rollout." + note };
+        }
       }
     } else {
       if (EFFECT_KEYS.some(k => !Number.isSafeInteger(v[k]) || v[k] < 0) ||
@@ -896,6 +1490,12 @@ function observations(home: string, a: Ask, walk: Walk, env: NodeJS.ProcessEnv):
  * preview_sha256. No other unsigned or unbound history establishes ownership. */
 function sameStatement(l: ReadLine, walk: Walk): boolean {
   if (!walk.digest || l.data["release_sha256"] !== walk.merged?.release) return false;
+  if (!isDeepStrictEqual(l.data["writer_receiver_scope"], walk.receiverScope) ||
+      l.data["writer_terminal_sha256"] !== walk.writers?.receipt_sha256 ||
+      l.data["writer_review_sha256"] !== writerReview(walk, l.environment) ||
+      (walk.writers && (!l.data["writer_review_sha256"] || l.by !== "owner"))) return false;
+  if (l.data["writer_protected_sha256"] !== walk.writers?.protected?.receipt_sha256 ||
+      !isDeepStrictEqual(l.data["writer_protected_members"], writerProtectedMembers(walk))) return false;
   if (l.data["composite_sha256"] !== undefined) return l.data["composite_sha256"] === walk.digest;
   return !walk.workspace && walk.rehearsal && l.data["rehearsal"] === true && l.environment === "preview" &&
     l.data["reverse"] === false && l.data["preview_sha256"] === walk.digest;
@@ -945,21 +1545,30 @@ function runsOf(home: string, a: Ask, walk: Walk, env: NodeJS.ProcessEnv) {
  * Check the start, each prefix written by begin(), and the end in file order. A local
  * deployment with a data step has one additional start after applying its migration. */
 function completeHandoff(lines: readonly ReadLine[], expected: ReadLine, reverseHeld = false): boolean {
+  return expected.data.rehearsal === true && signedHandoff(lines, expected, reverseHeld);
+}
+function signedHandoff(lines: readonly ReadLine[], expected: ReadLine, reverseHeld = false): boolean {
   const rows = lines.filter(l => l.id === expected.id), first = rows[0], data = expected.data;
   if (!first || rows.length < 2 || !isDeepStrictEqual(rows.at(-1), expected) ||
-      !Number.isSafeInteger(first.data["pid"]) || data["rehearsal"] !== true) return false;
+      !Number.isSafeInteger(first.data["pid"]) || typeof data["rehearsal"] !== "boolean") return false;
   const pending = rows.slice(0, -1);
   if (!pending.every(l => l.trusted && l.kind === expected.kind && l.target === expected.target &&
       l.environment === expected.environment && l.commit === expected.commit && l.by === expected.by &&
-      l.data["end"] === "started" && l.data["pid"] === first.data["pid"] && l.data["rehearsal"] === true &&
+      l.data["end"] === "started" && l.data["pid"] === first.data["pid"] && l.data["rehearsal"] === data["rehearsal"] &&
       l.data["phased"] === data["phased"] && l.data["phase_effects"] === data["phase_effects"])) return false;
   if (expected.kind === "rollback") return data["end"] === "rolled back" && pending.length === 1 &&
     first.data["program_move"] === data["program_move"] && first.data["rolled_back_deploy"] === data["rolled_back_deploy"] &&
     first.data["target_sha256"] === data["target_sha256"];
   if (expected.kind === "deploy") {
+    // A real provider also signs each admitted write (Kubernetes, GitOps); those rows are not starts.
+    const starts = data["rehearsal"] ? pending
+      : pending.filter(l => l.data["admission"] !== "deploy" && l.data["configuration_sequence"] === undefined);
     return data["end"] === "accepted" && !first.data["data"] &&
-      (data["data"] ? pending.length === 2 && isDeepStrictEqual(pending[1]?.data["data"], data["data"]) : pending.length === 1) &&
+      (data["data"] ? starts.length === 2 && isDeepStrictEqual(starts[1]?.data["data"], data["data"]) : starts.length === 1) &&
       pending.every(l => l.data["program_move"] === data["program_move"] && l.data["target_sha256"] === data["target_sha256"] &&
+        isDeepStrictEqual(l.data["program_expectation"], data["program_expectation"]) &&
+        isDeepStrictEqual(l.data["program_source"], data["program_source"]) &&
+        isDeepStrictEqual(l.data["writer_protected"], data["writer_protected"]) &&
         isDeepStrictEqual(l.data["merged"], data["merged"]));
   }
   const moved = data["moved"];
@@ -972,7 +1581,16 @@ function completeHandoff(lines: readonly ReadLine[], expected: ReadLine, reverse
   return expected.kind === "program" && data["reverse"] === false && (data["ok"] === true || held) &&
     Array.isArray(moved) && pending.length === moved.length + 1 && pending.every((l, i) =>
       l.data["program"] === data["program"] && l.data["composite_sha256"] === data["composite_sha256"] &&
-      l.data["release_sha256"] === data["release_sha256"] && l.data["reverse"] === false && l.data["ok"] === false &&
+      l.data["release_sha256"] === data["release_sha256"] && l.data["expectation_sha256"] === data["expectation_sha256"] &&
+      isDeepStrictEqual(l.data["outcome_gate"], data["outcome_gate"]) &&
+      isDeepStrictEqual(l.data["outcome_predecessor"], data["outcome_predecessor"]) &&
+      isDeepStrictEqual(l.data["receiver_pins"], data["receiver_pins"]) &&
+      isDeepStrictEqual(l.data["writer_receiver_scope"], data["writer_receiver_scope"]) &&
+      l.data["writer_terminal_sha256"] === data["writer_terminal_sha256"] &&
+      l.data["writer_review_sha256"] === data["writer_review_sha256"] &&
+      l.data["writer_protected_sha256"] === data["writer_protected_sha256"] &&
+      isDeepStrictEqual(l.data["writer_protected_members"], data["writer_protected_members"]) &&
+      l.data["goal_sha256"] === data["goal_sha256"] && l.data["reverse"] === false && l.data["ok"] === false &&
       isDeepStrictEqual(l.data["observations"], data["observations"]) &&
       isDeepStrictEqual(l.data["order"], data["order"]) && isDeepStrictEqual(l.data["moved"], moved.slice(0, i)));
 }
@@ -995,7 +1613,8 @@ function phaseHold(a: Ask, walk: Walk, env: NodeJS.ProcessEnv, count: number, ow
       p.lines = lines;
       const { now, matches } = heldAt(p, a);
       const owner = own.get(m.key) ?? heldAt(initial, a).now?.deploy;
-      if (!owner || !matches || !now || now.deploy !== owner || now.commit !== due[m.id] || !now.healthy ||
+      if ((!programSteps(walk).some(step => repoOf(step) === m.key) && receiverPending(p, a)) ||
+          !owner || !matches || !now || now.deploy !== owner || now.commit !== due[m.id] || !now.healthy ||
           now.state !== "live" || !now.rehearsal || !rehearsalMatches(p, a, now)) return `${m.id}: ${failure}`;
     }
     return null;
@@ -1005,7 +1624,7 @@ function phaseHold(a: Ask, walk: Walk, env: NodeJS.ProcessEnv, count: number, ow
 /** The latest serving build alone cannot distinguish a stopped reversal from
  * someone independently moving the same commit. Verify every signed prefix of
  * this attempt up to the requested child, including its empty reservation. */
-function reversePrefix(journal: readonly ReadLine[], a: Ask, walk: Walk, child: ReadLine, step: number): boolean {
+function reversePrefix(journal: readonly ReadLine[], a: Ask, walk: Walk, child: ReadLine, step: number, receivers: unknown): boolean {
   const lines = journal.filter((l) => l.id === child.data["program_move"]);
   const order = [...walk.statement.rollback_order], at = order.length - step - 1;
   let prior: unknown[] = [], found = false;
@@ -1014,6 +1633,7 @@ function reversePrefix(journal: readonly ReadLine[], a: Ask, walk: Walk, child: 
     const d = l.data, back = d["rolled_back"];
     if (!l.trusted || l.kind !== "program" || l.target !== a.target || l.environment !== a.environment ||
         l.by !== lines[0]!.by || l.commit !== null || d["program"] !== a.program || d["reverse"] !== true ||
+        !isDeepStrictEqual(d["receiver_pins"], receivers) ||
         d["composite_sha256"] !== walk.workspace!.digest || d["release_sha256"] !== walk.merged?.release || d["rehearsal"] !== true || !isDeepStrictEqual(d["order"], order) ||
         !isDeepStrictEqual(d["moved"], []) || !Array.isArray(back) || back.length > order.length) return false;
     if (d["end"] !== "started") {
@@ -1045,6 +1665,7 @@ function phaseRun(home: string, a: Ask, walk: Walk, env: NodeJS.ProcessEnv, coun
     const steps = writing ? order.slice(0, count) : order;
     const rows = parent?.data["moved"];
     if (!journal || !parent || (writing ? parent.id !== writing.id || !writing.owned() : !completeHandoff(journal, parent, action === "reverse" && !!walk.merged)) ||
+        !isDeepStrictEqual(parent.data["receiver_pins"], receiverPins(a, walk, env)) ||
         !isDeepStrictEqual(parent.data["order"], walk.statement.steps.map((s) => s.name)) ||
         !Array.isArray(rows) || rows.length !== steps.length || new Set(rows.map((r) => r.ship)).size !== steps.length) return null;
     const own = new Map<string, string>();
@@ -1073,7 +1694,7 @@ function phaseRun(home: string, a: Ask, walk: Walk, env: NodeJS.ProcessEnv, coun
         if (!back || back.kind !== "rollback" || back.commit !== steps[i]!.head || back.data["target_sha256"] !== setup ||
             back.data["end"] !== "rolled back" || !state?.healthy || state.state !== "live" || state.commit !== walk.phases.path[i]!.commits[m.id] ||
             back.data["rolled_back_deploy"] !== own.get(m.key) || !completeHandoff(lines, back) ||
-            !installedInRehearsal(p, a, back) || !reversePrefix(journal, a, walk, back, i)) return null;
+            !installedInRehearsal(p, a, back) || !reversePrefix(journal, a, walk, back, i, parent.data["receiver_pins"])) return null;
         own.set(m.key, back.id);
       }
       if (cursor !== moves.length) return null;
@@ -1084,9 +1705,11 @@ function phaseRun(home: string, a: Ask, walk: Walk, env: NodeJS.ProcessEnv, coun
 
 /** Individual healthy commits can come from unrelated deployments. Require one complete signed rehearsal or rollout, still in place. */
 function promotionHold(home: string, a: Ask, walk: Walk, env: NodeJS.ProcessEnv): string | null {
-  if (!walk.workspace || a.environment === "preview") return null;
+  if ((!walk.workspace && !walk.assignedSingle) || a.environment === "preview") return null;
   const before: Ask = { ...a, environment: a.environment === "staging" ? "preview" : "staging" };
-  const reason = `Deploy this exact signed workspace to ${before.environment} first and verify all its services there.`;
+  const reason = walk.assignedSingle
+    ? `Install this exact protected repository archive in local ${before.environment} and confirm it is healthy before continuing.`
+    : `Deploy this exact signed workspace to ${before.environment} first and verify all its services there.`;
   if (walk.phases) {
     const prior = phaseRun(home, before, walk, env);
     if (!prior || (walk.merged && typeof activeProgram(home, before, walk, env, reason) === "string")) return reason;
@@ -1184,7 +1807,7 @@ async function reopenMonitor(home: string, a: MonitorAsk, env: NodeJS.ProcessEnv
         return state.on && !state.targets.length;
       });
     if (host.snapshot() !== doc.host_sha256 || !current()) return null;
-    const restored = await mergedEvidence(home, a, { ...host, monitor: release, current }, env);
+    const restored = await mergedEvidence(home, a, { ...host, monitor: release, current, ...(walk.review ? { review: walk.review } : {}) }, env);
     return restored.ok && "watching" in restored ? restored.watching ?? null : null;
   } catch { return null; }
 }
@@ -1312,7 +1935,7 @@ export async function monitorProgram(home: string, ask: MonitorAsk, env: NodeJS.
       if (!rollback.move_id) return held(rollback.refused[0] ?? REHEARSAL_CHANGED);
       return { ...detail, ok: false, state: rollback.ok ? "rolled_back" : "recovery_failed", rollback,
         why: rollback.ok ? "Repeated server errors. The rehearsal returned to its previous versions and all services answered." :
-          "Repeated server errors. Check the service history because recovery could not be confirmed." };
+          "Repeated server errors. Escalate to the service owners and reconcile the signed deployments before trying recovery again." };
     }
     if (i === a.samples) return { ...detail, ok: state === "healthy", state,
       why: issue ?? observation?.reason ?? "Every service answered on the last check of the monitored rehearsal." };
@@ -1330,17 +1953,589 @@ async function recheckServing(home: string, a: Ask, walk: Walk, env: NodeJS.Proc
   return isDeepStrictEqual(phaseRun(home, a, walk, env)?.parent, parent) ? null : REHEARSAL_CHANGED;
 }
 
+export interface MeasurementAsk {
+  program: string; move: string; target: string; environment: Environment; composite_sha256: string;
+}
+
+const changedOutcome = "The agreed goal, signed release or current installation could not be confirmed. Review the deployment before observing it.";
+
+type InstalledMember = { name: string; repository: string; commit: string; deployment: string; installed_at: string; target_sha256: string; writer_protected?: WriterArchivePin };
+const installedMember = (name: string, dir: string, commit: string, row: ReadLine, target: TargetSpec): InstalledMember =>
+  ({ name, repository: repoId(dir).key, commit, deployment: row.id, installed_at: row.at, target_sha256: yesTo(target).setup });
+
+// An unfinished replacement can leave the prior pointer healthy. Do not
+// treat a dead worker or a pending provider response as a settled receiver.
+function receiverPending(p: Place, a: Ask): boolean {
+  return settled(p.lines).findLast(l => isMove(l) && l.target === a.target && l.environment === a.environment)
+    ?.data["end"] === "started";
+}
+
+function receiverPins(a: Ask, walk: Walk, env: NodeJS.ProcessEnv): InstalledMember[] | undefined {
+  if (!walk.workspace || (!walk.phases && !walk.statement.expectation_sha256)) return;
+  const writers = new Set(programSteps(walk).map(repoOf));
+  const receivers: InstalledMember[] = [];
+  for (const m of walk.statement.workspace!.members) {
+    if (writers.has(m.key)) continue;
+    const dir = walk.workspace.roots.get(m.key);
+    if (!dir || m.head !== m.base) throw new Error(changedOutcome);
+    // Even an acting writer must not register, discover or repair the
+    // unchanged peer. Reopen the peer's existing local history read-only.
+    const place = programPlace(dir, env, walk, walk.assignedReceiver ? a.target : undefined);
+    const target = place.policy.targets.find(t => t.name === a.target);
+    const { now, matches } = heldAt(place, a);
+    const initial = walk.phases?.initial.get(m.key);
+    const child = now && completed(place.lines, now.deploy);
+    if (!target || !matches || receiverPending(place, a) || !now?.healthy || now.state !== "live" || now.commit !== m.head ||
+        !child || child.target !== a.target || child.environment !== a.environment ||
+        (walk.phases && (!initial || heldAt(initial, a).now?.deploy !== now.deploy)) ||
+        (target.provider === "rehearsal") !== walk.rehearsal || !rehearsalMatches(place, a, now))
+      throw new Error(changedOutcome);
+    if (walk.assignedReceiver && (!loopbackRehearsal(target) || !completeHandoff(place.lines, child) ||
+        !installedInRehearsal(place, a, child))) throw new Error(changedOutcome);
+    receivers.push(installedMember(m.key, dir, m.head, child, target));
+  }
+  return receivers.length ? receivers : undefined;
+}
+
+// Bind the unchanged installation to the displayed approval and reopen it
+// before any private ref or rehearsal move. Staging retains preview as well.
+export type PairedReceiverRead = {
+  pins: Readonly<{ preview: string; staging?: string }>;
+  current(): boolean;
+};
+function pairedReceiverRead(a: Ask, walk: Walk, env: NodeJS.ProcessEnv): PairedReceiverRead | undefined {
+  const read = () => {
+    const pin = (environment: "preview" | "staging") => {
+      const rows = receiverPins({ ...a, environment }, walk, env);
+      if (rows?.length !== 1 || walk.refused.length) throw new Error(changedOutcome);
+      return sha256(JSON.stringify(["loki.goal.receiver-installation/1", a.target, environment, rows[0]]));
+    };
+    return Object.freeze({ preview: pin("preview"), ...(a.environment === "staging" ? { staging: pin("staging") } : {}) });
+  };
+  try {
+    if (!walk.assignedReceiver || !walk.workspace || !walk.rehearsal || a.environment === "production") return;
+    const pins = read();
+    return { pins, current() {
+      try { return isDeepStrictEqual(pins, read()); } catch { return false; }
+    } };
+  } catch { return; }
+}
+
+function installationPins(a: Ask, move: string, composite: string, cohort: InstalledMember[], merged?: string) {
+  if (new Set(cohort.map(m => m.repository)).size !== cohort.length) throw new Error(changedOutcome);
+  return {
+    release_sha256: merged ?? sha256(JSON.stringify(["loki.program-release/1", composite, cohort.map(m => [m.repository, m.commit])])),
+    installation_sha256: sha256(JSON.stringify(["loki.installed-program/1", move, a.target, a.environment, cohort])),
+  };
+}
+
+/** Read the incident as it stood at reservation. Its former installation is
+ * historical. Requiring it to still serve would make a replacement impossible. */
+function recoveryPin(a: Ask, walk: Walk, expectation: string, miss: { miss: string; miss_sha256: string }): RecoveryPin {
+  const builds = programSteps(walk).map(step => {
+    const dir = walk.dirs.get(step.name), target = dir ? productionPolicy(dir).targets.find(t => t.name === a.target) : undefined;
+    if (!target || !step.head) throw new Error(changedOutcome);
+    return { step: step.name, commit: step.head, setup: yesTo(target).setup };
+  });
+  if (!walk.digest) throw new Error(changedOutcome);
+  return { program: a.program, target: a.target, environment: a.environment, composite_sha256: walk.digest,
+    expectation_sha256: expectation, miss: miss.miss, miss_sha256: miss.miss_sha256, builds };
+}
+
+const RECOVERY_OFF = "Production recovery is off, or this goal or the queue is stopped. The replacement deploys and takes back nothing more. Review each service's signed history.";
+/** True once a running replacement lost its switch: nothing further is deployed or taken back. */
+function recoveryOff(a: Ask, walk: Walk): boolean {
+  const miss = walk.predecessor;
+  if (!miss?.recovery_sha256) return false;
+  try { return walk.recovery?.(recoveryPin(a, walk, walk.statement.expectation_sha256!, miss), "on") !== "on"; }
+  catch { return true; }
+}
+
+/** permit: the digest a signed move already carries, when an earlier installation is read back. */
+function priorMiss(home: string, a: Ask, walk: Walk, env: NodeJS.ProcessEnv, agreement: OutcomeExpectation, before_move?: string, permit?: string) {
+  const observer = agreement.observer, expected = walk.statement.expectation_sha256;
+  if (!observer || !expected || observer.target !== a.target || observer.environment !== a.environment ||
+      walk.statement.goal_sha256 !== agreement.goal_sha256) throw new Error(changedOutcome);
+  const repo = repoId(home), root = recordDir(repo, env);
+  const pin = outcomePredecessor(root, {
+    scope: walk.rehearsal ? "rehearsal" : "deployment", repository: repo.key, target: a.target, environment: a.environment,
+    goal_sha256: agreement.goal_sha256, expectation_sha256: expected, observer: observer.public_key, agreement,
+    ...(before_move ? { before_move } : {}),
+  });
+  if (!pin) return;
+  // Cross-release recovery is limited to a new local rehearsal of the same
+  // services and policy. A new signature on an unchanged build is insufficient.
+  // Outside a rehearsal, only a permit for this exact build, targets and miss allows it.
+  const allowed = walk.rehearsal ? undefined : permit ?? walk.recovery?.(recoveryPin(a, walk, expected, pin), "check") ?? undefined;
+  if ((walk.rehearsal ? a.environment === "production" : !allowed) || pin.composite_sha256 === walk.digest ||
+      pin.release_sha256 === walk.merged?.release || pin.move === before_move) throw new Error(changedOutcome);
+  const journal = readShipJournal(root), parent = completed(journal.lines, pin.move);
+  const handoff = (lines: readonly ReadLine[], line: ReadLine) => walk.rehearsal ? completeHandoff(lines, line)
+    : line.data.rehearsal === false && signedHandoff(lines, line);
+  // A permit a signed move already carries was used, even if the Hub's database was put back from before it was.
+  if (!permit && allowed && journal.lines.some(l => (l.data.outcome_predecessor as { recovery_sha256?: unknown } | undefined)?.recovery_sha256 === allowed))
+    throw new Error(changedOutcome);
+  if (!journal.complete || !parent || parent.kind !== "program" || parent.target !== a.target ||
+      parent.environment !== a.environment || !handoff(journal.lines, parent) ||
+      parent.data.program !== a.program || parent.data.goal_sha256 !== agreement.goal_sha256 ||
+      parent.data.expectation_sha256 !== expected || parent.data.composite_sha256 !== pin.composite_sha256 ||
+      parent.data["writer_terminal_sha256"] !== walk.writers?.receipt_sha256 ||
+      parent.data["writer_review_sha256"] !== writerReview(walk, parent.environment) ||
+      !isDeepStrictEqual(parent.data["writer_receiver_scope"], walk.receiverScope) ||
+      parent.data["writer_protected_sha256"] !== walk.writers?.protected?.receipt_sha256 ||
+      (parent.data.release_sha256 !== undefined && parent.data.release_sha256 !== pin.release_sha256) ||
+      parent.data.checkouts_sha256 !== walk.checkouts) throw new Error(changedOutcome);
+  const moved = parent.data.moved, steps = programSteps(walk);
+  if (!Array.isArray(moved) || moved.length !== steps.length ||
+      !isDeepStrictEqual(parent.data.order, steps.map(s => s.name))) throw new Error(changedOutcome);
+  const prior = new Map<string, InstalledMember>(), changed = new Set<string>();
+  const installed = new Map<string, { lines: ReadLine[]; target: Parameters<typeof linesFor>[1]; commit: string }>();
+  for (const [i, step] of steps.entries()) {
+    const row = moved[i], dir = walk.dirs.get(step.name);
+    if (!dir || row?.step !== step.name || row.end !== "accepted" || typeof row.ship !== "string") throw new Error(changedOutcome);
+    const old = readShipJournal(recordDir(repoId(dir), env)), child = completed(old.lines, row.ship);
+    const target = productionPolicy(dir).targets.find(t => t.name === a.target);
+    if (!old.complete || !child || child.kind !== "deploy" || child.target !== a.target || child.environment !== a.environment ||
+        !handoff(old.lines, child) || !child.commit || child.data.program_move !== pin.move || child.data.verified !== true ||
+        !target || (walk.rehearsal && target.provider !== "rehearsal") || child.data.target_sha256 !== yesTo(target).setup ||
+        !isDeepStrictEqual(child.data.program_expectation, { goal_sha256: agreement.goal_sha256,
+          expectation_sha256: expected, composite_sha256: pin.composite_sha256 })) throw new Error(changedOutcome);
+    const name = repoOf(step);
+    prior.set(name, installedMember(name, dir, child.commit, child, target));
+    installed.set(name, { lines: old.lines, target, commit: child.commit });
+    if (safeGit(dir, ["rev-parse", "--verify", child.commit + "^{tree}"]) !== safeGit(dir, ["rev-parse", "--verify", step.head + "^{tree}"])) changed.add(name);
+    else changed.delete(name); // the final serving version matters for a two-step migration
+  }
+  if (!changed.size) throw new Error(changedOutcome);
+  // Before a production replacement, each moved service must still serve what the missed move installed, or the approved
+  // build: a later release is never overwritten. A signed move that is only read back (permit) is history.
+  if (!walk.rehearsal && !permit) for (const [name, was] of installed) {
+    const now = standings(linesFor(was.lines, was.target)).find(s => s.target === a.target && s.environment === a.environment);
+    // An unfinished, unknown or held release waits for a person before anything goes over it.
+    if (!now || now.state !== "live" || (now.commit !== was.commit && !steps.some(s => repoOf(s) === name && s.head === now.commit))) throw new Error(changedOutcome);
+  }
+  // A participating receiver absent from the moved steps must retain the very
+  // same installation. Recompute the prior observer's entire installation pin.
+  for (const member of walk.statement.workspace?.members ?? []) {
+    if (prior.has(member.key)) continue;
+    const dir = walk.workspace?.roots.get(member.key);
+    if (!dir || member.base !== member.head) throw new Error(changedOutcome);
+    const log = readShipJournal(recordDir(repoId(dir), env));
+    const target = productionPolicy(dir).targets.find(t => t.name === a.target);
+    if (!log.complete || !target || (walk.rehearsal && target.provider !== "rehearsal")) throw new Error(changedOutcome);
+    const still = standings(linesFor(log.lines, target)).find(s => s.target === a.target && s.environment === a.environment);
+    const child = still && completed(log.lines, still.deploy);
+    if (!child || still?.commit !== member.head || !still.healthy || still.state !== "live") throw new Error(changedOutcome);
+    prior.set(member.key, installedMember(member.key, dir, member.head, child, target));
+  }
+  const old = installationPins(a, pin.move, pin.composite_sha256, [...prior.values()],
+    typeof parent.data.release_sha256 === "string" ? parent.data.release_sha256 : undefined);
+  if (pin.release_sha256 !== old.release_sha256 || pin.installation_sha256 !== old.installation_sha256) throw new Error(changedOutcome);
+  return allowed ? { ...pin, recovery_sha256: allowed } : pin;
+}
+
+/** A read of a goal must not register a checkout, run a probe or open a
+ * deployment. Resolve the same signed order, policies and current children as
+ * the delivery controller. Pin unchanged service versions in phased releases. */
+function measurementInstallation(home: string, a: Ask & MeasurementAsk, walk: Walk, env: NodeJS.ProcessEnv, parent: ReadLine) {
+  if (!walk.filesCurrent?.() || walk.workspace?.hold() || walk.refused.length || !walk.review ||
+      writerModeHold(a, walk, env, true) || parent.data["writer_terminal_sha256"] !== walk.writers?.receipt_sha256 ||
+      parent.data["writer_review_sha256"] !== writerReview(walk, parent.environment) ||
+      !isDeepStrictEqual(parent.data["writer_receiver_scope"], walk.receiverScope) ||
+      parent.data["writer_protected_sha256"] !== walk.writers?.protected?.receipt_sha256 ||
+      !isDeepStrictEqual(parent.data["writer_protected_members"], writerProtectedMembers(walk)) ||
+      walk.review.outcome !== "VERIFIED" || !walk.statement.steps.length ||
+      (walk.checkouts && (parent.data["checkouts_sha256"] !== walk.checkouts || checkoutDigest(walk) !== walk.checkouts)))
+    throw new Error(changedOutcome);
+  const phases = walk.phases ? phaseRun(home, a, walk, env) : null;
+  const proof = walk.phases ? phases : activeProgram(home, a, walk, env, changedOutcome);
+  if (!proof || typeof proof === "string" || !isDeepStrictEqual(proof.parent, parent)) throw new Error(changedOutcome);
+  // phaseRun proves every transition. The observation is for the last serving
+  // version of each repository, including unchanged participants in the goal.
+  const finalSteps = new Map(programSteps(walk).map(s => [repoOf(s), s] as const));
+  const members = [...finalSteps].map(([name, step]) =>
+    ({ name, dir: walk.dirs.get(step.name)!, head: step.head, changed: true }));
+  for (const member of walk.statement.workspace?.members ?? []) {
+    if (finalSteps.has(member.key)) continue;
+    const dir = walk.workspace?.roots.get(member.key);
+    if (!dir || member.base !== member.head) throw new Error(changedOutcome);
+    members.push({ name: member.key, dir, head: member.head, changed: false });
+  }
+  const cohort = members.map(m => {
+    const step = finalSteps.get(m.name);
+    const place = step ? placeIn(step, a, walk, env) : programPlace(m.dir, env, walk);
+    const target = place.policy.targets.find(t => t.name === a.target);
+    const { now, matches } = heldAt(place, a);
+    if (!target || (target.provider === "rehearsal") !== walk.rehearsal || !matches || !now || !now.healthy ||
+        now.state !== "live" || now.commit !== m.head || busyAt(walk, place.lines, a) ||
+        (phases && m.changed && phases.own.get(m.name) !== now.deploy) ||
+        !rehearsalMatches(place, a, now)) throw new Error(changedOutcome);
+    const child = completed(place.lines, now.deploy);
+    if (!child || !child.trusted || child.environment !== a.environment || child.target !== a.target ||
+        !Number.isFinite(Date.parse(child.at)) || new Date(child.at).toISOString() !== child.at.replace(/(T\d\d:\d\d:\d\d)Z$/, "$1.000Z") ||
+        (m.changed && (child.kind !== "deploy" || child.data["program_move"] !== a.move || child.commit !== m.head ||
+         !isDeepStrictEqual(child.data["program_expectation"], programExpectation(walk)) ||
+         (walk.rehearsal && !completeHandoff(place.lines, child)) ||
+         child.data["end"] !== "accepted" || child.data["verified"] !== true))) throw new Error(changedOutcome);
+    const installed = installedMember(m.name, m.dir, m.head, child, target);
+    const bound = place.writerArchive && writerArchivePin(place.writerArchive);
+    if (walk.writers && (m.changed ? !bound || !isDeepStrictEqual(child.data["writer_protected"], bound)
+        : !walk.assignedReceiver || bound || !completeHandoff(place.lines, child) || !installedInRehearsal(place, a, child)))
+      throw new Error(changedOutcome);
+    return bound ? { ...installed, writer_protected: bound } : installed;
+  });
+  const receivers = cohort.slice(finalSteps.size);
+  if (walk.refused.length || (walk.assignedReceiver && (finalSteps.size !== 1 || !finalSteps.has(".") ||
+      receivers.length !== 1 || !isDeepStrictEqual(receivers, receiverPins(a, walk, env)))) ||
+      !isDeepStrictEqual(parent.data["receiver_pins"], receivers.length ? receivers : undefined))
+    throw new Error(changedOutcome);
+  return cohort;
+}
+
+function checkMeasurementAsk(ask: MeasurementAsk) {
+  if (keyProblem()) throw new Error(changedOutcome);
+  if (!/^[a-f0-9]{16}$/.test(ask.program) || !/^ship-\d{8}T\d{6}Z-[a-f0-9]{6}$/.test(ask.move) ||
+      !/^[a-f0-9]{64}$/.test(ask.composite_sha256) || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(ask.target) || !isEnvironment(ask.environment))
+    throw new Error(changedOutcome);
+}
+
+/** Reuse the execution decision and compare only the context actually sealed
+ * by this program. Older statements did not record a plan revision. */
+function matchesAgreedGoal(path: string, rec: ProgramRecord, statement: ProgramComposite, outcome: ProgramOutcome) {
+  const answers = rec.answers ?? [], context = statement.goal_context;
+  if (!matchesHubApproval(rec, statement) || outcome.id !== statement.expectation_sha256 || !Array.isArray(answers) ||
+      answers.some(a => !a || (a.outcome_id !== undefined && a.outcome_id !== outcome.id)) ||
+      outcomeAgreementProblem({ path, rec: { ...rec, answers } }, { state: "confirmed", outcome })) return false;
+  if (!context || context.hub_plan_sha256) return true;
+  const approval = answers.findLast(a => a.applied && a.text === "go" && a.outcome_id === outcome.id);
+  return rec.outcome_boundary === outcome.id && context.opened_at === rec.first_opened &&
+    (!context.plan_sha256 || context.plan_sha256 === rec.plan?.sha256) &&
+    (!context.frozen_sha256 || context.frozen_sha256 === rec.frozen?.sha256) &&
+    (!context.approved_revision || (!!approval && context.approved_revision === approval.plan_revision &&
+      (approval.outcome_action === "attach" || approval.outcome_action === "acknowledge")));
+}
+
+/** Only the locally authenticated deployment and signed goal supply the
+ * observation boundary. No field in a submitted sample selects an installation. */
+async function measurementContext(home: string, ask: MeasurementAsk, env: NodeJS.ProcessEnv, writerAuthority?: WriterTerminalAuthority) {
+  checkMeasurementAsk(ask);
+  const a = { ...ask, by: "outcome-observer", require_workspace_digest: true };
+  const root = recordDir(repoId(home), env);
+  const owner = () => {
+    if (keyProblem()) throw new Error(changedOutcome);
+    const journal = readShipJournal(root);
+    const last = journal.lines.findLast(l => l.kind === "program" && l.target === a.target && l.environment === a.environment);
+    if (!journal.complete || last?.id !== a.move || completed(journal.lines, a.move) !== last || last.data["program"] !== a.program ||
+        last.data["composite_sha256"] !== a.composite_sha256 || last.data["reverse"] !== false || last.data["ok"] !== true ||
+        (last.data["rehearsal"] === true && !completeHandoff(journal.lines, last))) throw new Error(changedOutcome);
+    return last;
+  };
+  const parent = owner();
+  const review: Review = { target: a.target, inspected: new Map() };
+  let walk = await readProgramBuilds(home, a, env, review, writerAuthority);
+  if (!walk.statement || walk.refused.length || review.outcome !== "VERIFIED" || walk.statement.verdict !== "VERIFIED")
+    throw new Error(changedOutcome);
+  const release = parent.data["release_sha256"];
+  if (release !== undefined) {
+    if (walk.writers || typeof release !== "string" || !/^[a-f0-9]{64}$/.test(release)) throw new Error(changedOutcome);
+    const restored = await reopenMonitor(home, { ...a, samples: 1, interval_s: 1, auto_rollback: false }, env, walk, root, release);
+    if (!restored || restored.review?.outcome !== "VERIFIED") throw new Error(changedOutcome);
+    walk = restored;
+  }
+  checkMode(home, a, walk, env);
+  if (walk.refused.length || parent.data["rehearsal"] !== walk.rehearsal) throw new Error(changedOutcome);
+  const path = join(home, ".loki", "milestones", a.program + ".json");
+  const { isProgram, storedOutcome, outcomePath } = await import("../plan/record.ts");
+  const goalText = readFileSync(path, "utf8");
+  if (repeatedName(goalText) !== null) throw new Error(changedOutcome);
+  const rec: unknown = JSON.parse(goalText);
+  if (!isProgram(rec) || !rec.complete || rec.spec_sha256 !== walk.statement.goal_sha256) throw new Error(changedOutcome);
+  const evidencePath = outcomePath({ path });
+  const original = privateReport(evidencePath, 4096);
+  const expected = storedOutcome({ path, rec }, new TextDecoder("utf-8", { fatal: true }).decode(original));
+  if (!expected?.observer || !matchesAgreedGoal(path, rec, walk.statement, expected) ||
+      expected.id !== parent.data["expectation_sha256"] || expected.goal_sha256 !== parent.data["goal_sha256"])
+    throw new Error(changedOutcome);
+  const { id, observation: _state, measurement: _prior, ...agreement } = expected;
+  const cohort = measurementInstallation(home, a, walk, env, parent);
+  const carried = (parent.data.outcome_predecessor as { recovery_sha256?: unknown } | undefined)?.recovery_sha256;
+  const previous = () => priorMiss(home, a, walk, env, agreement, a.move, typeof carried === "string" ? carried : undefined);
+  const predecessor = previous();
+  if (!isDeepStrictEqual(parent.data.outcome_predecessor, predecessor)) throw new Error(changedOutcome);
+  const { outcomeBoundary } = await import("./business_outcome.ts");
+  const boundary = outcomeBoundary({
+    scope: walk.rehearsal ? "rehearsal" : "deployment", repository: repoId(home).key,
+    goal_sha256: rec.spec_sha256, expectation_sha256: id, composite_sha256: a.composite_sha256,
+    ...installationPins(a, a.move, a.composite_sha256, cohort, walk.writers?.protected?.receipt_sha256 ?? walk.merged?.release),
+    move: a.move, target: a.target, environment: a.environment,
+    deployed_at: new Date(Math.max(Date.parse(parent.at), ...cohort.map(m => Date.parse(m.installed_at)))).toISOString(),
+    observer: expected.observer.public_key, max_age_s: expected.observer.max_age_s,
+    ...(predecessor ? { predecessor } : {}),
+  }, agreement);
+  const current = () => {
+    try {
+      return isDeepStrictEqual(owner(), parent) && recordDir(repoId(home), env) === root &&
+        readFileSync(path, "utf8") === goalText && privateReport(evidencePath, 4096).equals(original) &&
+        isDeepStrictEqual(measurementInstallation(home, a, walk, env, parent), cohort) &&
+        isDeepStrictEqual(previous(), predecessor);
+    } catch { return false; }
+  };
+  const protectedCommit = walk.writers?.protected && cohort.find(member => member.repository === boundary.repository)?.commit;
+  return { root, boundary, current, protectedCommit, goalOpenedAt: walk.statement.goal_context?.opened_at };
+}
+
+/** Read one archived move. Its observer signed the original installation.
+ * Never consult live standings or substitute a current build for a missing archive. */
+export async function historicalProgramMeasurement(home: string, ask: MeasurementAsk, env: NodeJS.ProcessEnv) {
+  const unavailable = new Error("The archived goal, signed program move or historical observations could not be confirmed.");
+  try {
+    checkMeasurementAsk(ask);
+    const { archivedProgramOutcome } = await import("../plan/record.ts");
+    const { verifyReceipt } = await import("../engine10/verify_cmd.ts");
+    const { historicalMeasurementView, outcomeBoundary } = await import("./business_outcome.ts");
+    const archive = await archivedProgramOutcome(home, ask.program, ask.composite_sha256);
+    if (!archive || keyProblem()) throw unavailable;
+    const { file, text, outcome, rec } = archive;
+    const statement = JSON.parse(text) as ProgramComposite, dir = dirname(file);
+    if (statement.schema !== PROGRAM_COMPOSITE_SCHEMA || statement.verdict !== "VERIFIED" || statement.goal_context?.workspace_sha256 ||
+        rec.hub_request?.assignment ||
+        (statement.run_id !== ask.program && statement.run_id !== "prog-" + ask.program) ||
+        !statement.steps.length || !lstatSync(join(dir, "receipts")).isDirectory()) throw unavailable;
+    for (const step of statement.steps) for (const proof of step.proofs) {
+      if (!/^receipts\/[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(proof.receipt) ||
+          !lstatSync(join(dir, proof.receipt)).isFile()) throw unavailable;
+    }
+    const checked = await verifyReceipt(file, { read: () => text });
+    if (checked.verdict !== "VERIFIED" || checked.programOutcome !== "VERIFIED" ||
+        checked.receiptSha256 !== ask.composite_sha256 || keyProblem()) throw unavailable;
+    const goalPath = dirname(file).slice(0, -".composite".length) + ".json";
+    if (!matchesAgreedGoal(goalPath, rec, statement, outcome)) throw unavailable;
+
+    const repo = repoId(home), root = recordDir(repo, env), journal = readShipJournal(root);
+    const parent = completed(journal.lines, ask.move), data = parent?.data;
+    if (!journal.complete || !parent || parent.kind !== "program" || !data || data.ok !== true || data.reverse !== false ||
+        parent.target !== ask.target || parent.environment !== ask.environment || data.program !== ask.program ||
+        data.composite_sha256 !== ask.composite_sha256 || data.goal_sha256 !== outcome.goal_sha256 ||
+        data.expectation_sha256 !== outcome.id || !signedHandoff(journal.lines, parent) ||
+        !isDeepStrictEqual(data.order, statement.steps.map(s => s.name)) ||
+        !Array.isArray(data.moved) || data.moved.length !== statement.steps.length ||
+        !data.moved.every((r, i) => r?.step === statement.steps[i]?.name && r.end === "accepted" && typeof r.ship === "string"))
+      throw unavailable;
+    // An observer may only have reported between completion and the next reservation at this destination.
+    const end = journal.lines.indexOf(parent);
+    const next = journal.lines.findIndex((l, i) => i > end && l.kind === "program" &&
+      l.target === ask.target && l.environment === ask.environment);
+    const notes = journal.lines.filter(l => l.kind === "journey" && l.data.move === ask.move &&
+      (l.data.act === "outcome_window" || l.data.act === "outcome_repair"));
+    const first = notes[0], last = notes.at(-1);
+    if (!first || !last || journal.lines.indexOf(first) <= end || (next >= 0 && journal.lines.indexOf(last) >= next))
+      throw unavailable;
+    const { id, observation: _observation, ...agreement } = outcome;
+    const boundary = outcomeBoundary(first.data.site as Parameters<typeof outcomeBoundary>[0], agreement);
+    if (boundary.scope !== (data.rehearsal ? "rehearsal" : "deployment") || boundary.repository !== repo.key ||
+        boundary.move !== ask.move || boundary.composite_sha256 !== ask.composite_sha256 ||
+        boundary.target !== ask.target || boundary.environment !== ask.environment || boundary.expectation_sha256 !== id ||
+        !(Date.parse(boundary.deployed_at) >= Date.parse(parent.at)) ||
+        (data.release_sha256 !== undefined && boundary.release_sha256 !== data.release_sha256) ||
+        notes.some(l => l.data.boundary_sha256 !== boundary.boundary_sha256)) throw unavailable;
+    const predecessor = outcomePredecessor(root, { ...boundary, agreement, before_move: ask.move });
+    if (!isDeepStrictEqual(predecessor, withoutPermit(data.outcome_predecessor as OutcomePredecessor | undefined)) ||
+        !isDeepStrictEqual(data.outcome_predecessor, boundary.predecessor))
+      throw unavailable;
+    // A later reservation may commit to the last miss. Dropping that signed
+    // tail must not make this archive appear to end at an earlier success.
+    const successor = journal.lines.find((l, i) => i > end && l.kind === "program" && l.target === ask.target &&
+      l.environment === ask.environment && l.data.reverse === false && l.data.rehearsal === data.rehearsal &&
+      l.data.program === ask.program && l.data.expectation_sha256 === id);
+    if (successor && !isDeepStrictEqual(successor.data.outcome_predecessor,
+      outcomePredecessor(root, { ...boundary, agreement, before_move: successor.id }))) throw unavailable;
+    const result = historicalMeasurementView(root, boundary);
+    if (!isDeepStrictEqual(archive, await archivedProgramOutcome(home, ask.program, ask.composite_sha256)) ||
+        keyProblem() || repoId(home).key !== repo.key || !isDeepStrictEqual(journal, readShipJournal(root)) ||
+        statement.steps.some(s => s.proofs.some(p => sha256(readFileSync(join(dir, p.receipt))) !== p.receipt_sha256)))
+      throw unavailable;
+    return result;
+  } catch { throw unavailable; }
+}
+
+/** The Hub supplies its enrolled adapter and the original retained consent.
+ * Reopen the signed installation and recheck it synchronously at the effect.
+ * Never turn a reference, observer report or client-selected path into a write. */
+export async function applyProgramAdjustment(home: string, ask: MeasurementAsk, env: NodeJS.ProcessEnv,
+    writerAuthority: WriterTerminalAuthority, request: ProgramAdjustmentRequest, adapter: LocalOutcomeAdapter,
+    mode: "apply" | "reconcile"): Promise<AppliedOutcomeEffect> {
+  if (sessionProblem(env) || !writerAuthority || (ask.environment !== "preview" && ask.environment !== "staging") ||
+      (mode !== "apply" && mode !== "reconcile") || request.current() !== true) throw new Error(changedOutcome);
+  const { root, boundary, current, protectedCommit } = await measurementContext(home, ask, env, writerAuthority);
+  if (!protectedCommit || boundary.scope !== "rehearsal" || boundary.predecessor ||
+      !current() || request.current() !== true) throw new Error(changedOutcome);
+  return applyWriterAdjustment(root, boundary, protectedCommit, current, request, adapter, mode);
+}
+
+export async function programMeasurement(home: string, ask: MeasurementAsk, env: NodeJS.ProcessEnv, report?: unknown,
+    repair?: import("./business_outcome.ts").OutcomeRepair, writerAuthority?: WriterTerminalAuthority,
+    adjustment?: import("./business_outcome.ts").RehearsalAdjustment,
+    reserveWindow?: (sample: import("./business_outcome.ts").OutcomeSample) => boolean) {
+  if (repair && report !== undefined) throw new Error("Record a repair and its independent observation separately.");
+  if ((repair || report !== undefined) && sessionProblem(env)) throw new Error("Only the operator may record an outcome.");
+  const { admitOutcome, authorizeWriterAdjustment, measurementView, outcomePromotion, reportOutcomeRepair } = await import("./business_outcome.ts");
+  const { root, boundary, current, protectedCommit, goalOpenedAt } = await measurementContext(home, ask, env, writerAuthority);
+  if (adjustment && (!writerAuthority || !protectedCommit || !repair)) throw new Error(changedOutcome);
+  if (repair) {
+    const authority = adjustment && protectedCommit
+      ? authorizeWriterAdjustment(root, boundary, protectedCommit, repair, adjustment, current) : undefined;
+    reportOutcomeRepair(root, boundary, repair, current, authority);
+  }
+  if (reserveWindow && (!writerAuthority || !protectedCommit || report === undefined || boundary.scope !== "rehearsal"))
+    throw new Error(changedOutcome);
+  if (report !== undefined) admitOutcome(root, boundary, report, current, reserveWindow);
+  const view = measurementView(root, boundary, goalOpenedAt);
+  const policy = writerAuthority && protectedCommit ? outcomePromotion(root, boundary) : null;
+  if (!current()) throw new Error(changedOutcome);
+  // Expose only a hold. A rehearsal can never grant permission to roll out.
+  return { ...view, ...(policy?.state === "held" ? { promotion_hold: policy.reason } : {}) };
+}
+
+export async function measuredProgramOutcome(home: string, expected: ProgramOutcome, env: NodeJS.ProcessEnv,
+    writerAuthority?: WriterTerminalAuthority): Promise<ProgramOutcome> {
+  if (!expected.observer) return expected;
+  const { target, environment } = expected.observer;
+  const program = expected.goal_sha256.slice(0, 16);
+  try {
+    if (keyProblem()) throw new Error(changedOutcome);
+    const journal = readShipJournal(recordDir(repoId(home), env));
+    if (!journal.complete) throw new Error(changedOutcome);
+    const last = journal.lines.findLast(l => l.kind === "program" && l.target === target && l.environment === environment &&
+      l.data["program"] === program);
+    if (!last) return expected;
+    const composite_sha256 = last.data["composite_sha256"];
+    if (typeof composite_sha256 !== "string") throw new Error(changedOutcome);
+    const view = await programMeasurement(home, { program, move: last.id, target, environment, composite_sha256 }, env, undefined, undefined, writerAuthority);
+    if (view.boundary.expectation_sha256 !== expected.id) throw new Error(changedOutcome);
+    return { ...expected, observation: view.observation, ...(view.measurement ? { measurement: view.measurement } : {}),
+      ...(view.replacement ? { replacement: view.replacement } : {}) };
+  } catch { return { ...expected, observation: "unavailable" }; }
+}
+
+/** Where the configured observer leaves its next signed window for this program: outside the checkout, private to this person, like the other reports. */
+export function outcomeInbox(home: string, program: string, env: NodeJS.ProcessEnv): { root: string; file: string; path: string } {
+  const root = resolve(env.HOME || homedir()), path = join(recordDir(repoId(home), env), "journeys", "reports", `outcome-${program}.json`);
+  return { root, file: relative(root, path), path };
+}
+
+export interface CollectedOutcome { state: "admitted" | "refused"; say: string; /** names the file's content, so one report is taken once */ digest: string }
+
+/** Takes the report the observer left, if there is a new one, and admits it exactly as `loki deploy outcome --report` does.
+ * Null: nothing new to take. A report past the agreed freshness is left alone; the overdue reading already asks a person for it. */
+export async function collectProgramOutcome(home: string, program: string, env: NodeJS.ProcessEnv,
+    taken: (digest: string) => boolean = () => false): Promise<CollectedOutcome | null> {
+  if (!/^[a-f0-9]{16}$/.test(program)) return null;
+  const inbox = outcomeInbox(home, program, env);
+  if (!lstatSync(inbox.path, { throwIfNoEntry: false })) return null;
+  let digest = "unreadable";
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(effectBytes(inbox.root, inbox.file, 64 * 1024));
+    digest = sha256(text);
+    if (taken(digest)) return null;
+    const report: unknown = JSON.parse(text);
+    if (repeatedName(text) !== null || !report || typeof report !== "object" || Array.isArray(report))
+      return { state: "refused", say: "The observer's file is not one JSON report without duplicate fields.", digest };
+    const path = join(home, ".loki", "milestones", program + ".json");
+    const state = planOutcomeState({ path, rec: JSON.parse(readFileSync(path, "utf8")) as ProgramRecord });
+    if (state.state !== "confirmed" || !state.outcome.observer) return null;
+    const { target, environment, max_age_s } = state.outcome.observer;
+    if (Date.parse(String((report as { ended_at?: unknown }).ended_at)) + max_age_s * 1000 <= Date.now()) return null;
+    const last = readShipJournal(recordDir(repoId(home), env)).lines.findLast(l => l.kind === "program" && l.target === target &&
+      l.environment === environment && l.data["program"] === program);
+    const composite_sha256 = last?.data["composite_sha256"];
+    if (!last || typeof composite_sha256 !== "string") return null;
+    const view = await programMeasurement(home, { program, move: last.id, target, environment, composite_sha256 }, env, report);
+    return { state: "admitted", say: `The observer's window for ${target} in ${environment} was recorded: ${view.observation}.`, digest };
+  } catch (e) {
+    return { state: "refused", say: e instanceof Error ? redactSecrets(e.message.split("\n", 1)[0]!) : "The observer's report could not be taken.", digest };
+  }
+}
+
+/** A person cuts traffic to the running build, or puts it back, with the target's own isolate and restore commands. Off unless the team
+ * names those commands in its policy file. Nothing calls this by itself, and a command that does not confirm is never run again by Loki. */
+export async function containProgram(home: string, ask: MeasurementAsk & { act: "isolate" | "restore"; by: string },
+    env: NodeJS.ProcessEnv = process.env): Promise<{ ok: boolean; say: string; id?: string }> {
+  checkMeasurementAsk(ask);
+  const no = (say: string) => ({ ok: false, say });
+  const session = sessionProblem(env);
+  if (session) return no(session);
+  if (!ask.by || personOf(ask.by, env) !== ask.by) return no("Name the person who is doing this.");
+  const p = placeOf(home, env), journal = readShipJournal(p.recordDir);
+  if (!journal.complete) return no("The signed deployment history is incomplete.");
+  // A running move is named first: a program move writes its own start line, so the move the person holds is no longer the latest one.
+  const going = running(journal.lines, ask.target, ask.environment);
+  if (going) return no(`${busyReason(going)}. If this cannot wait, use your platform's own controls.`);
+  const move = journal.lines.findLast(l => l.kind === "program" && l.target === ask.target && l.environment === ask.environment);
+  if (!move?.trusted || move.id !== ask.move || move.data["program"] !== ask.program || move.data["composite_sha256"] !== ask.composite_sha256)
+    return no("This is not the latest move of this program on that target. Review the deployment history.");
+  const target = p.policy.targets.find(t => t.name === ask.target);
+  if (!target || !target.environments.includes(ask.environment)) return no(`${ask.target} in ${ask.environment} is not on the allow list in .loki/policies.json`);
+  const argv = target.provider === "command" ? target.command?.[ask.act] : undefined;
+  if (!argv?.length) return no(`Loki cannot ${ask.act} traffic for target ${target.name}. Use your platform's own controls.`);
+  const allowed = target.approvers ?? (ask.environment === "production" ? p.policy.approvers.map(x => x.name) : null);
+  if (allowed && !allowed.includes(ask.by))
+    return no(allowed.length ? `${ask.by} may not do this. ${allowed.join(" or ")} may.` : "Production traffic needs a named approver for this target in .loki/policies.json.");
+  const moved = journal.lines.findLast(l => l.kind === "deploy" && l.target === ask.target && l.environment === ask.environment &&
+    l.data["program_move"] === ask.move)?.commit;
+  if (!moved) return no("This repository has no deployment in that move, so there is nothing here to " + ask.act + ".");
+  // The command acts on the build running now. A take-back or a later deploy leaves another one there than the move put in.
+  const commit = standings(linesFor(journal.lines, target)).find(s => s.target === ask.target && s.environment === ask.environment)?.commit ?? moved;
+  const secrets = stepSecrets({ recordDir: p.recordDir, target: target.name, environment: ask.environment }, target, "deploy", env, p.now());
+  const record = (state: "started" | "done" | "unknown", reason: string): string => {
+    const at = p.now(), id = newShipId(at);
+    appendShip(p.recordDir, { id, at: at.toISOString(), kind: "journey", target: ask.target, environment: ask.environment, commit, by: ask.by,
+      data: { act: "traffic_contain", step: ask.act, state, move: ask.move, program: ask.program, reason, pid: process.pid } });
+    return id;
+  };
+  // Checked and marked under the journal's gate, so two people cannot both start. A line left by a process that is gone does not block.
+  const busy = withGate(`${shipFile(p.recordDir)}.gate`, (): string | null => {
+    const now = readShipJournal(p.recordDir);
+    if (!now.complete) return "The signed deployment history is incomplete.";
+    if (now.lines.findLast(l => l.kind === "program" && l.target === ask.target && l.environment === ask.environment)?.id !== ask.move)
+      return "This is not the latest move of this program on that target. Review the deployment history.";
+    const moving = running(now.lines, ask.target, ask.environment);
+    if (moving) return `${busyReason(moving)}. If this cannot wait, use your platform's own controls.`;
+    const open = now.lines.findLast(l => l.trusted && l.kind === "journey" && l.data["act"] === "traffic_contain" &&
+      l.target === ask.target && l.environment === ask.environment);
+    if (open?.data["state"] === "started" && alive(open.data["pid"]))
+      return `${open.by} is running the ${String(open.data["step"])} command for ${ask.target} in ${ask.environment} now, wait for it to end.`;
+    record("started", `${ask.act} traffic: started`);
+    return null;
+  });
+  if (busy) return no(busy);
+  const filled = argv.map(a => a.replace(/\{commit\}|\{environment\}|\{target\}/g,
+    token => token === "{commit}" ? commit : token === "{environment}" ? ask.environment : target.name));
+  // Loki sets no wait of its own here, as for the target's other commands.
+  const got = await runStep(filled, { cwd: home, secrets, timeoutMs: 2_147_483_647, env });
+  if (got.code !== 0) {
+    const say = `The ${ask.act} command ended with exit ${got.code}: ${redactSecrets((got.stderr || got.stdout).trim().split("\n")[0]!.slice(0, 200)) || "it said nothing"}. ` +
+      `What ${ask.environment} serves is unknown. Check the platform before doing anything else.`;
+    return { ok: false, say, id: record("unknown", say) };
+  }
+  const say = `The ${ask.act} command finished for ${target.name} in ${ask.environment}. Loki did not read the traffic back: check it on the platform. ` +
+    "Only this repository's target was changed.";
+  return { ok: true, say, id: record("done", say) };
+}
+
 /** A promotion and a retry need the same proof of the active deployment.
  * Reusing children under a new coordinator ID would break their signed links. */
 function activeProgram(home: string, before: Ask, walk: Walk, env: NodeJS.ProcessEnv, reason: string) {
   try {
-    const parent = runsOf(home, before, walk, env).findLast((l) => l.data["ok"] === true), rows = parent?.data["moved"];
-    if (!parent) return reason;
-    if (walk.merged) {
+    if (walk.writers && writerModeHold(before, walk, env, true)) return reason;
+    const attempts = runsOf(home, before, walk, env);
+    if (walk.writers && attempts.length !== 1) return reason;
+    const parent = attempts.findLast((l) => l.data["ok"] === true), rows = parent?.data["moved"];
+    if (!parent || !isDeepStrictEqual(parent.data["receiver_pins"], receiverPins(before, walk, env))) return reason;
+    if (walk.merged || walk.writers) {
       const journal = moveJournal(programRecord(home, env, walk), before.target, true);
       if (!journal || !completeHandoff(journal, parent) ||
           journal.findLast((l) => l.kind === "program" && l.target === before.target && l.environment === before.environment)?.id !== parent.id ||
-          !isDeepStrictEqual(parent.data["order"], walk.merged.steps.map(s => s.name))) return reason;
+          !isDeepStrictEqual(parent.data["order"], programSteps(walk).map(s => s.name))) return reason;
     }
     if (!Array.isArray(rows) || rows.length !== walk.statement.steps.length) return reason;
     for (const [i, step] of programSteps(walk).entries()) {
@@ -1350,10 +2545,14 @@ function activeProgram(home: string, before: Ask, walk: Walk, env: NodeJS.Proces
       if (walk.rehearsal || walk.merged) {
         const journal = moveJournal(p.recordDir, before.target, true);
         if (!journal || busyAt(walk, journal, before)) return rehearsalChanged(step);
-        if (walk.merged) {
+        if (walk.merged || walk.writers) {
           const child = completed(journal, now.deploy);
           if (!child || child.kind !== "deploy" || child.commit !== step.head || child.data["program_move"] !== parent.id ||
-              !completeHandoff(journal, child)) return rehearsalChanged(step);
+              (walk.writers && (child.data["verified"] !== true ||
+                !p.writerArchive || !isDeepStrictEqual(child.data["writer_protected"], writerArchivePin(p.writerArchive)) ||
+                !isDeepStrictEqual(child.data["program_expectation"], programExpectation(walk)))) ||
+              !completeHandoff(journal, child) || (walk.assignedSingle && (!p.expectedBuild ||
+                !installedInRehearsal({ ...p, phaseBuild: p.expectedBuild }, before, child)))) return rehearsalChanged(step);
         }
       }
       if (!rehearsalMatches(p, before, now)) return rehearsalChanged(step);
@@ -1377,6 +2576,9 @@ const stale = (s: ProgramStep, walk: Walk): ProgramStepMove => stepMove(s, walk,
 
 /** Check both commit and deployment identity again immediately before a reversal. rollBack repeats the comparison under its gate. */
 async function undo(s: ProgramStep, a: Ask, walk: Walk, env: NodeJS.ProcessEnv, own: Map<string, string>, parent: ParentMove, reason: string): Promise<ProgramStepMove> {
+  if (walk.writers) return stepMove(s, walk, "held", { say: ["Protected writer rollback requires authority for the exact prior archives. Review the original assignment."] });
+  const writersCurrent = () => !walk.writers || !(walk.workspace?.hold() ?? writerModeHold(a, walk, env));
+  if (parent.receiverGuard?.() === false || !writersCurrent()) return stale(s, walk);
   const here = current(s, a, walk, env, own);
   if (!here?.matches || here.now?.commit !== s.head || (walk.workspace && !rehearsalMatches(here.p, a, here.now)) || (walk.merged && walk.workspace?.hold())) return stale(s, walk);
   if (walk.phases) {
@@ -1388,8 +2590,9 @@ async function undo(s: ProgramStep, a: Ask, walk: Walk, env: NodeJS.ProcessEnv, 
     if (walk.phases.ordinary && !walk.phases.maxAge) here.p.expectedBuild = build;
     else here.p.phaseBuild = build;
     here.p.rehearsalParent = () => parent.owned() && valid(m.key);
-  } else if (walk.rehearsal) here.p.rehearsalParent = parent.owned;
-  const r = await rollBack(here.p, { target: a.target, environment: a.environment, by: a.by, program_move: parent.id, reason: `program ${a.program}: ${reason}` });
+  } else if (walk.rehearsal) here.p.rehearsalParent = () => parent.owned() && parent.receiverGuard?.() !== false && writersCurrent();
+  const r = await rollBack(here.p, { target: a.target, environment: a.environment, by: a.by, program_move: parent.id,
+    ...(parent.receiverGuard && !walk.rehearsal ? { deliveryOn: parent.receiverGuard } : {}), reason: `program ${a.program}: ${reason}` });
   if (r.id && r.end === "rolled back") own.set(repoOf(s), r.id);
   return stepMove(s, walk, r.refused.length ? "refused" : r.end ?? "failed", { id: r.id, say: [...r.refused, ...r.say] });
 }
@@ -1473,7 +2676,8 @@ function keyProblem(): string | null {
 const printable = (value: string) => redactSecrets(String(value).replace(UNSAFE_TERMINAL_CHARS_RE, " ").replace(/https?:\/\/\S+/ig, "[address]"));
 
 /** Read evidence up to the first reservation. No host observations or authority to move, even when every local check passes. */
-export async function planProgram(home: string, request: Omit<Ask, "by">, env: NodeJS.ProcessEnv) {
+export async function planProgram(home: string, request: Omit<Ask, "by">, env: NodeJS.ProcessEnv, writerAuthority?: WriterTerminalAuthority,
+    retainInstallation?: (current: () => boolean) => void, retainReceiver?: (read: PairedReceiverRead) => void) {
   const a = { ...request, by: "local review" };
   const review: Review = { target: a.target, inspected: new Map() };
   const refused: string[] = [];
@@ -1481,11 +2685,11 @@ export async function planProgram(home: string, request: Omit<Ask, "by">, env: N
   const unchecked = ["Host pull requests, reviews and merge status", "Live service health, credentials and provider calls",
     "Deployment locks, new checks, database changes and rollback execution",
     "Pending messages and customer actions already taken. Check for delayed or duplicate deliveries before retrying."];
-  let walk: Walk | undefined, pending: ReturnType<typeof previewStart> = null;
+  let walk: Walk | undefined, pending: ReturnType<typeof previewStart> = null, confirmedMove: string | undefined;
   try {
     const issue = keyProblem();
     if (issue) refused.push(issue);
-    else walk = await readProgramBuilds(home, a, env, review);
+    else walk = await readProgramBuilds(home, a, env, review, writerAuthority);
     if (walk?.statement) {
       const c = walk.statement;
       checked.push("Local signature, signed step order and referenced receipt hashes");
@@ -1495,13 +2699,20 @@ export async function planProgram(home: string, request: Omit<Ask, "by">, env: N
       if (!isDeepStrictEqual(c.rollback_order, c.steps.map(s => s.name).reverse()))
         refused.push("The signed rollback order does not reverse delivery.");
       if (walk.workspace) checked.push("Workspace configuration, joint evidence and local branch tips");
+      if (walk.writers) checked.push(walk.assignedReceiver ? "Original worker output and current permission for the read-only receiver" :
+        walk.assignedSingle ? "The Hub terminal receipt for this repository and its signed output" :
+        "The Hub terminal receipt for the exact writer roster and signed output");
       if (!walk.refused.length) {
         const journal = moveJournal(programRecord(home, env, walk), a.target, true);
         const unfinished = journal && busyAt(walk, journal, a);
         if (!journal || unfinished) refused.push("The parent deployment journal is incomplete, untrusted or has unfinished work.");
         const result = await checkForward(home, a, env, walk);
         if (unfinished) pending = previewStart(home, a, walk, env);
-        if (("ok" in result && result.ok) || walk.phases?.complete) checked.push("The complete signed sequence already appears in the local rehearsal history.");
+        if (("ok" in result && result.ok) || walk.phases?.complete) {
+          checked.push("The complete signed sequence already appears in the local rehearsal history.");
+          if (walk.writers && "ok" in result && result.ok && !walk.workspace?.hold() && !writerModeHold(a, walk, env))
+            confirmedMove = result.move_id;
+        }
         else if (review.inspected.size !== c.steps.length) refused.push("Some steps could not be checked against the current target.");
         if (review.inspected.size) checked.push("For inspected steps, local deploy policy, commit, recorded approvals, prerequisites and migration plan");
         if (!walk.rehearsal) refused.push("Current provider state needs a separate live check.");
@@ -1531,7 +2742,7 @@ export async function planProgram(home: string, request: Omit<Ask, "by">, env: N
     const now = current?.now;
     const pointer = p && now?.state === "unknown" && now.commit === s.head && pending?.step === s.name && pending.id === now.deploy
       ? startPointerMatches(p, a, pending.id, s.head) ? "matches_unconfirmed_start" : "different_or_unreadable" : null;
-    const service = ws?.members.find(m => m.key === repoOf(s))?.id;
+    const service = walk?.assignedSingle ? s.origin : ws?.members.find(m => m.key === repoOf(s))?.id;
     return { step: printable(s.name), service: service ? printable(service) : null, branch: printable(s.branch),
       commit: s.head, label: s.label, owners: s.owners.map(printable),
       proofs: s.proofs.map(r => ({ phase: r.phase, receipt_sha256: r.receipt_sha256, verdict: r.verdict })),
@@ -1542,12 +2753,30 @@ export async function planProgram(home: string, request: Omit<Ask, "by">, env: N
       holds: got?.holds.map(h => ({ class: h.class, approvers: h.approvers.map(printable), approved_by: h.approved_by && printable(h.approved_by) })) ?? [],
       next: got?.next ?? null, refused: got?.refused.map(printable) ?? [] };
   });
+  if (walk?.assignedReceiver && walk.writers) {
+    const read = pairedReceiverRead(a, walk, env);
+    if (read) retainReceiver?.(read);
+    else refused.push("The read-only receiver must already serve the approved revision in this local environment. Its owner must confirm the installation.");
+  }
   const ok = refused.length === 0 && !!c && steps.length > 0;
   if (walk?.phases?.observations) {
     unchecked[unchecked.length - 1] = "The application report is operator controlled. Loki cannot independently confirm external effects.";
     for (const o of walk.phases.observations) if (o.state === "observed_clear") checked.push(o.environment + ": " + o.reason);
   }
-  return { mode: "local_review", ok, authorized: false, ...(walk?.phases?.observations ? { reconciliation: walk.phases.observations } : {}), program: a.program, target: a.target, environment: a.environment,
+  // Reopen installed bytes and signed parent/children synchronously at the
+  // Hub's commit boundary. A completed asynchronous review can be stale then.
+  if (ok && confirmedMove && walk?.writers && retainInstallation) {
+    const retained = walk, move = confirmedMove;
+    retainInstallation(() => {
+      try {
+        if (!retained.filesCurrent?.() || retained.workspace?.hold() || retained.refused.length) return false;
+        const active = activeProgram(home, a, retained, env, REHEARSAL_CHANGED);
+        return typeof active !== "string" && active.parent.id === move && !retained.refused.length;
+      } catch { return false; }
+    });
+  }
+  return { mode: "local_review", ok, authorized: false, ...(ok && confirmedMove ? { confirmed_move: confirmedMove } : {}),
+    ...(walk?.phases?.observations ? { reconciliation: walk.phases.observations } : {}), program: a.program, target: a.target, environment: a.environment,
     prerequisite: NEEDS[a.environment], rehearsal: walk?.rehearsal ?? null, composite_sha256: walk?.digest ?? null,
     signed_verdict: c?.verdict ?? null, outcome: review.outcome ?? null, workspace: ws ? { name: printable(ws.name), revision: ws.revision,
       compatibility_sha256: ws.compatibility?.path_sha256 ?? null } : null, order: steps.map(s => s.step),
@@ -1556,13 +2785,101 @@ export async function planProgram(home: string, request: Omit<Ask, "by">, env: N
 
 /** Moves every step to the environment in the order of the statement; a step whose build is live there already is left as it is. The first step that does not end
  *  accepted stops the walk. With its new build there, or perhaps there, the steps before it stay; else they are taken back in reverse. */
-export async function deployProgram(homeDir: string, a: Ask, env: NodeJS.ProcessEnv = process.env): Promise<ProgramMove> {
-  return forward(homeDir, a, env, await readProgramBuilds(homeDir, a, env));
+export async function deployProgram(homeDir: string, a: Ask, env: NodeJS.ProcessEnv = process.env,
+    writerAuthority?: WriterTerminalAuthority, recovery?: RecoveryAuthority): Promise<ProgramMove> {
+  const walk = await readProgramBuilds(homeDir, a, env, undefined, writerAuthority);
+  walk.recovery = recovery;
+  return forward(homeDir, a, env, walk);
 }
+/** Only an explicitly configured independent observer changes the promotion
+ * policy. A target can still be installed to collect its first measurement.
+ * A later environment requires the same fresh, met observation throughout
+ * dispatch. No observation or lost sidecar can prevent reversal. */
+async function forwardOutcome(home: string, a: Ask, walk: Walk, env: NodeJS.ProcessEnv) {
+  const { programOutcomePresent, isProgram, outcomePath, storedOutcome } = await import("../plan/record.ts");
+  const path = join(home, ".loki", "milestones", a.program + ".json");
+  const expected = walk.statement.expectation_sha256;
+  const failure = (why: string) => () => why;
+  const changed = "The agreed customer target is missing or has changed. Restore the original target or rebuild and review the program.";
+  const unsigned = "The customer target has no matching signed commitment. Rebuild and review the program before moving it.";
+  if (!expected) return () => {
+    if (programOutcomePresent({ path })) return unsigned;
+    try {
+      // Legacy statements can have no program record. A retained decision
+      // still requires its signed agreement even if the sidecar disappeared.
+      const entry = lstatSync(path, { throwIfNoEntry: false });
+      if (!entry) return null;
+      if (!entry.isFile()) return changed;
+      const text = readFileSync(path, "utf8");
+      if (repeatedName(text) !== null) return changed;
+      const rec = JSON.parse(text) as Partial<ProgramRecord>;
+      return rec.outcome_boundary != null || rec.answers?.some(a =>
+        a.outcome_id != null || a.outcome_action === "attach" || a.outcome_action === "acknowledge") ? unsigned : null;
+    } catch { return changed; }
+  };
+  try {
+    const goalBytes = readFileSync(path, "utf8");
+    if (repeatedName(goalBytes) !== null) return failure(changed);
+    const rec: unknown = JSON.parse(goalBytes);
+    if (!isProgram(rec) || !rec.complete || rec.spec_sha256 !== walk.statement.goal_sha256) return failure(changed);
+    const file = outcomePath({ path });
+    const bytes = privateReport(file, 4096);
+    const goal = storedOutcome({ path, rec }, new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (!goal || !matchesAgreedGoal(path, rec, walk.statement, goal)) return failure(changed);
+    const commitment = () => {
+      try {
+        return walk.filesCurrent?.() && readFileSync(path, "utf8") === goalBytes &&
+          privateReport(file, 4096).equals(bytes) ? null : changed;
+      } catch { return changed; }
+    };
+    const observer = goal.observer;
+    if (!observer) return commitment;
+    if (observer.target !== a.target) return failure("The destination differs from the signed outcome target.");
+    const prior = observer.environment;
+    if (prior === a.environment) {
+      const { id: _id, observation: _state, measurement: _prior, ...agreement } = goal;
+      walk.observedAgreement = agreement;
+    }
+    if (prior === "production" || prior === a.environment || a.environment === "preview") return commitment;
+    const reason = "Promotion needs the current " + prior + " installation to meet its signed outcome in a fresh observation window.";
+    const composite_sha256 = walk.digest;
+    const last = runsOf(home, { ...a, environment: prior }, walk, env).at(-1);
+    if (!composite_sha256 || !last || last.data["ok"] !== true) return failure(reason);
+    try {
+      const { outcomePromotion } = await import("./business_outcome.ts");
+      const { root, boundary, current } = await measurementContext(home,
+        { program: a.program, move: last.id, target: a.target, environment: prior, composite_sha256 }, env, walk.writers?.authority);
+      if (boundary.scope !== (walk.rehearsal ? "rehearsal" : "deployment") ||
+          boundary.expectation_sha256 !== expected || (walk.merged && boundary.release_sha256 !== walk.merged.release) ||
+          (walk.writers && boundary.release_sha256 !== walk.writers.protected?.receipt_sha256))
+        return failure(reason);
+      const latest = () => {
+        const policy = outcomePromotion(root, boundary);
+        return policy.state === "eligible" ? policy.pin : null;
+      };
+      const pin = latest();
+      if (!pin) return failure(reason);
+      walk.outcomeGate = pin;
+      return () => {
+        try {
+          return commitment() ?? (current() && isDeepStrictEqual(latest(), pin) ? null : reason);
+        } catch { return reason; }
+      };
+    } catch { return failure(reason); }
+  } catch { return failure(changed); }
+}
+
 async function checkForward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, walk: Walk) {
   if (!walk.statement) return result(a, walk, { ok: false });
   const steps = programSteps(walk);
   checkMode(homeDir, a, walk, env);
+  if ((walk.statement.goal_context?.workspace_sha256 || walk.assignedSingle || walk.assignedReceiver) && walk.refused.length) return result(a, walk, { ok: false });
+  const agreement = await forwardOutcome(homeDir, a, walk, env);
+  const issue = agreement();
+  if (issue) {
+    walk.refused.push(issue);
+    return result(a, walk, { ok: false });
+  }
   const retry = walk.review ? null : interruptedPreview(homeDir, a, walk, env);
   if (!walk.workspace && !walk.review && !retry && !walk.refused.length) {
     const last = runsOf(homeDir, a, walk, env).at(-1);
@@ -1570,6 +2887,8 @@ async function checkForward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, wal
       walk.refused.push("An older deployment stopped before all service locations could be verified. Reconcile the unfinished service before retrying.");
   }
   const retryPlace = (s: ProgramStep, p: Place): Place => {
+    const expectation = programExpectation(walk);
+    if (expectation) p = { ...p, programExpectation: expectation };
     if (retry?.step === s.name) return { ...p, pendingPreview: retry.id };
     if (walk.phases) {
       const build = walk.phases.builds.get(s.name)!;
@@ -1607,7 +2926,7 @@ async function checkForward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, wal
     if (!walk.refused.length && complete && ![...walk.phases.initial.values()].some((p) => busyAt(walk, p.lines, a))) {
       if (walk.review) return unchanged(complete);
       const issue = await checkPrerequisite() ?? await recheckServing(homeDir, a, walk, env, complete.parent) ??
-        promotionHold(homeDir, a, walk, env);
+        promotionHold(homeDir, a, walk, env) ?? agreement();
       if (issue) walk.refused.push(issue);
       else if (walk.phases.observations && !isDeepStrictEqual(walk.phases.observations, observations(homeDir, a, walk, env)))
         walk.refused.push("The application observation changed during the health checks.");
@@ -1633,6 +2952,8 @@ async function checkForward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, wal
       const build = { target: a.target, environment: a.environment, commit: s.head };
       const got = await (walk.review ? inspectBuild : prepare)(retryPlace(s, p), build);
       walk.review?.inspected.set(s.name, got);
+      if ((walk.assignedSingle || walk.assignedReceiver) && got.plan.migrations.length)
+        walk.refused.push("The protected repository rehearsal cannot run schema migrations.");
       if (t.approvers && got.yes) owners.set(s.name, got.yes);
       for (const why of got.refused) walk.refused.push(`${words(s)}: ${why}`);
     } catch (e) { walk.refused.push(`${words(s)}: ${walk.review ? "the local build or policy could not be checked" : (e as Error).message.split("\n")[0]}`); }
@@ -1642,17 +2963,28 @@ async function checkForward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, wal
   const own = new Map<string, string>(), confirmed = new Map<string, { step: ProgramStep; commit: string }>();
   const applied: ProgramStep[] = [];
   const ready = (reserved?: string): string | null => {
+    if (recoveryOff(a, walk)) return RECOVERY_OFF;
+    const writerHold = writerModeHold(a, walk, env);
+    if (writerHold) return writerHold;
+    const outcome = agreement();
+    if (outcome) return outcome;
     for (const s of steps) {
       const p = walk.places.get(s.name);
       const target = p?.policy.targets.find(t => t.name === a.target);
       if (!p || !target || !windowOpen(target)) return `${words(s)}: the change window closed before the program could proceed.`;
-      if (!target.approvers && !target.change_windows) continue;
+      const before = NEEDS[a.environment];
+      if (target.provider !== "gitops" && !target.approvers && !target.change_windows) continue;
       // A later member may be waiting on a provider. Recheck the entire service
       // set, including earlier members, immediately before its activation.
       try {
         const fresh = productionPolicy(p.repoDir).targets.find(t => t.name === a.target);
         if (!fresh || yesTo(fresh).setup !== yesTo(target).setup || !windowOpen(fresh))
           return `${words(s)}: the target or change window changed during the program.`;
+        if (target.provider === "gitops" && before) {
+          const earlier = heldAt(placeIn(s, { ...a, environment: before }, walk, env), { ...a, environment: before });
+          if (!earlier.matches || earlier.now?.state !== "live" || !earlier.now.healthy || earlier.now.commit !== s.head)
+            return `${words(s)}: confirm the serving revision with the GitOps controller in ${before} before continuing.`;
+        }
         if (target.approvers) {
           const lines = moveJournal(p.recordDir, a.target, true);
           const yes = lines && yesLine(lines, fresh, a.environment, s.head);
@@ -1661,11 +2993,14 @@ async function checkForward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, wal
         }
       } catch { return `${words(s)}: the current target and approval could not be verified.`; }
     }
-    if (!walk.workspace) return null;
-    const hold = walk.workspace.hold() ?? promotionHold(homeDir, a, walk, env);
-    if (hold) return hold;
-    if (walk.phases) return phaseHold(a, walk, env, applied.length, own, reserved);
+    const protectedScope = !!(walk.workspace || walk.assignedSingle);
+    if (protectedScope) {
+      const hold = walk.workspace?.hold() ?? promotionHold(homeDir, a, walk, env);
+      if (hold) return hold;
+      if (walk.phases) return phaseHold(a, walk, env, applied.length, own, reserved);
+    }
     for (const { step, commit } of confirmed.values()) {
+      if (!protectedScope && walk.places.get(step.name)?.policy.targets.find(t => t.name === a.target)?.provider !== "gitops") continue;
       const here = current(step, a, walk, env, own);
       if (!here?.matches || here.now?.commit !== commit || here.now.state !== "live" || !here.now.healthy || !rehearsalMatches(here.p, a, here.now))
         return `${words(step)}: an earlier deployment changed or is no longer healthy. Review the current environment.`;
@@ -1679,6 +3014,31 @@ async function checkForward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, wal
     }
     if (hold) walk.refused.push(hold);
   }
+  // A retry must not re-parent children of an observed release or turn
+  // unrelated live commits into signed work by this program.
+  if (!walk.phases && !walk.merged && walk.statement.expectation_sha256 && !walk.refused.length &&
+      steps.some((s, i) => !(i === 0 && retry?.step === s.name) &&
+        heldAt(walk.places.get(s.name)!, a).now?.commit === s.head)) {
+    const active = activeProgram(homeDir, a, walk, env, changedOutcome);
+    const log = readShipJournal(programRecord(homeDir, env, walk));
+    if (typeof active !== "string" && log.complete &&
+        isDeepStrictEqual(active.parent, log.lines.findLast(l => l.kind === "program" &&
+          l.target === a.target && l.environment === a.environment)) &&
+        active.parent.data["expectation_sha256"] === walk.statement.expectation_sha256 &&
+        active.parent.data["goal_sha256"] === walk.statement.goal_sha256 &&
+        active.parent.data["rehearsal"] === walk.rehearsal &&
+        (!walk.rehearsal || completeHandoff(log.lines, active.parent)) &&
+        steps.every((step, i) => {
+          const place = placeIn(step, a, walk, env);
+          const child = completed(place.lines, active.rows[i].ship);
+          return child?.kind === "deploy" && child.data["program_move"] === active.parent.id &&
+            isDeepStrictEqual(child.data["program_expectation"], programExpectation(walk)) &&
+            child.data["verified"] === true && child.data["end"] === "accepted" &&
+            child.commit === step.head && child.target === a.target && child.environment === a.environment &&
+            !busyAt(walk, place.lines, a);
+        }) && !walk.refused.length && !agreement()) return unchanged(active);
+    walk.refused.push(changedOutcome);
+  }
   if (walk.merged && !walk.refused.length && steps.some((s) => heldAt(walk.places.get(s.name)!, a).now?.commit === s.head)) {
     const active = activeProgram(homeDir, a, walk, env, REHEARSAL_CHANGED);
     if (typeof active !== "string") return unchanged(active);
@@ -1686,20 +3046,33 @@ async function checkForward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, wal
   }
   if (walk.refused.length) return result(a, walk, { ok: false, moved: steps.map((s) => stepMove(s, walk, "refused")) });
 
+  if (walk.observedAgreement) {
+    try { walk.predecessor = priorMiss(homeDir, a, walk, env, walk.observedAgreement); }
+    catch {
+      walk.refused.push("A previous outcome incident could not be linked to this replacement. Review the original signed move and service policies.");
+      return result(a, walk, { ok: false });
+    }
+  }
+  // A caller that brings a permit source may only replace a missed outcome with the approved build: never an ordinary release.
+  if (walk.recovery && !walk.predecessor?.recovery_sha256) {
+    walk.refused.push("This release only replaces a missed outcome with an approved build, and no such approval applies.");
+    return result(a, walk, { ok: false });
+  }
   return { steps, own, confirmed, applied, ready, retryPlace };
 }
 
 async function forward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, walk: Walk): Promise<ProgramMove> {
   const checked = await checkForward(homeDir, a, env, walk);
   if ("ok" in checked) return checked;
-  const { steps, own, confirmed, applied, ready, retryPlace } = checked;
+  const { steps, own, confirmed, applied, retryPlace } = checked;
   const earlier = walk.workspace ? new Set(runsOf(homeDir, a, walk, env).map((l) => l.id)) : null;
   const log = begin(homeDir, a, walk, steps.map((s) => s.name), false, env);
   if (log.busy !== null) { walk.refused.push(log.busy); return result(a, walk, { ok: false, moved: steps.map((s) => stepMove(s, walk, "refused")) }); }
+  const ready = (reserved?: string) => log.receiverGuard?.() === false ? changedOutcome : checked.ready(reserved);
   const moved: ProgramStepMove[] = [];
-  const guarded = steps.some(s => {
+  const guarded = !!walk.statement.expectation_sha256 || steps.some(s => {
     const target = walk.places.get(s.name)?.policy.targets.find(t => t.name === a.target);
-    return target?.approvers || target?.change_windows;
+    return target?.approvers || target?.change_windows || target?.provider === "gitops";
   });
   let stopped: ProgramStep | null = null, stay = false;
   // A reservation supersedes the destination's previous owner. Check its report
@@ -1722,15 +3095,18 @@ async function forward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, walk: Wa
     const here = current(s, a, walk, env, own);
     if (!here) { stopped = s; moved.push(stale(s, walk)); continue; }
     const there = here.now;
-    if (!walk.phases && !walk.merged && here.matches && there?.state === "live" && there.healthy && steps.slice(steps.indexOf(s)).some((x) => repoOf(x) === repoOf(s) && x.head === there.commit) &&
+    if (!walk.statement.expectation_sha256 && !walk.phases && !walk.merged && here.matches && there?.state === "live" && there.healthy && steps.slice(steps.indexOf(s)).some((x) => repoOf(x) === repoOf(s) && x.head === there.commit) &&
         (!earlier || here.lines.some((l) => l.trusted && l.kind === "deploy" && l.id === there.deploy && earlier.has(String(l.data["program_move"]))))) {
       own.set(repoOf(s), there.deploy);
       confirmed.set(repoOf(s), { step: s, commit: there.commit! });
       moved.push(stepMove(s, walk, "accepted", { id: there.deploy, say: ["it was live there already, so it was not moved again"] }));
       continue;
     }
-    if (walk.rehearsal) here.p.rehearsalParent = walk.phases ? () => log.owned() && !ready(repoOf(s)) : log.owned;
+    if (walk.rehearsal) here.p.rehearsalParent = walk.phases || log.receiverGuard || walk.writers ? () => log.owned() && !ready(repoOf(s)) : log.owned;
     if (guarded) here.p.serviceGate = () => ready(repoOf(s)) === null;
+    if (walk.statement.expectation_sha256) here.p.programCoordinator = {
+      recordDir: programRecord(homeDir, env, walk), move: log.id,
+    };
     if (walk.phases?.observations) here.p.rehearsalAdmission = admitted;
     const r = await moveTo(retryPlace(s, here.p), { target: a.target, environment: a.environment, commit: s.head, program_move: log.id, ...(walk.workspace || guarded ? { deliveryOn: () => ready() === null && admitted() } : {}) });
     const end = r.refused.length ? "refused" : r.end ?? "failed";
@@ -1761,7 +3137,7 @@ async function forward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, walk: Wa
       stay = true;
       walk.refused.push(rehearsalChanged(stopped));
     } else {
-      const hold = issue ?? promotionHold(homeDir, a, walk, env);
+      const hold = issue ?? promotionHold(homeDir, a, walk, env) ?? ready();
       if (hold) {
         walk.refused.push(hold);
         stopped = steps.at(-1)!;
@@ -1770,9 +3146,16 @@ async function forward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, walk: Wa
     }
   }
   const back: ProgramStepMove[] = [];
+  const switchedOff = (): boolean => {
+    if (!recoveryOff(a, walk)) return false;
+    if (!walk.refused.includes(RECOVERY_OFF)) walk.refused.push(RECOVERY_OFF);
+    return true;
+  };
+  if (stopped && switchedOff()) stay = true;
   if (stopped && !stay) {
     const restored = new Map<string, ProgramStep>();
     for (const s of applied.reverse()) {
+      if (switchedOff()) break;
       const r = await undo(s, a, walk, env, own, log, `${stopped.name} did not deploy`);
       back.push(r);
       const denied = log.write(result(a, walk, { ok: false, moved, rolled_back: back }), true);
@@ -1786,13 +3169,17 @@ async function forward(homeDir: string, a: Ask, env: NodeJS.ProcessEnv, walk: Wa
 
 /** Takes back, in the reverse order the statement gives, every step whose build is there, stopping at the first that does not go back. A step that was never
  *  reached, or that was taken back by itself, has nothing to take back. */
-export async function rollBackProgram(homeDir: string, a: Ask & { reason: string }, env: NodeJS.ProcessEnv = process.env): Promise<ProgramMove> {
-  return reverse(homeDir, a, env, await readProgramBuilds(homeDir, a, env));
+export async function rollBackProgram(homeDir: string, a: Ask & { reason: string }, env: NodeJS.ProcessEnv = process.env,
+    writerAuthority?: WriterTerminalAuthority): Promise<ProgramMove> {
+  return reverse(homeDir, a, env, await readProgramBuilds(homeDir, a, env, undefined, writerAuthority));
 }
 async function reverse(homeDir: string, a: Ask & { reason: string }, env: NodeJS.ProcessEnv, walk: Walk, monitor?: MonitorRecovery): Promise<ProgramMove> {
   if (!walk.statement) return result(a, walk, { ok: false });
   const steps = programSteps(walk);
   checkMode(homeDir, a, walk, env);
+  if (walk.writers) walk.refused.push("Protected writer rollback requires authority for the exact prior archives. Review the original assignment.");
+  if ((walk.statement.goal_context?.workspace_sha256 || walk.assignedSingle || walk.assignedReceiver) && walk.refused.length) return result(a, walk, { ok: false });
+  const production = a.environment === "production" && !walk.rehearsal;
   const order = [...steps].reverse();
   if (JSON.stringify(order.map((s) => s.name)) !== JSON.stringify(walk.statement.rollback_order)) walk.refused.push("The rollback order does not reverse the signed deployment order.");
   // actAt keeps trace ids across redeployments. Only the signed program move and the child's explicit link to it establish ownership.
@@ -1824,21 +3211,24 @@ async function reverse(homeDir: string, a: Ask & { reason: string }, env: NodeJS
     const id = expected.get(s.name);
     if (id) {
       const linked = completed(lines, id);
-      if (!linked || !isMove(linked) || linked.target !== a.target || linked.environment !== a.environment) {
+      if (!linked || !isMove(linked) || linked.target !== a.target || linked.environment !== a.environment ||
+          (production && linked.commit !== s.head)) {
         walk.refused.push(`${words(s)}: the recorded deployment is missing from this checkout. Review the original service history.`);
         continue;
       }
     }
     const history = settled(lines).filter((l) => isMove(l) && l.target === a.target && l.environment === a.environment && l.commit === s.head);
     const last = history.at(-1);
-    if (!last) continue;
     const deployments = history.filter((l) => l.kind === "deploy");
     const ownMove = (l: typeof deployments[number]): boolean => {
       const ids = l.data["ids"] as { goal?: string; work?: string } | undefined;
       const move = l.data["program_move"];
       return ids?.goal === a.program && ids.work === `program-${a.program}` && typeof move === "string" && runs.has(move);
     };
-    if (!deployments.some(ownMove)) continue;
+    if (!last || !deployments.some(ownMove)) {
+      if (production && id) walk.refused.push(`${words(s)}: the recorded deployment is independent of this program. Reconcile it with the service owner before reversing its dependencies.`);
+      continue;
+    }
     if (!ownMove(deployments.at(-1)!)) { walk.refused.push(`${words(s)}: a later deployment of this commit belongs to another operation`); continue; }
     if (!matches) { walk.refused.push(`${words(s)}: the target configuration changed or cannot be verified`); continue; }
     if (walk.workspace && !rehearsalMatches(p, a, now)) { walk.refused.push(rehearsalChanged(s)); continue; }
@@ -1867,26 +3257,39 @@ async function reverse(homeDir: string, a: Ask & { reason: string }, env: NodeJS
   if (log.busy !== null) { walk.refused.push(log.busy); return result(a, walk, { ok: false, rolled_back: order.map((s) => stepMove(s, walk, "refused")) }); }
   const back: ProgramStepMove[] = [];
   let stopped = false;
+  let waits: string | null = null;
   for (const s of order) {
     if (!here.includes(s)) { back.push(stepMove(s, walk, "not there")); continue; }
     if (stopped) { back.push(stepMove(s, walk, "not reached")); continue; }
-    const r = await undo(s, a, walk, env, own, log, a.reason);
+    let r: ProgramStepMove;
+    try { r = await undo(s, a, walk, env, own, log, a.reason); }
+    catch { r = stepMove(s, walk, "held", { say: ["The rollback outcome could not be confirmed. Review this service's signed history."] }); }
     back.push(r);
-    if (r.end !== "rolled back" || !restoredTogether(a, walk, env, own, restored, s)) stopped = true;
-    const denied = log.write(result(a, walk, { ok: false, order: names, rolled_back: back }), true);
-    if (denied) return denied;
-    if (walk.phases && !stopped && (walk.workspace!.hold() || !reversible(steps.indexOf(s)))) {
-      walk.refused.push(rehearsalChanged(s));
-      stopped = true;
+    const restoredHere = r.end === "rolled back" && restoredTogether(a, walk, env, own, restored, s);
+    // The phase reading goes by this rollback's own progress row, so a restored phased step is written before it is read.
+    // One row per step: that reading refuses a repeated one.
+    const early = restoredHere && !!walk.phases;
+    if (early) {
+      const denied = log.write(result(a, walk, { ok: false, order: names, rolled_back: back, waits }), true);
+      if (denied) return denied;
     }
+    if (!restoredHere || (walk.phases && (walk.workspace!.hold() || !reversible(steps.indexOf(s))))) {
+      if (restoredHere) walk.refused.push(rehearsalChanged(s));
+      walk.refused.push(`${words(s)}: group recovery stopped. Escalate to the service owners and reconcile the signed deployments before continuing.`);
+      stopped = true;
+      waits = s.name;
+    }
+    if (early) continue;
+    const denied = log.write(result(a, walk, { ok: false, order: names, rolled_back: back, waits }), true);
+    if (denied) return denied;
   }
   if (!stopped && walk.phases) {
     const issue = await checkPhaseHealth(a, walk, env, 0, own);
     if (issue || !reversible(0)) {
-      walk.refused.push(issue ?? REHEARSAL_CHANGED);
+      walk.refused.push(issue ?? REHEARSAL_CHANGED, "Escalate to the service owners and verify the restored group before continuing.");
       stopped = true;
     }
   }
-  const m = result(a, walk, { ok: !stopped, move_id: log.id, order: names, rolled_back: back });
+  const m = result(a, walk, { ok: !stopped, move_id: log.id, order: names, rolled_back: back, waits });
   return log.done(m);
 }

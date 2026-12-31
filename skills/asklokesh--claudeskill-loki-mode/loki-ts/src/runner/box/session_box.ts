@@ -13,7 +13,7 @@ import type { CheckpointStore } from "../ckpt/types.ts";
 import { harnessOutputs } from "../../util/config_fence.ts";
 import { hubHeaders, namedHub, SECRET_DIRS, SECRET_FILE_GLOBS } from "../../util/credential_env.ts";
 import { githubRepoOf } from "../../util/receipt_record.ts";
-import { envStoreDir, envStoreOf, folderStore, stale, type EnvStore } from "./env_store.ts";
+import { envStoreDir, envStoreOf, folderStore, stale, type EnvRef, type EnvStore } from "./env_store.ts";
 import { commitBox, spawnExec, type BoxLimits } from "./container.ts";
 import { boxIdFor, installId } from "./labels.ts";
 import { boxEndMinutes, isolationRefusal, openDriver, requiredIsolation } from "./open.ts";
@@ -103,9 +103,9 @@ function untar(bytes: Uint8Array, limit: number): { name: string; data: Uint8Arr
 // ---- what runs inside the box: plain sh, git only ----
 const PRELUDE = 'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="*"; ';
 // $1 = the input folder, $2 = the snapshot commit, $3 = the base, the rest = folders the session expects to find: the box sees the same uncommitted work as the folder outside.
-const CLONE = `set -e; mkdir -p ${BOX_WORK}; cd ${BOX_WORK}; git init -q; git bundle unbundle "$1/work.bundle" >/dev/null; git checkout -q -f --detach "$2"; git reset -q --mixed "$3"; if [ -d "$1/files" ]; then cp -R "$1/files/." ${BOX_WORK}/; fi; mkdir -p ${BOX_WORK}/.loki ${BOX_SCRATCH} ${BOX_OUT}; if [ -d "$1/scratch" ]; then cp -R "$1/scratch/." ${BOX_SCRATCH}/; fi; : > ${BOX_DENIED}; shift 3; for d in "$@"; do mkdir -p "$d"; done`;
-// $1 = the output folder, $2 = the base, $3 = a private index file: a snapshot with a temp index; the box's HEAD, branch and index do not move.
-const SNAP = `cd ${BOX_WORK} || exit 1; mkdir -p "$1"; export GIT_INDEX_FILE="$3"; rm -f "$GIT_INDEX_FILE"; git add -A . || exit 1; git rm -r -q --cached --ignore-unmatch -- .loki || exit 1; t=$(git write-tree) || exit 1; c=$(git -c user.name=loki -c user.email=loki@localhost commit-tree "$t" -p HEAD -m "loki box snapshot") || exit 1; git update-ref refs/loki/snap "$c" || exit 1; git bundle create "$1/snap.bundle" refs/loki/snap "^$2" >/dev/null 2>&1`;
+const CLONE = `set -e; mkdir -p ${BOX_WORK}; cd ${BOX_WORK}; git init -q; git bundle unbundle "$1/work.bundle" >/dev/null; git checkout -q -f --detach "$2"; git clean -ffdq; git reset -q --mixed "$3"; if [ -d "$1/files" ]; then cp -R "$1/files/." ${BOX_WORK}/; fi; mkdir -p ${BOX_WORK}/.loki ${BOX_SCRATCH} ${BOX_OUT}; if [ -d "$1/scratch" ]; then cp -R "$1/scratch/." ${BOX_SCRATCH}/; fi; : > ${BOX_DENIED}; shift 3; for d in "$@"; do mkdir -p "$d"; done`;
+// $1 = the output folder, $2 = the base, $3 = a private index file, $4 = the snapshot the box started from, so a tracked file that git ignores stays in it: a snapshot with a temp index; the box's HEAD, branch and index do not move.
+const SNAP = `cd ${BOX_WORK} || exit 1; mkdir -p "$1"; export GIT_INDEX_FILE="$3"; rm -f "$GIT_INDEX_FILE"; git read-tree "$4" || exit 1; git add -A . || exit 1; git reset -q "$4" -- .loki || exit 1; t=$(git write-tree) || exit 1; c=$(git -c user.name=loki -c user.email=loki@localhost commit-tree "$t" -p HEAD -m "loki box snapshot") || exit 1; git update-ref refs/loki/snap "$c" || exit 1; git bundle create "$1/snap.bundle" refs/loki/snap "^$2" >/dev/null 2>&1`;
 // $1 = the output folder, the rest = files under .loki the stage asked for. The session's own outputs only, regular files not over 64 MB, copied to one folder that is then fetched.
 const OUTPUTS = `o=$1; shift; mkdir -p "$o/dot-loki"; cd ${BOX_WORK}/.loki 2>/dev/null || exit 0; for f in "$@" iteration-*.log bounds-*.jsonl metrics/result-cost-*.json metrics/partial-usage-*.json sessions/e10-session-*.json runs/*/e10-session-*.json; do if [ -f "$f" ] && [ ! -L "$f" ] && [ "$(wc -c < "$f")" -le ${MAX_FILE} ]; then mkdir -p "$o/dot-loki/$(dirname "$f")" && cp "$f" "$o/dot-loki/$f"; fi; done; exit 0`;
 // What the session left in its scratch folder (its proof script and what it printed): regular files not over 8 MB, no packages.
@@ -173,10 +173,12 @@ export interface BoxIo { out: (chunk: string) => void; err: (line: string) => vo
   keeping?: (saved: Promise<void>) => void; now?: () => number; sleep?: (ms: number) => Promise<void> }
 
 /** The Hub's row for a saved environment gets the last start; a Hub that does not answer changes nothing. */
-async function tellUsed(repo: string, ms: number, fellBack: boolean, run: string): Promise<void> {
+async function tellUsed(repo: string, ref: EnvRef, ms: number, fellBack: boolean, run: string): Promise<void> {
   const url = namedHub(process.env);
   if (!url) return;
-  await fetch(`${url}/v1/envs/used`, { method: "PUT", headers: { ...hubHeaders(process.env, url), "content-type": "application/json" }, body: JSON.stringify({ repo, ms, fell_back: fellBack, run }), signal: AbortSignal.timeout(3000) }).catch(() => undefined);
+  await fetch(`${url}/v1/envs/used`, { method: "PUT", headers: { ...hubHeaders(process.env, url), "content-type": "application/json" }, body: JSON.stringify({
+    repo, ms, fell_back: fellBack, run, saved: { commit: ref.commit, ref: ref.ref, store: ref.store },
+  }), signal: AbortSignal.timeout(3000) }).catch(() => undefined);
 }
 
 /** Whether the Hub says to keep environments; no Hub or no answer means no. */
@@ -205,6 +207,21 @@ async function tellKept(ref: unknown): Promise<void> {
   await fetch(`${url}/v1/envs`, { method: "PUT", headers: { ...hubHeaders(process.env, url), "content-type": "application/json" }, body: JSON.stringify(ref), signal: AbortSignal.timeout(3000) }).catch(() => undefined);
 }
 
+interface WorkerRuntimeReport {
+  kind: "worker_runtime"; environment: "worker_box"; repo: string; box: string; run: string; head: string;
+  observed_at: string; expires_at: string; saved: Pick<EnvRef, "commit" | "ref" | "store">;
+}
+
+const runtimeHub = (): string | null => {
+  const url = namedHub(process.env);
+  return url && hubHeaders(process.env, url).authorization?.startsWith("Bearer lkr_") ? url : null;
+};
+
+async function tellRuntime(url: string, report: WorkerRuntimeReport, action: "observed" | "ended"): Promise<void> {
+  await fetch(`${url}/v1/envs`, { method: "PUT", headers: { ...hubHeaders(process.env, url), "content-type": "application/json" },
+    body: JSON.stringify({ ...report, action }), signal: AbortSignal.timeout(3000) }).catch(() => undefined);
+}
+
 export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Promise<BoxSessionResult> {
   const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep, store = io.store ?? null;
   const key = boxKey(p), id = boxIdFor(key), workDir = resolve(p.workDir);
@@ -214,9 +231,11 @@ export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Prom
   const bareDir = p.runDir ? join(p.runDir, "box", `import-${id.slice(-20)}.git`) : mkdtempSync(join(tmpdir(), "loki-box-import-"));
   const hide = (p.hide ?? []).map((x) => resolve(x));
   let created = false;
+  let runtime: { url: string; report: WorkerRuntimeReport } | undefined;
   let toKeep: { store: EnvStore; repo: string; commit: string } | null = null;
   const finish = async (r: BoxSessionResult): Promise<BoxSessionResult> => {
     if (created) {
+      if (runtime) await tellRuntime(runtime.url, runtime.report, "ended");
       note("box.ended", { box: id, state: r.state, exit: r.exit });
       // The image is taken while the box still exists; writing it to the store goes on after the box is gone. Neither fails the run.
       const k = r.state === "exited" && r.exit === 0 && !r.why ? toKeep : null;
@@ -313,16 +332,19 @@ export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Prom
   if (dropped.length > 0) io.err(`these settings name a path outside the work folder and were not sent to the box: ${dropped.sort().join(", ")}`);
   // The saved environment of this repository, when this machine keeps one; anything that goes wrong starts the box today's way and says so.
   let image = p.image;
+  let restored: EnvRef | undefined;
   const keeps = d.name === "container" && (p.keep ?? await hubKeeps());
   const envs = d.name === "container" ? (keeps ? folderStore(envStoreDir(process.env)) : envStoreOf(process.env)) : null;
   const repo = envs ? p.repo ?? githubRepoOf(workDir) : null;
   if (envs && repo) {
     const from = now();
     let why: string | null = null, had = false, fresh = false;
+    let attempted: EnvRef | null = null;
     try {
-      had = envs.age(repo) !== null;
+      attempted = envs.age(repo);
+      had = attempted !== null;
       const got = had ? await envs.restore(repo) : null;
-      if (got) { image = got.image; fresh = !stale(got.ref, base); }
+      if (got) { attempted = got.ref; image = got.image; restored = got.ref; fresh = !stale(got.ref, base); }
       else if (had) why = "the saved environment could not be loaded";
     } catch (e) {
       had = true;
@@ -332,7 +354,7 @@ export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Prom
       const ms = now() - from;
       note(why ? "env.fallback" : "env.restored", why ? { repo, why, ms } : { repo, ms });
       io.err(why ? `the saved environment of ${repo} was not used (${why}); this run starts the usual way` : `started from the saved environment of ${repo} in ${(ms / 1000).toFixed(1)} seconds`);
-      await tellUsed(repo, ms, why !== null, p.run);
+      if (attempted) await tellUsed(repo, attempted, ms, why !== null, p.run);
     }
     if (keeps && !fresh) toKeep = { store: envs, repo, commit: base };
   }
@@ -343,6 +365,7 @@ export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Prom
     created = true; // the box may exist even though the answer was lost; the end below stops and deletes it by id
     return await finish(result("refused", null, plain(e), null));
   }
+  if (io.signal.aborted) return await finish(result("stopped", null, null, null)); // a stop during the setup starts nothing more in the box
   // c. the wall probes: recorded and printed, never a reason to refuse yet
   try {
     const probes = await wallProbes(d, id, {});
@@ -360,7 +383,7 @@ export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Prom
     let out = "", off = 0;
     for (;;) {
       const s = await d.status(job);
-      const l = await d.logs(job, off);
+      const l = await d.logs(job, off, s.state !== "running");
       off = l.next;
       out += l.text;
       if (s.state === "exited") return { code: s.exit_code, out };
@@ -376,7 +399,23 @@ export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Prom
   } catch (e) {
     return await finish(result("refused", null, `the box could not take the work: ${plain(e)}`, null));
   }
-  // e. the session
+  // Observe inside the box after CLONE has set HEAD. The restore result by itself supplies no runtime revision.
+  const observerHub = d.name === "container" && restored && repo ? runtimeHub() : null;
+  if (observerHub && restored && repo) {
+    try {
+      const checked = await step(`cd ${BOX_WORK} && git rev-parse --verify HEAD`, [], 5_000);
+      const head = checked.out.trim();
+      if (checked.code === 0 && head === base && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)) {
+        const { commit, ref, store } = restored;
+        const report: WorkerRuntimeReport = { kind: "worker_runtime", environment: "worker_box", repo, box: id, run: p.run,
+          head, observed_at: new Date().toISOString(), expires_at: endTime, saved: { commit, ref, store } };
+        runtime = { url: observerHub, report };
+        await tellRuntime(observerHub, report, "observed");
+      }
+    } catch { /* Missing post-checkout evidence leaves the Hub without a worker observation. */ }
+  }
+  // e. the session: never started after a stop, which arrives as a flag nothing else reads before the watch below
+  if (io.signal.aborted) return await finish(result("stopped", null, null, null));
   let job: Job;
   try {
     job = await d.run(id, ["sh", "-c", WRAP, "loki-session", ...p.command], true);
@@ -387,9 +426,9 @@ export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Prom
   let offset = 0, lastCommit: string | null = null, n = 0, ck: { job: Job; dir: string } | null = null, bad = 0, lostSeen = 0, nextPulse = now() + PULSE_MS;
   const renewEveryMs = Math.max(1, p.endMinutes / 3) * 60_000;
   let nextRenew = now() + renewEveryMs, nextCk = p.checkpointEveryMs > 0 ? now() + p.checkpointEveryMs : Infinity;
-  const drain = async (): Promise<void> => {
+  const drain = async (last = false): Promise<void> => {
     for (;;) {
-      const l = await d.logs(job, offset);
+      const l = await d.logs(job, offset, last);
       if (l.text === "") return;
       io.out(l.text);
       offset = l.next;
@@ -426,7 +465,7 @@ export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Prom
       await drain();
       const s = await d.status(job);
       bad = 0;
-      if (s.state === "exited") { await drain(); exit = s.exit_code; break; }
+      if (s.state === "exited") { await drain(true); exit = s.exit_code; break; }
       if (s.state !== "lost") lostSeen = 0;
       else if (++lostSeen >= 3) { state = "lost"; break; } // one failed look at the box is not a lost box
     } catch (e) {
@@ -458,7 +497,7 @@ export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Prom
       } else if (now() >= nextCk) {
         n++;
         const dir = `${BOX_OUT}/c${n}`;
-        ck = { job: await d.run(id, ["sh", "-c", PRELUDE + SNAP, "loki-checkpoint", dir, base, `${BOX_OUT}/idx-c${n}`], true), dir };
+        ck = { job: await d.run(id, ["sh", "-c", PRELUDE + SNAP, "loki-checkpoint", dir, base, `${BOX_OUT}/idx-c${n}`, snap], true), dir };
         nextCk = now() + p.checkpointEveryMs;
       }
     } catch (e) {
@@ -474,12 +513,13 @@ export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Prom
   // f. the end
   if (state === "stopped") {
     try { await withLimit(step(STOP, [], 15_000), 15_000); } catch { /* the box is deleted below */ }
+    try { await withLimit(drain(true), 5_000); } catch { /* what was printed last is not worth holding the stop for */ }
   }
   let head: string | null = null, whyNot: string | null = null;
   try {
     const dir = `${BOX_OUT}/last`;
     const r = await withLimit((async () => {
-      const t = await step(SNAP, [dir, base, `${BOX_OUT}/idx-last`], LAST_SNAPSHOT_MS);
+      const t = await step(SNAP, [dir, base, `${BOX_OUT}/idx-last`, snap], LAST_SNAPSHOT_MS);
       if (t.code !== 0) throw new Error(`the snapshot step failed${t.out.trim() ? `: ${t.out.trim().split("\n").pop()!.slice(0, 120)}` : ""}`);
       const got = await bring(dir);
       if (!("commit" in got)) throw new Error(got.why);
@@ -490,7 +530,7 @@ export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Prom
   } catch (e) {
     io.err(lastCommit ? `the last bundle could not be fetched (${plain(e)}); the last checkpoint is used` : `the last bundle could not be fetched (${plain(e)}) and no checkpoint was saved`);
     head = lastCommit;
-    if (!lastCommit) whyNot = "no work came back from the box";
+    whyNot = lastCommit ? "the last work could not be fetched, so only the last checkpoint was written" : "no work came back from the box";
   }
   if (head && io.mayApply?.() === false) {
     whyNot = "the run that started this session is gone, so its work is kept as a checkpoint and was not written into the folder";
@@ -498,7 +538,7 @@ export async function runInBox(d: BoxDriver, p: BoxSessionPlan, io: BoxIo): Prom
   }
   if (head) {
     const ap = applyCommit(workDir, bareDir, head, { from: snap, keep: hide }); // only what the box changed, and never a file it was not shown
-    if (!ap.ok) { whyNot = `the work from the box was not applied: ${ap.why}`; head = null; }
+    if (!ap.ok) { whyNot = `the work from the box ${ap.partial ? "was only partly written into the folder" : "was not applied"}: ${ap.why}`; head = null; }
   }
   try {
     const o = await withLimit(step(OUTPUTS, [`${BOX_OUT}/outputs`, ...asked], 30_000).then(() => d.fetch(id, `${BOX_OUT}/outputs/dot-loki`)), 30_000);
@@ -532,6 +572,7 @@ export async function boxSessionMain(_args: string[]): Promise<number> {
   plan.endMinutes = plan.endMinutes >= 1 ? plan.endMinutes : boxEndMinutes();
   const ac = new AbortController(), parent = process.ppid;
   let gone: Promise<void> | null = null, saved: Promise<void> | null = null;
+  (globalThis as Record<symbol, unknown>)[Symbol.for("loki.ownsStopSignals")] = true; // cli.ts's blanket exit(130/143) stands down, so the work comes back and the box is removed
   for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, () => ac.abort());
   const rows = plan.runDir ? boxRowsFile(plan.runDir) : null;
   if (rows) { mkdirSync(dirname(rows), { recursive: true }); if (!existsSync(rows)) writeFileSync(rows, "", { mode: 0o600 }); chmodSync(rows, 0o600); }
@@ -540,9 +581,9 @@ export async function boxSessionMain(_args: string[]): Promise<number> {
     note: (row) => { if (rows) appendFileSync(rows, `${JSON.stringify(row)}\n`); },
   });
   if (saved) await (saved as Promise<void>); // this process holds the write, so it ends only when the write has
-  if (gone) await Promise.race([(gone as Promise<void>).then(() => realSleep(500)), realSleep(5000)]); // the box's end was asked for; give the client a moment to pass it on
+  if (gone) await (gone as Promise<void>); // the box and its disk are removed before this process ends; each driver call has its own limit
   if (r.why) process.stderr.write(`box session ${r.state}: ${r.why}\n`);
-  if (r.state === "stopped") return 143;
+  if (r.state === "stopped" || (ac.signal.aborted && r.state === "refused")) return 143; // a stop during the setup is a stop too
   if (r.state === "exited") return r.exit ?? 1;
   return 1;
 }

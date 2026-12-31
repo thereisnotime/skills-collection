@@ -188,6 +188,14 @@ const SESSION_MARKER = 'LOKI_E10_STAGE';
 function policyLogPath(projectDir) { return path.join(projectDir, '.loki', 'policy', 'events.jsonl'); }
 function approvalsPath(projectDir) { return path.join(projectDir, '.loki', 'policy', 'approvals.jsonl'); }
 
+// A checkout marker may only disqualify a grant. Older markers identify it
+// by decision and issue time. New ones also distinguish same-time approvals.
+function deployedHere(rows, approval) {
+  const digest = sha256(canonicalJson(approval));
+  return rows.some(row => row.used === approval.decision_id && row.approval_at === approval.at &&
+    (row.approval_sha256 === undefined || row.approval_sha256 === digest));
+}
+
 /** Valid JSON objects of a JSONL file; unreadable file or line is skipped. */
 function readJsonl(file) {
   let text;
@@ -704,8 +712,9 @@ function structuralErrors(parsed) {
 // PRODUCTION (#1013, #1012, #1011). `production` names the deploy targets that are allowed (the allow list: a target or an environment that is not
 // listed is refused), the people who answer a held change, and the kinds of change that may merge without a reviewer. The deploy step
 // (loki-ts/src/ship) reads the block through production(). A block the engine cannot read is a structural error, so it denies every action.
-const PRODUCTION_KEYS = ['targets', 'approvers', 'merge_without_review'];
-const TARGET_KEYS = ['name', 'approvers', 'change_windows', 'environments', 'provider', 'pipeline', 'kubernetes', 'gitops', 'command', 'local', 'secrets_from', 'url', 'health_path', 'database', 'read_only_checks', 'preview_writes', 'errors', 'phase_effects', 'journey_monitor'];
+const PRODUCTION_KEYS = ['targets', 'approvers', 'merge_without_review', 'data_class'];
+const DATA_CLASSES = ['public', 'internal', 'confidential', 'restricted'];
+const TARGET_KEYS = ['name', 'approvers', 'change_windows', 'environments', 'provider', 'pipeline', 'kubernetes', 'gitops', 'command', 'local', 'secrets_from', 'url', 'health_path', 'database', 'read_only_checks', 'preview_writes', 'errors', 'phase_effects', 'journey_monitor', 'numbers', 'availability', 'exposure', 'service', 'traces'];
 // A provider is any lowercase name; the deploy step refuses one Loki has no adapter for and says which it has (ship/adapters/index.ts), so there is one list.
 const PROVIDER_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const SECRET_STEPS = ['deploy', 'migrations', 'tests', 'checks'];
@@ -759,8 +768,19 @@ function kubernetesErrors(k, environments, at) {
 }
 
 function gitopsErrors(g, environments, at) {
-  const errors = textMapErrors(g, ['repo', 'branch', 'path', 'image', 'port', 'namespace', 'host', 'gateway', 'replicas'], ['repo', 'path', 'image', 'port'], at);
+  const pins = ['image_signer', 'controller_signer', 'controller_id'];
+  const errors = textMapErrors(g, ['repo', 'branch', 'path', 'image', 'port', 'namespace', 'host', 'gateway', 'replicas', ...pins], ['repo', 'path', 'image', 'port'], at);
   if (!isMap(g)) return errors;
+  if (pins.some(key => g[key] !== undefined)) {
+    if (![g.image_signer, g.controller_signer].every(key => typeof key === 'string' && /^(?!0{64}$)[a-f0-9]{64}$/.test(key)) ||
+        g.image_signer === g.controller_signer || typeof g.controller_id !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/.test(g.controller_id))
+      errors.push(at + ' requires distinct nonzero Ed25519 image_signer and controller_signer keys and a controller_id of 1 to 96 safe characters');
+    if (!signedImageTemplate(g.image))
+      errors.push(at + '.image must be a fixed lowercase registry/path:{commit} for signed controller observations');
+    if (g.replicas !== undefined && (!Number.isSafeInteger(g.replicas) || g.replicas < 1))
+      errors.push(at + '.replicas must be at least 1 for signed controller observations');
+  }
   if (isText(g.image) && g.image.indexOf('{commit}') === -1) errors.push(at + '.image must hold {commit}, so each build has an image of its own');
   if (g.port !== undefined && !(typeof g.port === 'number' && Number.isInteger(g.port) && g.port >= 1 && g.port <= 65535)) errors.push(at + '.port must be a whole number from 1 to 65535');
   if (g.replicas !== undefined && !(typeof g.replicas === 'number' && Number.isInteger(g.replicas) && g.replicas >= 0)) errors.push(at + '.replicas must be a whole number');
@@ -773,9 +793,9 @@ function gitopsErrors(g, environments, at) {
 
 function commandErrors(c, at) {
   if (!isMap(c)) return [at + ' must be a map'];
-  const errors = unknownKeys(c, ['deploy', 'rollback', 'plan', 'health', 'remove'], at);
+  const errors = unknownKeys(c, ['deploy', 'rollback', 'plan', 'health', 'remove', 'serving', 'isolate', 'restore'], at);
   ['deploy', 'rollback'].forEach(function (f) { if (c[f] === undefined) errors.push(at + '.' + f + ' is required'); });
-  ['deploy', 'rollback', 'plan', 'health', 'remove'].forEach(function (f) { if (c[f] !== undefined && !(isTextList(c[f]) && c[f].length > 0)) errors.push(at + '.' + f + ' must be a list of text: the program, then its arguments (no shell)'); });
+  ['deploy', 'rollback', 'plan', 'health', 'remove', 'serving', 'isolate', 'restore'].forEach(function (f) { if (c[f] !== undefined && !(isTextList(c[f]) && c[f].length > 0)) errors.push(at + '.' + f + ' must be a list of text: the program, then its arguments (no shell)'); });
   return errors;
 }
 
@@ -811,9 +831,68 @@ function windowOpen(target, now) {
   return target.change_windows === undefined || target.change_windows.some(w => Date.parse(w.start) <= now && now < Date.parse(w.end));
 }
 
+// Optional watch and service fields. A target without them reads as before.
+const httpAddress = function (v) { return isText(v) && /^https?:\/\/[^\s/@]+(\/[^\s]*)?$/.test(v); };
+const isSeconds = function (v) { return typeof v === 'number' && Number.isFinite(v) && v > 0; };
+function watchFieldErrors(t, at) {
+  const errors = [];
+  if (t.numbers !== undefined) {
+    if (!Array.isArray(t.numbers) || !t.numbers.length) errors.push(at + '.numbers must list one or more watched numbers');
+    else t.numbers.forEach(function (n, i) {
+      const k = at + '.numbers[' + i + ']';
+      if (!isMap(n)) { errors.push(k + ' must be a map'); return; }
+      errors.push(...unknownKeys(n, ['name', 'url', 'field', 'direction', 'limit', 'kind', 'window_s', 'unit'], k));
+      if (!isText(n.name) || !isText(n.field) || !httpAddress(n.url)) errors.push(k + ' requires name, field and an http or https url with no user name in it');
+      if (n.direction !== 'max' && n.direction !== 'min') errors.push(k + '.direction must be max or min');
+      if (typeof n.limit !== 'number' || !Number.isFinite(n.limit)) errors.push(k + '.limit must be a number');
+      if (n.kind !== undefined && ['latency', 'integrity', 'cost', 'affected'].indexOf(n.kind) === -1) errors.push(k + '.kind must be latency, integrity, cost or affected');
+      if (n.window_s !== undefined && !isSeconds(n.window_s)) errors.push(k + '.window_s must be a positive number');
+      if (n.unit !== undefined && !isText(n.unit)) errors.push(k + '.unit must be one line of text');
+    });
+  }
+  const a = t.availability;
+  if (a !== undefined && (!isMap(a) || unknownKeys(a, ['target', 'window_s'], at).length || typeof a.target !== 'number' || !(a.target > 0 && a.target <= 1) ||
+      (a.window_s !== undefined && !isSeconds(a.window_s))))
+    errors.push(at + '.availability requires a target above 0 and at most 1, and may set window_s');
+  if (isMap(a) && a.window_s === undefined && t.errors === undefined) errors.push(at + '.availability.window_s is required when the target has no errors watch: one sample shows no availability');
+  const x = t.exposure;
+  if (x !== undefined) {
+    if (!isMap(x) || unknownKeys(x, ['limit_percent', 'window_s'], at).length || typeof x.limit_percent !== 'number' || !(x.limit_percent > 0 && x.limit_percent < 100) ||
+        (x.window_s !== undefined && !isSeconds(x.window_s)))
+      errors.push(at + '.exposure requires limit_percent above 0 and below 100, and may set window_s');
+    if (t.provider !== 'pipeline' || !Array.isArray(t.environments) || t.environments.indexOf('production') === -1)
+      errors.push(at + '.exposure requires provider pipeline with a production environment');
+  }
+  const s = t.service;
+  if (s !== undefined) {
+    if (!isMap(s)) errors.push(at + '.service must be a map');
+    else {
+      errors.push(...unknownKeys(s, ['owner', 'budget', 'recovery', 'review_at'], at + '.service'));
+      if (s.owner !== undefined && !isText(s.owner)) errors.push(at + '.service.owner must be one line of text');
+      const b = s.budget;
+      if (b !== undefined && (!isMap(b) || unknownKeys(b, ['amount', 'currency', 'period', 'url', 'field'], at).length ||
+          typeof b.amount !== 'number' || !(b.amount >= 0) || !isText(b.currency) || (b.period !== undefined && !isText(b.period)) ||
+          (b.url !== undefined && !httpAddress(b.url)) || (b.field !== undefined && !isText(b.field))))
+        errors.push(at + '.service.budget requires amount and currency, and may set period, url and field');
+      const r = s.recovery;
+      if (r !== undefined && (!isMap(r) || unknownKeys(r, ['plan', 'exercised_at'], at).length || !isText(r.plan) ||
+          (r.exercised_at !== undefined && !isText(r.exercised_at))))
+        errors.push(at + '.service.recovery requires plan, and may set exercised_at');
+      if (s.review_at !== undefined && !isText(s.review_at)) errors.push(at + '.service.review_at must be a date');
+    }
+  }
+  const tr = t.traces;
+  if (tr !== undefined && (!isMap(tr) || unknownKeys(tr, ['url', 'file'], at).length || (tr.url === undefined) === (tr.file === undefined) ||
+      (tr.url !== undefined && !httpAddress(tr.url)) ||
+      (tr.file !== undefined && (!isText(tr.file) || /^[\\/]|^-/.test(tr.file) || tr.file.split(/[\\/]/).indexOf('..') !== -1))))
+    errors.push(at + '.traces requires one of url or file (a path inside the repository)');
+  return errors;
+}
+
 function targetErrors(t, at) {
   if (!isMap(t)) return [at + ' must be a map'];
   const errors = unknownKeys(t, TARGET_KEYS, at);
+  errors.push(...watchFieldErrors(t, at));
   if (typeof t.name !== 'string' || !TARGET_NAME.test(t.name)) errors.push(at + '.name must be 1 to 40 of a-z 0-9 -');
   if (!Array.isArray(t.environments) || t.environments.length === 0 || !t.environments.every(function (e) { return ENVIRONMENTS.indexOf(e) !== -1; })) errors.push(at + '.environments must list one or more of ' + ENVIRONMENTS.join(', '));
   if (typeof t.provider !== 'string' || !PROVIDER_NAME.test(t.provider)) errors.push(at + '.provider must be the name of a deploy provider: lowercase letters, digits and -');
@@ -849,7 +928,12 @@ function targetErrors(t, at) {
       errors.push(at + '.kubernetes.image_signer requires provider kubernetes');
     errors.push(...kubernetesErrors(t.kubernetes, t.environments, at + '.kubernetes'));
   }
-  if (t.gitops !== undefined) gitopsErrors(t.gitops, t.environments, at + '.gitops').forEach(function (e) { errors.push(e); });
+  if (t.gitops !== undefined) {
+    gitopsErrors(t.gitops, t.environments, at + '.gitops').forEach(function (e) { errors.push(e); });
+    if (isMap(t.gitops) && t.provider !== 'gitops' &&
+        ['image_signer', 'controller_signer', 'controller_id'].some(key => t.gitops[key] !== undefined))
+      errors.push(at + '.gitops controller observation requires provider gitops');
+  }
   else if (t.provider === 'gitops') errors.push(at + '.gitops is required: it names the repo, the path, the image (with {commit} in it) and the port');
   if (t.command !== undefined) commandErrors(t.command, at + '.command').forEach(function (e) { errors.push(e); });
   else if (t.provider === 'command') errors.push(at + '.command is required: it lists the deploy and rollback commands');
@@ -877,6 +961,11 @@ function targetErrors(t, at) {
           d.compatible_schemas.some(v => v.trim() !== v || v.toLowerCase() === d.schema.trim().toLowerCase()) ||
           new Set(d.compatible_schemas).size !== d.compatible_schemas.length))
         errors.push(key + '.compatible_schemas must list up to 32 distinct compatible schemas excluding the retiring schema');
+    }
+    if (isMap(db) && db.engine !== undefined) {
+      if (db.engine !== 'postgres' || t.provider !== 'rehearsal' || t.database.drain === undefined)
+        errors.push(at + '.database.engine takes postgres, and only beside drain on a rehearsal target');
+      delete db.engine;
     }
     textMapErrors(db, ['provider', 'project', 'database', 'role'], [], at + '.database').forEach(function (e) { errors.push(e); });
   }
@@ -962,6 +1051,7 @@ function productionErrors(p) {
     if (a.classes !== undefined && !(Array.isArray(a.classes) && a.classes.length > 0 && a.classes.every(function (c) { return HOLD_CLASSES.indexOf(c) !== -1; }))) errors.push(at + '.classes must list one or more of ' + HOLD_CLASSES.join(', '));
   });
   if (p.merge_without_review !== undefined && !isTextList(p.merge_without_review)) errors.push('production.merge_without_review must be a list of change categories');
+  if (p.data_class !== undefined && DATA_CLASSES.indexOf(p.data_class) === -1) errors.push('production.data_class must be one of ' + DATA_CLASSES.join(', '));
   return errors;
 }
 
@@ -1446,7 +1536,8 @@ class PolicyEngine {
     meta.inputScope = this._resolveScope(policies, context, rules);
 
     const gate = this._evaluateAutonomy(policies, action);
-    const ruled = this._evaluateRules(rules, context, meta.inputScope, this._globalPolicies ? this._resolveScope(policies, context, rules, true) : meta.inputScope);
+    meta.inheritedScope = this._globalPolicies ? this._resolveScope(policies, context, rules, true) : meta.inputScope;
+    const ruled = this._evaluateRules(rules, context, meta.inputScope, meta.inheritedScope);
     if (action === 'spend') {
       const bud = this._evaluateBudgets(policies, context, meta);
       if (bud && (!ruled.block || RANK[RESULT_OF[bud.decision]] > RANK[RESULT_OF[ruled.block.decision]])) { ruled.block = bud; ruled.rule = meta.budgetRule; ruled.scope = meta.budgetScope; ruled.allowRule = null; }
@@ -1495,7 +1586,7 @@ class PolicyEngine {
     if (!p || p.production === undefined) return null;
     const list = function (v) { return Array.isArray(v) ? v : []; };
     const team = p.scope && typeof p.scope.team === 'string' && p.scope.team.trim() ? p.scope.team.trim() : null;
-    return { targets: list(p.production.targets), approvers: list(p.production.approvers), merge_without_review: list(p.production.merge_without_review), team: team };
+    return { targets: list(p.production.targets), approvers: list(p.production.approvers), merge_without_review: list(p.production.merge_without_review), team: team, ...(p.production.data_class !== undefined ? { data_class: p.production.data_class } : {}) };
   }
 
   /**
@@ -1740,6 +1831,10 @@ class PolicyEngine {
   decide(enforcementPoint, context) {
     const ctx = context && typeof context === 'object' && !Array.isArray(context) ? context : {};
     const ev = this._evaluate(enforcementPoint, ctx);
+    // Preserve existing decision IDs. A project scope may hide the repo that
+    // an inherited rule actually matched, so pin both for this move only.
+    this._lastDeployScope = ctx.action === 'deploy' && ev.meta.inheritedScope
+      ? sha256(canonicalJson([ev.meta.inputScope, ev.meta.inheritedScope])) : null;
     if (!this._policies) return { result: ev.result, record: null };
     const inputs = {};
     Object.keys(ctx).forEach(function (k) { if (k !== 'scope' && k !== 'content' && k !== 'github_review') inputs[k] = ctx[k]; }); // github_review is an answer to the decision, not part of it
@@ -1854,7 +1949,8 @@ class PolicyEngine {
    */
   findApproval(decisionId) {
     this.approvalProblems = [];
-    const lines = readJsonl(approvalsPath(this._projectDir)).filter(function (a) { return a.decision_id === decisionId && a.used === undefined; });
+    const rows = readJsonl(approvalsPath(this._projectDir));
+    const lines = rows.filter(function (a) { return a.decision_id === decisionId && a.used === undefined; });
     if (!lines.length) return null;
     const key = loadReceiptKey();
     const self = this;
@@ -1870,6 +1966,7 @@ class PolicyEngine {
         }
         if (used instanceof Error) return 'the approval-use store ' + usedStorePath() + ' cannot be read (' + (used.code || used.message) + '), so whether it was used cannot be checked (fail-closed)';
         if (used.has(a.signature.sig)) return 'it was already used once (an approval is good for one decision; uses are kept in ' + usedStorePath() + ')';
+        if (a.action === 'deploy' && deployedHere(rows, a)) return 'it was already used once in this checkout; the machine use record is missing';
         const ttl = self._approvalTtlHours();
         if (ttl !== null && !(Date.now() - Date.parse(a.at) <= ttl * 3600000)) return 'it expired (approval_ttl_hours ' + ttl + ')';
         if (decided === null) decided = self._recordedDecision(decisionId);
@@ -1894,27 +1991,80 @@ class PolicyEngine {
   /**
    * Mark the approval that lifted a decision as used (review S5, item 7): one approval answers one decision, once.
    * Called by check.js when the gate acts on the decision (LOKI_POLICY_RECORD=1), never by a probe. The mark that
-   * decides goes to the machine's use store (usedStorePath, outside the checkout) under an exclusive lock; a copy in
-   * the checkout's approvals.jsonl is only a convenience. Throws when the store cannot be written: check.js then
-   * refuses the action (fail closed).
+   * decides goes to the machine's use store (usedStorePath, outside the checkout) under an exclusive lock.
+   * Deployments also require a checkout marker in case that store is later lost or truncated.
    */
-  consumeApproval(record) {
+  consumeApproval(record, observeDeploy) {
     if (!record || !record.approval || record.decision !== 'allow') return false;
     const list = (this._lastApprovals || []).slice(); // a GitHub review is read from GitHub each time; only local approvals are marked
     if (!list.length) { if (record.approval.source === 'github_review') return false; throw new Error('the approval to mark is unknown'); }
     const store = usedStorePath();
     fs.mkdirSync(path.dirname(store), { recursive: true, mode: 0o700 });
     const dir = this._projectDir;
+    const observing = record.action === 'deploy' && typeof observeDeploy === 'function';
+    const entries = [];
     list.forEach(function (a) {
       if (!a || !a.signature || typeof a.signature.sig !== 'string') throw new Error('the approval to mark is unknown');
       const line = JSON.stringify({ v: 1, sig: a.signature.sig, kid: a.signature.kid, decision_id: a.decision_id, approval_at: a.at, at: new Date().toISOString(), project_dir: dir }) + '\n';
-      withLock(store + '.lock', function () {
+      const deploy = record.action === 'deploy', file = approvalsPath(dir);
+      const copy = { v: 1, used: a.decision_id, approval_at: a.at, at: new Date().toISOString() };
+      const mark = () => withLock(store + '.lock', function () {
         if (readUsedSignatures().has(a.signature.sig)) throw new Error('the approval was already used');
+        if (deploy && deployedHere(readJsonl(file), a)) throw new Error('the deployment approval was already used in this checkout');
         fs.appendFileSync(store, line, { mode: 0o600 });
+        if (observing) entries.push(sha256(line));
       });
-      try { fs.appendFileSync(approvalsPath(dir), JSON.stringify({ v: 1, used: a.decision_id, approval_at: a.at, at: new Date().toISOString() }) + '\n'); } catch (_) { /* the copy is a convenience */ }
+      if (deploy) {
+        withLock(file + '.lock', function () {
+          mark();
+          fs.appendFileSync(file, JSON.stringify({ ...copy, approval_sha256: sha256(canonicalJson(a)) }) + '\n');
+          if (!deployedHere(readJsonl(file), a)) throw new Error('the deployment use was not recorded in this checkout');
+        });
+      } else {
+        mark();
+        try { fs.appendFileSync(file, JSON.stringify(copy) + '\n'); } catch (_) { /* optional outside deploy */ }
+      }
     });
+    if (observing) {
+      observeDeploy({ id: record.id, scope: this._lastDeployScope, entries: entries, approvals: list.map(function (a) { return sha256(canonicalJson(a)); }) });
+    }
     return true;
+  }
+
+  // Read back a use already committed by check.js. This never issues a decision,
+  // changes findApproval, or marks a used approval available to a new request.
+  stillRecordsDeployUse(context, use) {
+    if (this.hasLoadErrors() || !context || context.action !== 'deploy' || !use || !Array.isArray(use.approvals)) return false;
+    const { record } = this.decide('pre_deployment', context);
+    if (!record || record.id !== use.id || !this._lastDeployScope || this._lastDeployScope !== use.scope ||
+        !['allow', 'require_approval'].includes(record.decision) ||
+        !record.requirements || !record.requirements.length || record.requirements.length !== use.approvals.length ||
+        !Array.isArray(use.entries) || use.entries.length !== record.requirements.length) return false;
+    const lines = readJsonl(approvalsPath(this._projectDir));
+    // Require the one exact use written by this move. A later use of the
+    // same signature, a truncated row, or a restored store cannot replace it.
+    const used = new Map();
+    const history = fs.readFileSync(usedStorePath(), 'utf8');
+    if (!history.endsWith('\n')) return false;
+    for (const line of history.split('\n')) {
+      if (!line) continue;
+      const row = JSON.parse(line);
+      if (!row || typeof row.sig !== 'string') return false;
+      used.set(row.sig, used.has(row.sig) ? null : line);
+    }
+    const key = loadReceiptKey(), ttl = this._approvalTtlHours();
+    let lastValid = Infinity;
+    const intact = record.requirements.every((q, i) => {
+      if (q.source !== 'local') return false;
+      const matches = lines.filter(a => a.decision_id === q.id && a.used === undefined && sha256(canonicalJson(a)) === use.approvals[i]);
+      if (matches.length !== 1) return false;
+      const a = matches[0], original = this._recordedDecision(q.id);
+      if (ttl !== null) lastValid = Math.min(lastValid, Date.parse(a.at) + ttl * 3600000);
+      return !!original && original.decision === 'require_approval' && !signatureProblem(a, key) &&
+        !!used.get(a.signature.sig) && sha256(used.get(a.signature.sig) + '\n') === use.entries[i] &&
+        a.policy_revision === this._revision && (a.global_policy_revision || null) === (this._globalRevision || null);
+    });
+    return intact && Date.now() <= lastValid;
   }
 
   /** The last require_approval policy.decided record with this id (else the last of any kind), from the repo change stream or a run log; null when none. */

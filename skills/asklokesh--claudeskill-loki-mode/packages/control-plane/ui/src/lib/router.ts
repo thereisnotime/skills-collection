@@ -6,11 +6,11 @@
 // The door: #signin?why=<ended|link_used|invite_used|sso_failed|sso_old|not_allowed|wrong_address|setup>&detail=&to=<the page to open after sign-in> (the Hub sends people here), #join/<invite token>, #link/<sign-in link token>, #setup (the first visit of a Hub) and #connect/<code> (a computer asks to use this Hub as you).
 // #run/<source>/<run>[/<section>] (also #runs/..., the link the CLI prints), #work/<change_id>[/<section>] (one piece of work) and #goal/<id> are unchanged. #wide and #wide/<id> open one change in every repository, under Work.
 // A page sets route.hub (and route.repo for #repo); a #work list sets route.show; view stays a list view so every older consumer keeps working.
-import { useEffect, useState } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { isOrgTab, isSection, type ListView, type OrgTab, type RunSection, type View } from "./model";
 
 export type HubPage = "repo" | "runners" | "checks" | "goals" | "home" | "knowledge" | "deploys" | "moves" | "repos" | "montrics" | "settings" | "holes" | "wide" | "signin" | "join" | "link" | "setup" | "connect";
-export const HUB_TITLES: Record<HubPage, string> = { repo: "Repository", runners: "Runners", checks: "Pull request checks", goals: "Goal", home: "Home", knowledge: "Knowledge", deploys: "Live", moves: "Moves", repos: "Repositories", montrics: "Montrics", settings: "Settings", holes: "Known holes", wide: "Wide change", signin: "Sign in", join: "Join", link: "Sign in", setup: "Set up", connect: "Connect this computer" };
+export const HUB_TITLES: Record<HubPage, string> = { repo: "Repository", runners: "Runners", checks: "Pull request checks", goals: "Goal", home: "Home", knowledge: "Knowledge", deploys: "Live", moves: "Moves", repos: "Repositories", montrics: "Metrics", settings: "Settings", holes: "Known holes", wide: "Wide change", signin: "Sign in", join: "Join", link: "Sign in", setup: "Set up", connect: "Connect this computer" };
 const HUB_SET = new Set<string>(["checks", "knowledge", "moves", "deploys", "live", "repos", "holes", "montrics", "results", "settings"]);
 const SHOWS = new Set<string>(["running", "delivered", "history", "all"]);
 /** The names a list of work is asked for by (href.state) and the State filter offers: the six states of a piece of work (needs is Waiting; delivered is Merged; history is Closed), then All and Recurring. */
@@ -66,7 +66,7 @@ export type Route = { view: View; run: { source: string; run: string; section: R
 /** The filters after "?" in a hash: keys and values decoded, empty values dropped, at most 20 keys of at most 200 characters. */
 export function parseQuery(qs: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of new URLSearchParams(qs)) if (k && v && k.length <= 40 && v.length <= (k === "open" ? 1500 : 200) /* open holds the address of a list of rows */ && Object.keys(out).length < 20) out[k] = v;
+  for (const [k, v] of new URLSearchParams(qs)) if (k && v && k.length <= 40 && v.length <= (k === "open" || k === "to" ? 1500 : 200) /* open holds the address of a list of rows, to the page to open after sign-in */ && Object.keys(out).length < 20) out[k] = v;
   return out;
 }
 /** A hash with its filters: the path as given, then "?" and the non-empty values (none: the path alone). */
@@ -153,6 +153,7 @@ export const href = {
   montrics: (open?: string): string => withQuery("#montrics", { open }),
   settings: (tab: string = "hub"): string => `#settings/${tab}`,
   goal: (id: string): string => `#goal/${encodeURIComponent(id)}`,
+  goalAssignments: (): string => "#goal/assignments",
   /** the sign-in page, with why it is shown and the page to open after it */
   signin: (q: Readonly<Record<string, string | null | undefined>> = {}): string => withQuery("#signin", q),
   /** one change in every repository, or the page of all of them */
@@ -166,19 +167,21 @@ export function setQuery(q: Readonly<Record<string, string | null | undefined>>)
   if (next === location.hash) return;
   // typed words replace the entry, so back does not walk through them; a tab, filter, sort or opened row is one step back
   const was = parseQuery(location.hash.split("?").slice(1).join("?")), now = parseQuery(next.split("?").slice(1).join("?"));
-  const typed = [...new Set([...Object.keys(was), ...Object.keys(now)])].every((k) => k === "q" || was[k] === now[k]);
+  const typed = [...new Set([...Object.keys(was), ...Object.keys(now)])].every((k) => k === "q" || k === "cq" || was[k] === now[k]);
   // A sheet's own entry (lkSheet, lib/touch) becomes the new address, so closing the sheet does not take the choice back. A row opened here marks its entry (lkRow): back, or closing the sheet, leaves it.
   const { lkSheet, lkRow: _row, ...state } = (history.state ?? {}) as { lkSheet?: number; lkRow?: boolean };
   const opened = ROW_KEYS.some((k) => !was[k] && now[k]);
   history[typed || lkSheet !== undefined ? "replaceState" : "pushState"](opened && lkSheet === undefined ? { ...state, lkRow: true } : state, "", next);
   dispatchEvent(new HashChangeEvent("hashchange"));
 }
+// Every reader observes the same navigation snapshot, including filter changes via replaceState.
+function subscribeHash(onChange: () => void) {
+  addEventListener("hashchange", onChange);
+  return () => removeEventListener("hashchange", onChange);
+}
+const hashNow = () => typeof location === "undefined" ? "" : location.hash;
+export const useHash = () => useSyncExternalStore(subscribeHash, hashNow, hashNow);
 export function useRoute(): Route {
-  const [r, set] = useState<Route>(() => parse(location.hash));
-  useEffect(() => {
-    const on = (): void => set(parse(location.hash));
-    addEventListener("hashchange", on);
-    return () => removeEventListener("hashchange", on);
-  }, []);
-  return r;
+  const hash = useHash();
+  return useMemo(() => parse(hash), [hash]);
 }

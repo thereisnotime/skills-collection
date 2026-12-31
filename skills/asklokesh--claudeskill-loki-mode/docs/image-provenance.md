@@ -14,15 +14,15 @@ delivers is worse than none, because it is exactly what an auditor will test.
 | Artifact | Signature | SBOM |
 |---|---|---|
 | Container image (`asklokesh/loki-mode`) | first release after v8.5.2 | first release after v8.5.2 through v11.17.98 |
-| npm tarball (`loki-mode`) | v7.4.10 and later | v7.4.10 through v11.17.98 |
+| npm tarball (`loki-mode`) | v7.4.10 and later; after v11.17.98 only GitHub build provenance, best effort | v7.4.10 through v11.17.98 |
 
 **Releases after v11.17.98 carry no CycloneDX image attestation.** The release
 workflow was cut to the minimum that publishes, and that attestation was removed
-with it. Releases from the first one that includes the `attach-sbom` job carry
+with it. Later releases carry
 two replacements, both produced by steps marked `continue-on-error` so a failure
 never blocks a distribution channel: SPDX JSON SBOMs
 (`loki-mode-npm.spdx.json`, `loki-mode-image.spdx.json`) attached to the GitHub
-Release by the `attach-sbom` job, and GitHub build provenance attestations
+Release by the `release` job, and GitHub build provenance attestations
 (`actions/attest-build-provenance`) for the npm tarball and the image digest.
 Because those steps are best effort, a given release can lack them: check the
 release assets before relying on one. The image is still signed.
@@ -142,10 +142,8 @@ cosign initialize --mirror <your-tuf-mirror> --root <your-root.json>
 ```
 
 Then transfer `loki-image-bundle/` and verify with `cosign verify --local-image
-./loki-image-bundle`. See `LOKI_LEGACY_BASH=1 loki doctor --airgap` for the
-full host inventory the engine itself needs at runtime (the default Bun route
-does not yet accept the `--airgap` flag, tracked as
-`P5.airgap-audit-default-route`).
+./loki-image-bundle`. See `loki doctor --airgap` for the
+full host inventory the engine itself needs at runtime.
 
 ## If verification fails
 

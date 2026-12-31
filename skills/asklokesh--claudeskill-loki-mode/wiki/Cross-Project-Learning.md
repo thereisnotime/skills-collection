@@ -1,6 +1,6 @@
 # Cross-Project Learning
 
-> Removed engine: this page documents the legacy engine (`run.sh`), which was removed after 11.231.0. It is kept as history only; nothing here runs now. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+> Removed engine: this page documents the legacy engine (`run.sh`), which was removed after 11.231.0. It is kept as history only; of what is below, the `loki memory` list, show, search, stats, export, clear and dedupe commands and the `/v1/memory` routes still exist. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 Loki Mode's memory system that learns from every session and applies insights to future projects.
 
@@ -81,11 +81,12 @@ loki memory show patterns --limit 10
 ### Search Learnings
 
 ```bash
-# Search across all types
+# Searches this repository's .loki/ run files, decisions and semantic memory,
+# not the learnings files
 loki memory search "authentication"
 
 # Output as JSON
-loki memory search "database" --format json
+loki memory search "database" --json
 ```
 
 ### Statistics
@@ -97,7 +98,7 @@ loki memory stats
 
 Output:
 ```
-Cross-Project Learnings Statistics
+Learning Statistics
 
 By Category:
   patterns:  25
@@ -127,7 +128,7 @@ loki memory clear patterns
 loki memory clear mistakes
 
 # Clear all
-loki memory clear all
+LOKI_AUTO_CONFIRM=true loki memory clear
 ```
 
 ### Deduplicate
@@ -188,79 +189,9 @@ Loki Mode extracts learnings from `CONTINUITY.md`:
 
 ---
 
-## Knowledge Compounding (v5.30.0)
+## What a team keeps
 
-In addition to raw JSONL learnings, Loki Mode can extract **structured solutions** -- curated, categorized knowledge with YAML frontmatter that feeds back into future planning.
-
-### How It Differs from Raw Learnings
-
-| Aspect | Raw Learnings (JSONL) | Structured Solutions (MD) |
-|--------|----------------------|--------------------------|
-| Format | JSON lines, append-only | Markdown with YAML frontmatter |
-| Structure | Flat description field | title, tags, symptoms, root_cause, prevention |
-| Storage | `~/.loki/learnings/*.jsonl` | `~/.loki/solutions/{category}/*.md` |
-| Retrieval | Keyword grep | Tag + symptom matching, relevance scoring |
-| Categories | patterns/mistakes/successes | security/performance/architecture/testing/debugging/deployment/general |
-
-### Solution File Format
-
-```yaml
----
-title: "Connection pool exhaustion under load"
-category: performance
-tags: [database, pool, timeout, postgres]
-symptoms:
-  - "ECONNREFUSED on database queries under load"
-root_cause: "Default pool size of 10 insufficient"
-prevention: "Set pool size to 2x concurrent connections"
-confidence: 0.85
-source_project: "auth-service"
-created: "2026-02-09T12:00:00Z"
-applied_count: 0
----
-
-## Solution
-[Detailed explanation of fix]
-
-## Context
-[How this was discovered]
-```
-
-### When Solutions Are Created
-
-- After VERIFY passes with novel insight (automatic via COMPOUND phase)
-- When fixing a non-obvious bug (root cause analysis)
-- When discovering a reusable pattern
-- When hitting a pitfall worth documenting
-- Manually via `loki compound run`
-
-### CLI Commands
-
-```bash
-# List solutions by category
-loki compound list
-
-# Show solutions in a category
-loki compound show security
-
-# Search across all solutions
-loki compound search "authentication"
-
-# Manually trigger compounding from session learnings
-loki compound run
-
-# View statistics
-loki compound stats
-```
-
-### Solution Loading
-
-At the start of each session, Loki Mode:
-
-1. Scans `~/.loki/solutions/` subdirectories
-2. Reads YAML frontmatter from each solution file
-3. Matches tags and symptoms against current task context
-4. Injects top 3 relevant solutions into the REASON phase context
+`loki knowledge` shows what Loki has verified about one repository, and `loki knowledge export` writes it for a team to commit.
 
 ---
 

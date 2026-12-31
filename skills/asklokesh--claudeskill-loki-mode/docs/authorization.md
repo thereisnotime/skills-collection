@@ -35,9 +35,9 @@ A token's scopes are always intersected with its role's at the moment of the req
 | `work:start` | on a Hub other machines reach: start work for the organisation's repositories (it goes to the work queue) and cancel its queue items. On a loopback Hub a start is a process of that machine, so it stays the owner's |
 | `fleet:stop` | stop a run, a goal or work across the person's own organisation. This requires access to the whole organisation. Lifting a stop requires a person with `org:admin` or the Hub owner. Only the Hub owner can stop everything |
 | `org:read` | `GET /v1/whoami`, `GET /v1/org/members`, `GET /v1/org/endpoints`, `GET /v1/sessions` and `DELETE /v1/sessions/<id>` (their own sign-ins, sign out). On a Hub other machines reach, a signed-in person also asks what their organisation knows (`/v1/knowledge`, `/v1/knowledge/mcp`); who may read each source is decided there ([ARCHITECTURE.md](ARCHITECTURE.md#organisation-knowledge)) |
-| `org:admin` | the organisation's audit rows (`GET /v1/audit`, `/v1/audit/export`, `/v1/audit/streams`), its tokens (never a token or its hash), giving and taking roles (`PUT` and `DELETE /v1/org/members/<person>`), and its retention, spend caps and model endpoints |
+| `org:admin` | the organisation's audit rows (`GET /v1/audit`, `/v1/audit/export`, `/v1/audit/streams`), where its data goes (`GET /v1/org/places`), its tokens (never a token or its hash), giving and taking roles (`PUT` and `DELETE /v1/org/members/<person>`), and its retention, spend caps and model endpoints |
 | `org:provision` | `/scim/v2`, nothing else |
-| `machine` | shipping runs (`POST /v1/ingest`, `/v1/import`: runs reach the store only through the owner token in this release), `/v1/tenancy`, the sign-in and audit stream settings (they name a file or an address of the Hub's machine), and everything that spans organisations or acts on this machine: stats, cost, fleet, Ask, workspace, settings, memory, starting runs on this machine, removing runs, service restart and stop, and a run's artifacts, stop, retry, resume and verify (these find the run's checkout on this machine by its source id, which an ingesting client chooses) |
+| `machine` | shipping runs (`POST /v1/ingest`, `/v1/import`: runs reach the store only through the owner token in this release), `/v1/tenancy`, pinning an organisation's region (`PUT /v1/org/region`), the sign-in and audit stream settings (they name a file or an address of the Hub's machine), and everything that spans organisations or acts on this machine: cost snapshot and timeline, metrics, Ask, workspace, settings, memory, starting runs on this machine, removing runs, service restart and stop, and a run's artifacts, stop, retry and resume (these find the run's checkout on this machine by its source id, which an ingesting client chooses) |
 
 ## Company, organisation, team, repository
 
@@ -54,6 +54,21 @@ A token's scopes are always intersected with its role's at the moment of the req
   work, and what is known. Any route that spans the organisation answers 403 with `code: whole_organisation`, and they have no company role meanwhile.
 - A team that is deleted, or a repository that leaves the organisation, takes the access away. It never widens. `--whole` gives the organisation back.
 - No fact crosses from one organisation to another, whatever a person's role in the company.
+
+## When access is taken away
+
+- Removing a member, or a SCIM deactivation, cancels the open queue work they asked for or were running. What cannot be cancelled is held, its runner is
+  refused from then on, and the removal names it. Their tokens, sessions, devices, notice channels and chat link are removed. The command line and
+  `DELETE /v1/org/members/<person>` (`remains`) also list what stays, such as standing rules and scheduled jobs they set up.
+- A lower role, removal from the organisation or a group, a narrower list of repositories, or a repository leaving a team or the organisation withdraws
+  what that person had agreed to before: queued work they asked for, approvals to repair or recover, and grants for local goals. Giving the permission back
+  does not revive it. Queued work is held until a person who has the right now asks for it again. To approve a held person's repositories again, save
+  their access under People in the Hub. That allows new goals only: a local goal submitted earlier is cancelled and submitted again.
+- A repository removed from an organisation leaves its open queue items held. A runner that had one is refused from then on; work it already started on its
+  machine is not stopped.
+- At the first start on this version, every member other than the Hub's owner counts as having had permission withdrawn, because earlier versions kept no
+  record of it. Ask again for work queued before the upgrade. Local goals and pair approvals made before the upgrade stay
+  refused. An admin saves that access again under People, then the goal is submitted again (cancel the old item).
 
 ## Two people on one run
 
@@ -81,8 +96,8 @@ A run belongs to an organisation when its `origin_repo` is one of the organisati
 ## Not implemented
 
 - Holding a person to a team from the identity provider: a group there can give a role; which repositories a person is held to is set here.
-- Per-organisation versions of the `machine` views (a viewer cannot see their organisation's stats or cost yet).
-- An HTTP API to create organisations or tokens; use `loki enterprise`.
+- Per-organisation versions of the `machine` views (stats, fleet and per-repository cost are already filtered to the caller's organisation).
+- An HTTP API to create tokens; use `loki enterprise`. The Hub's owner can also create organisations with `POST /v1/orgs`.
 
 ## Known limits
 

@@ -21,7 +21,7 @@ export const VIEWS: Record<ListView, [string, string]> = {
   all: ["All work", "Every run Loki has recorded"],
 };
 /** The browser tab's title: how many pieces of work wait on a person, then the page, so a tab in the background says when it is needed. */
-export const tabTitle = (needs: number | null | undefined, page: string): string => `${needs ? `(${needs}) ` : ""}${page} - Loki Hub`;
+export const tabTitle = (needs: number | null | undefined, page: string, unread = false): string => `${needs ? `(${needs}) ` : unread ? "(?) " : ""}${page} - Loki Hub`;
 export const TITLES: Record<View, string> = { needs: "Needs you", running: "Running", delivered: "Delivered", history: "History", all: "All work", setup: "Settings", org: "Organisation" };
 
 export const STAGES = ["Preflight", "Contract", "Build", "Verify", "Deliver"] as const;
@@ -147,7 +147,7 @@ export const ago = (iso: string | null | undefined, now = Date.now()): string =>
 };
 export const duration = (s: number | null | undefined): string => {
   if (typeof s !== "number" || !Number.isFinite(s)) return "";
-  const m = Math.floor(s / 60), sec = Math.round(s % 60);
+  const t = Math.round(s), m = Math.floor(t / 60), sec = t % 60;
   if (m >= 60) return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
   return m ? `${m}m ${String(sec).padStart(2, "0")}s` : `${sec}s`;
 };
@@ -391,6 +391,8 @@ export const isOrgTab = (s: string | undefined): s is OrgTab => ORG_TABS.some(([
 /** Whether these pages are for the person signed in: the Hub's owner, or somebody whose role holds org:admin. The server refuses the rest as well; this keeps a
  *  person who may not use them from being shown a way in. */
 export const mayAdminister = (who: WhoAmI | null): boolean => who?.kind === "owner" || (who?.scopes ?? []).includes("org:admin");
+/** Where those commands must run. Without the Hub's own store setting they read the default file, which may not be what the Hub uses. */
+export const AT_HUB_STORE = "on the Hub's machine, with the same LOKI_CONTROL_DB (or --db) the Hub runs with";
 /** The terminal command that does what a page does not. */
 export const ORG_CLI: Record<"members" | "tokens", string> = {
   members: "loki control tenancy member add <org> <user> --role <owner|admin|operator|member|viewer>",
@@ -524,11 +526,11 @@ export function fixNote(o: { can: boolean; whyNot: string | null; prUrl: string 
 /** "queued": the work queue took the start (the server answers state "queued"); a runner picks it up, so nothing on this screen waits for it. */
 export type StartPhase = "starting" | "running" | "refused" | "exited" | "queued";
 export const QUEUED_TEXT = "Queued. A runner will pick this up.";
-export function startView(a: { state?: string; run_id?: string | null; source_id?: string | null; reason?: string | null; tail?: string[]; queued?: boolean; tries_note?: string; here?: boolean; say?: string } | null, error: string | null = null): { phase: StartPhase; text: string; run: { source_id: string; run_id: string } | null } {
+export function startView(a: { state?: string; run_id?: string | null; source_id?: string | null; reason?: string | null; tail?: string[]; queued?: boolean; tries_note?: string; here?: boolean; say?: string; item?: { worker_wait?: string } } | null, error: string | null = null): { phase: StartPhase; text: string; run: { source_id: string; run_id: string } | null } {
   const last = (a?.tail ?? []).filter((l) => l.trim()).slice(-1)[0] ?? null;
   const note = a?.tries_note ? ` ${a.tries_note}` : "";
   if (error) return { phase: "refused", text: error, run: null };
-  if ((a?.state === "queued" || (a?.queued === true && a?.state !== "refused")) && !a?.run_id) return { phase: "queued", text: `${QUEUED_TEXT}${note}`, run: null };
+  if ((a?.state === "queued" || (a?.queued === true && a?.state !== "refused")) && !a?.run_id) return { phase: "queued", text: `${a?.item?.worker_wait ?? QUEUED_TEXT}${note}`, run: null };
   if (a?.state === "refused") return { phase: "refused", text: a.reason ?? last ?? "Loki refused to start this.", run: null };
   if (a?.state === "exited" && !a.run_id) { const why = a.reason ?? last; return { phase: "exited", text: `The start ended before a run began${why ? `: ${why}` : "."}`, run: null }; }
   if ((a?.state === "running" || a?.state === "exited") && a.run_id && a.source_id) return { phase: "running", text: "The new attempt is running.", run: { source_id: a.source_id, run_id: a.run_id } };
@@ -562,8 +564,10 @@ export function resultSay(l: { done: string; left: string }): string {
 }
 
 /** The address of a piece of work: its work page when the server gave a change id, else its latest run's page. */
-export const workHref = (w: { change_id?: string; latest: { source_id: string; run_id: string } }): string =>
-  w.change_id ? `#work/${encodeURIComponent(w.change_id)}` : `#run/${encodeURIComponent(w.latest.source_id)}/${encodeURIComponent(w.latest.run_id)}`;
+export const workHref = (w: { id?: string; issue_ref?: string | null; change_id?: string; latest: { source_id: string; run_id: string } }): string => {
+  const id = w.id?.startsWith("issue:scope-") ? w.id : w.issue_ref ? undefined : w.change_id;
+  return id ? `#work/${encodeURIComponent(id)}` : `#run/${encodeURIComponent(w.latest.source_id)}/${encodeURIComponent(w.latest.run_id)}`;
+};
 // ---- Goals (a long goal run as a program): what the frame needs of one, read from GET /v1/programs (lib/data.ts readGoals). The Goals page draws the rest. ----
 /** One goal as GET /v1/programs sends it: `loki status --json`'s program object, plus the repository it was read in and its change id. Only what the frame reads is typed. */
 export interface GoalRow {
@@ -576,6 +580,50 @@ export interface GoalRow {
   /** Its plan is shown and waits for a person's go, by the record (routes/programs.ts planWaits). */ plan_waits?: boolean;
   /** owner/name of the folder's origin, when the route sends it; repo is the folder's name. */
   origin?: string | null;
+  outcome_required?: boolean;
+  outcome_finish?: GoalOutcomeFinish | null;
+}
+export interface GoalOutcomeFinish {
+  state: "met" | "missed" | "rehearsal" | "pending" | "unavailable" | "stale" | "stale_missed";
+  environment: "preview" | "staging" | "production" | null;
+  expires_at?: string;
+  /** set once the next window is overdue: a new reading is needed, which is not a miss */ reading_due_at?: string;
+  /** the last signed reading, never a claim about now; missed_at: the original miss, kept */
+  last?: { metric: string; value: number; target: number; direction: "increase" | "decrease"; observed_at: string; missed_at?: string; /** read in a rehearsal, never from a deployment */ rehearsal?: true };
+}
+/** The last reading in words, "" without one. A miss stays beside the recovery; preview and staging are named, so neither reads as a customer result. */
+export function outcomeReading(f: GoalOutcomeFinish | null | undefined): string {
+  const l = f?.last;
+  const due = f?.reading_due_at ? `Needs a new reading since ${day(f.reading_due_at)}.` : "";
+  if (!l) return due;
+  const meets = l.direction === "increase" ? l.value >= l.target : l.value <= l.target;
+  const where = f?.environment ? ` in ${f.environment}` : "";
+  const missed = !l.missed_at ? "" : meets ? ` It missed the target on ${day(l.missed_at)}; this later reading meets it.` : ` It first missed on ${day(l.missed_at)}.`;
+  return `${l.rehearsal ? "Rehearsal only. " : ""}Last reading${where}, ${day(l.observed_at)}: ${l.metric} was ${l.value}, ${meets ? "meeting" : "missing"} the target of ${l.direction === "increase" ? "at least" : "at most"} ${l.target}.${missed}${due ? ` ${due}` : ""}`;
+}
+/** Wording for a completed build with an explicit agreement. Validity can end while a view stays open. */
+export function finishedGoalOutcome(g: Partial<Pick<GoalRow, "state" | "outcome_required" | "outcome_finish">> & { outcome_breach?: { environment: string; unread?: true } }, now = Date.now()) {
+  if (g.state !== "finished" || (!g.outcome_required && !g.outcome_finish)) return null;
+  const f = g.outcome_finish;
+  const expires = f?.expires_at ? Date.parse(f.expires_at) : NaN;
+  const current = Number.isFinite(expires) && expires > now;
+  const state = f?.state === "missed" && !current ? "stale_missed" :
+    (f?.state === "met" || f?.state === "rehearsal") && !current ? "stale" : f?.state ?? "unavailable";
+  const place = f?.environment ? ` in ${f.environment}` : "";
+  // a signed miss with no later passing window stays open, whatever the newest reading says of itself
+  if (g.outcome_breach && state !== "missed") return { state: "stale_missed" as const, sentence: g.outcome_breach.unread
+    ? `Code finished. Whether a signed miss is still open in ${g.outcome_breach.environment} could not be read.`
+    : `Code finished. The target was missed in ${g.outcome_breach.environment} and no later reading has passed. Deploy the repaired change, then submit a signed window for it.` };
+  const sentence = {
+    met: `Code finished. The measured target was met${place}.`,
+    missed: `Code finished. The measured target was missed${place}.`,
+    rehearsal: `Code finished. The target was met in rehearsal${place}.`,
+    pending: "Code finished. The outcome is awaiting measurement.",
+    unavailable: "Code finished. The outcome could not be confirmed.",
+    stale: "Code finished. A current measurement is unavailable.",
+    stale_missed: "Code finished. The last measurement missed the target. Open the goal for current evidence.",
+  }[state];
+  return { state, sentence: f?.reading_due_at && (state === "stale" || state === "stale_missed") ? "Code finished. The outcome needs a new reading." : sentence };
 }
 /** The goal a change belongs to: its change id is program-<first 16 characters of the program id> (the id every part run is tagged with), else null. */
 export const goalIdOf = (changeId: string | null | undefined): string | null => /^program-([0-9a-f]{16})$/.exec(changeId ?? "")?.[1] ?? null;
@@ -610,7 +658,9 @@ export function goalWait(g: Waits): GoalWait | null {
 /** The one plain sentence of a goal that waits on a person. */
 export const goalWaitLine = (g: Waits): string => `Waiting for you: ${goalWait({ ...g, bucket: "needs" })?.say ?? "an answer"}.`;
 /** The one plain sentence under a goal's row, by the list it is on. The goal's own page says the rest. */
-export function goalLine(g: Waits & Pick<GoalRow, "bucket">): string {
+export function goalLine(g: Waits & Pick<GoalRow, "bucket" | "outcome_required" | "outcome_finish">): string {
+  const outcome = finishedGoalOutcome(g);
+  if (outcome) return [outcome.sentence, outcomeReading(g.outcome_finish)].filter(Boolean).join(" ");
   if (g.bucket === "needs") return goalWaitLine(g);
   if (g.bucket === "delivered") return "Finished.";
   if (g.bucket === "history") return "Stopped.";

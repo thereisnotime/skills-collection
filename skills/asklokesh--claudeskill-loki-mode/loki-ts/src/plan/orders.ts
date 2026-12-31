@@ -4,7 +4,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
-import { isPhase, PHASES, type Phase } from "../knowledge/change_order.ts";
+import { isFlagStep, isOrderStep, isPhase, ORDER_STEPS, PHASES, type OrderStep, type Phase } from "../knowledge/change_order.ts";
 import { readOriginUrl } from "../util/engine_origin.ts";
 import { workspaceRootOk } from "../util/knowledge.ts";
 import { ghHost, slugOnHost } from "../util/code_host.ts";
@@ -104,6 +104,9 @@ export interface WorkOrder extends Slice {
   hands_over?: string[];
   /** A change of an interface other repositories use: which step of the change order this order is (knowledge/change_order.ts). */
   phase?: Phase;
+  /** A step beyond the code change (knowledge/change_order.ts), and the flag a flag step is about. */
+  step?: OrderStep;
+  flag?: string;
 }
 export interface DroppedLine { line: string; reason: string }
 export interface ExcludedFile { file: string; reason: string }
@@ -117,8 +120,8 @@ export interface RoundContext {
   known?: readonly string[];
   /** The open goal lines: each needs at least one order in this round, or a proposed drop. */
   open?: readonly string[];
-  /** Orders of earlier rounds an input or a replacement may name. */
-  earlier?: readonly { id: string; repo: string }[];
+  /** Earlier orders and, when known, whether they supplied their output. */
+  earlier?: readonly { id: string; repo: string; landed?: boolean }[];
   /** The plans this goal already has (rounds after the first). */
   technical?: TechnicalPlan | null;
   /** The first round writes both plans. */
@@ -175,22 +178,29 @@ function readOrder(r: unknown, at: string, seen: Set<string>): WorkOrder | strin
   if (!needs || needs.some((n) => !REPO_NAME_RE.test(n))) return `${base.id}: needs must be a list of repository names`;
   const phase = o["phase"];
   if (phase !== undefined && phase !== null && !isPhase(phase)) return `${base.id}: phase must be one of ${PHASES.join(", ")}`;
+  const step = o["step"], flag = str(o["flag"]);
+  if (step !== undefined && step !== null && !isOrderStep(step)) return `${base.id}: step must be one of ${ORDER_STEPS.join(", ")}`;
+  if (isOrderStep(step) && isPhase(phase)) return `${base.id}: an order has a "phase" or a "step", not both`;
+  if (isFlagStep(step) && !flag) return `${base.id}: a flag step names the flag in "flag"`;
   const given = o["inputs"] === undefined || o["inputs"] === null ? [] : rows(o["inputs"]);
   if (!given) return `${base.id}: inputs must be a list of {"from","what"}`;
   const inputs = given.map((x): OrderInput => ({ from: str(x["from"]), what: str(x["what"]), ...(str(x["interface"]) ? { interface: str(x["interface"]) } : {}) }));
   if (inputs.some((x) => !x.from || !x.what)) return `${base.id}: each input names the order it comes from in "from" and what it is in "what"`;
   const hands = o["hands_over"] === undefined || o["hands_over"] === null ? [] : strList(o["hands_over"], Infinity, true);
   if (!hands) return `${base.id}: hands_over must be a list of what the order leaves for the orders after it`;
-  return { ...base, lines: lines.map(lineId), ...(str(sup) ? { supersedes: str(sup) } : {}), ...(seals.length ? { seals } : {}), ...(repo && repo !== "." ? { repo } : {}), ...(needs.length ? { needs: [...new Set(needs)] } : {}), ...(isPhase(phase) ? { phase } : {}), inputs, hands_over: hands };
+  return { ...base, lines: lines.map(lineId), ...(str(sup) ? { supersedes: str(sup) } : {}), ...(seals.length ? { seals } : {}), ...(repo && repo !== "." ? { repo } : {}), ...(needs.length ? { needs: [...new Set(needs)] } : {}), ...(isPhase(phase) ? { phase } : {}), ...(isOrderStep(step) ? { step, ...(isFlagStep(step) ? { flag } : {}) } : {}), inputs, hands_over: hands };
 }
 /** The rules a graph of orders has to meet, or the sentence for the first one it breaks: every named order is there, no cycle, every open goal line is in at
  *  least one order, and every hand-over between two repositories goes through an interface the technical plan names. Pure. */
 export function graphProblem(orders: readonly WorkOrder[], ctx: RoundContext, technical: TechnicalPlan | null, dropped: readonly DroppedLine[] = []): string | null {
   const here = new Map(orders.map((o) => [o.id, o]));
-  const earlier = new Map((ctx.earlier ?? []).map((e) => [e.id, e.repo]));
+  const earlier = new Map((ctx.earlier ?? []).map((e) => [e.id, e]));
   for (const o of orders) {
     for (const d of o.depends_on) if (!here.has(d) && !earlier.has(d)) return `${o.id} depends on unknown order ${d}`;
     for (const i of o.inputs ?? []) if (!here.has(i.from) && !earlier.has(i.from)) return `${o.id} takes an input from unknown order ${i.from}`;
+    for (const d of [...o.depends_on, ...(o.inputs ?? []).map((i) => i.from)]) {
+      if (!here.has(d) && earlier.get(d)?.landed === false) return `${o.id} needs earlier order ${d}, which did not land. Plan a replacement and depend on its new id`;
+    }
   }
   const g = graphOrder(orders.map((o) => ({ id: o.id, depends_on: [...o.depends_on, ...(o.inputs ?? []).map((i) => i.from)].filter((d) => here.has(d)) })));
   if (!g.ok) return `dependency cycle among ${g.cycle.join(", ")}`;
@@ -200,7 +210,7 @@ export function graphProblem(orders: readonly WorkOrder[], ctx: RoundContext, te
   if (left.length) return `goal line${left.length === 1 ? "" : "s"} ${left.join(", ")} ${left.length === 1 ? "is" : "are"} in no order: every open line needs at least one order that shows it, or a proposed drop with a reason`;
   const named = technical?.interfaces ?? [];
   const joins = (a: string, b: string, name?: string): boolean => named.some((x) => (name === undefined || x.name === name) && x.between.includes(a) && x.between.includes(b));
-  const repoOf = (id: string): string => here.get(id)?.repo ?? earlier.get(id) ?? ".";
+  const repoOf = (id: string): string => (here.has(id) ? here.get(id)?.repo : earlier.get(id)?.repo) ?? ".";
   for (const o of orders) {
     const mine = o.repo ?? ".";
     for (const from of new Set([...o.depends_on, ...(o.inputs ?? []).map((i) => i.from)])) {
@@ -267,9 +277,22 @@ export function parseRound(text: string, ctx: RoundContext = {}): Round {
   }
   const why = graphProblem(orders, ctx, extras.technical ?? ctx.technical ?? null, dropped);
   if (why) return no(why);
-  const linked = orders.map((o) => ({ ...o, depends_on: [...new Set([...o.depends_on, ...(o.inputs ?? []).map((i) => i.from).filter((d) => seen.has(d))])] })); // taking an input is waiting for it
-  const g = graphOrder(linked.map((o) => ({ ...o, depends_on: o.depends_on.filter((d) => seen.has(d)) })));
-  return { ok: true, orders: g.ok ? g.order : linked, dropped, ...extras };
+  const linked = orders.map((o) => ({ ...o, depends_on: [...new Set([...o.depends_on, ...(o.inputs ?? []).map((i) => i.from)])] }));
+  const g = graphOrder(linked.map((order) => ({ order, id: order.id, depends_on: order.depends_on.filter((d) => seen.has(d)) })));
+  return { ok: true, orders: g.ok ? g.order.map((x) => x.order) : linked, dropped, ...extras };
+}
+
+// ---------- work no goal line asks for ----------
+export interface UntracedOrder { id: string; files: string[]; say: string }
+/** The orders whose files trace to no goal line: none of the lines they name is one of the goal's. A flag for the person reading the plan; the
+ *  order stays in the graph and runs as planned. What other orders take from it, and the old-behaviour tests it seals, are said with it. Pure. */
+export function untracedOrders(orders: readonly (Pick<WorkOrder, "id" | "lines" | "files" | "depends_on" | "seals" | "inputs">)[], known: readonly string[]): UntracedOrder[] {
+  const goal = new Set(known.map((l) => l.toUpperCase()));
+  return orders.filter((o) => !(o.lines ?? []).some((l) => goal.has(l.toUpperCase()))).map((o) => {
+    const users = orders.filter((x) => x.id !== o.id && (x.depends_on.includes(o.id) || (x.inputs ?? []).some((i) => i.from === o.id))).map((x) => x.id);
+    const why = [users.length ? `${users.join(", ")} build${users.length === 1 ? "s" : ""} on it` : "", o.seals?.length ? "it writes old-behaviour tests" : ""].filter(Boolean).join("; ");
+    return { id: o.id, files: [...o.files], say: `flagged: order ${o.id} traces to no goal line (files: ${o.files.join(", ") || "none listed"}${why ? `; ${why}` : ""}). It stays in the plan.` };
+  });
 }
 
 // ---------- where orders may be built at the same time ----------

@@ -73,10 +73,94 @@
 #   cut line that leaves its code open -> E7c (T6c); a saved test name trusted -> E8; no --max-output, or the cut not passed on -> S5b; "This Hub" back in
 #   the docs -> NET4.
 source "$(dirname "$0")/lib.sh"
+if [ "${1:-}" = --enterprise-merge ]; then
+    [ "$#" = 1 ] && [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ] && [ -n "${LOKI_ENTERPRISE_MERGE_ADMISSION:-}" ] &&
+        [ -n "${LOKI_ENTERPRISE_MERGE_REPORT:-}" ] && [ -n "${LOKI_ENTERPRISE_MERGE_WORK:-}" ] || exit 2
+    ROOT="$ROOT" bun --no-install --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/verify-pr-group.ts" "$T/event.json" --enterprise-merge
+    exit "$?"
+fi
+
+# `bash tests/min/verify-pr.sh --rehearsal`: our own rehearsal of the combined revision before merging and of an interrupted queue request. It needs
+# Docker and the pinned oven/bun image (pulled when absent, and then removed). GitHub is stood in from local repositories; the commits, merges,
+# containers, checks and process kills are real. It ends with a table of what was measured.
+if [ "${1:-}" = --rehearsal ]; then
+    need bun
+    need git
+    need docker
+    cd "$ROOT" || exit 2
+    echo "REHEARSAL (our own, on synthetic data; not a customer's)"
+    image="oven/bun@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4" pulled=0
+    if ! docker image inspect "$image" >/dev/null 2>&1; then
+        docker pull -q "$image" >/dev/null || { bad "the check image could not be pulled: nothing was measured"; finish; exit $?; }
+        pulled=1
+    fi
+    mkdir -p "$T/group" "$T/queue/home"
+    : > "$T/table"
+    part() { # <name> <command...>
+        local name="$1" rc; shift
+        "$@" > "$T/$name.log" 2>&1; rc=$?
+        grep '^REHEARSAL' "$T/$name.log" >> "$T/table"
+        if [ "$rc" = 0 ] && grep -q '^REHEARSAL' "$T/$name.log"; then ok "$name rehearsal"
+        else bad "$name rehearsal exited $rc"; tail -20 "$T/$name.log" | cut -c1-600 | sed 's/^/    | /'; fi
+    }
+    part group env ROOT="$ROOT" TMPDIR="$T/group" LOKI_VPR_IMAGE="$image" GIT_CONFIG_NOSYSTEM=1 \
+        bun --no-install --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/verify-pr-group.ts" "$T/group/event.json" --rehearsal
+    part queue env HOME="$T/queue/home" TMPDIR="$T/queue" SHIP_LEGS=J22r GIT_CONFIG_NOSYSTEM=1 \
+        bun --no-install --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/ship.ts" "$ROOT" "$T/queue"
+    [ "$pulled" = 0 ] || docker rmi "$image" >/dev/null || bad "the pulled image was not removed"
+    printf '\n%-52s | %-52s | %s\n' "measured" "result" "sample"
+    awk -F'\t' '{ printf "%-52s | %-52s | %s\n", $2, $3, $4 }' "$T/table"
+    finish
+    exit $?
+fi
+
 need bun
 need git
 need python3
 cd "$ROOT" || exit 2
+if [ "${1:-}" = rehearsal ]; then
+    # The rehearsal (#tests/min/fixtures/attest-forge.ts --rehearsal): real containers, a real Hub on SQLite and Postgres, both SDKs and the real webhook
+    # receiver, over a stand-in GitHub. Asked for by name only: it needs Docker. It removes what it made.
+    need docker; need node; need jq
+    [ -d "$ROOT/loki-ts/node_modules/@sigstore/mock" ] || { echo "rehearsal: run 'bun install --cwd loki-ts --frozen-lockfile' first" >&2; exit 2; }
+    PGBIN="$(_min_postgres_bin)" || { echo "rehearsal: no initdb and pg_ctl" >&2; exit 2; }
+    # verify-pr installs pytest for the project under test with pip inside a container. So that no container needs the network, the image carries the
+    # wheels and tells pip to use only them: the pinned Python image plus pytest from PyPI.
+    base="python:3.12-bookworm@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3"
+    image="loki-rehearsal:$$" had_base=1 pgdir="" pguser=()
+    _rehearsal_cleanup() {
+        [ -z "$pgdir" ] || { "${pguser[@]}" "$PGBIN/pg_ctl" -D "$pgdir/data" -m immediate stop >/dev/null 2>&1; "${pguser[@]}" rm -rf -- "$pgdir"; }
+        docker image rm "$image" >/dev/null 2>&1
+        [ "$had_base" = 1 ] || docker image rm "$base" >/dev/null 2>&1
+        _min_cleanup
+    }
+    trap _rehearsal_cleanup EXIT
+    docker image inspect "$base" >/dev/null 2>&1 || { had_base=0; docker pull -q "$base" >/dev/null || { echo "rehearsal: cannot pull $base" >&2; exit 2; }; }
+    mkdir -p "$T/image/wheels"
+    python3 -m pip download -q --only-binary=:all: --python-version 3.12 --implementation cp --platform manylinux2014_x86_64 -d "$T/image/wheels" pytest==8.4.2 ||
+        { echo "rehearsal: cannot download pytest" >&2; exit 2; }
+    printf 'FROM %s\nCOPY wheels /wheels\nRUN pip install -q --no-index --find-links /wheels pytest==8.4.2 && chmod -R a+rX /wheels\nENV PIP_NO_INDEX=1 PIP_FIND_LINKS=/wheels\n' "$base" > "$T/image/Dockerfile"
+    docker build -q -t "$image" "$T/image" >/dev/null || { echo "rehearsal: cannot build the test image" >&2; exit 2; }
+    # initdb refuses root: as root the database runs as the postgres account, in a folder of its own that is removed above.
+    pgdir="$(mktemp -d /tmp/loki-min-pg.XXXXXX)" || exit 2
+    if [ "$(id -u)" = 0 ]; then chown postgres "$pgdir" || exit 2; pguser=(setpriv --reuid=postgres --regid=postgres --clear-groups --); else pguser=(env); fi
+    port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+    ( cd / && "${pguser[@]}" "$PGBIN/initdb" -D "$pgdir/data" -A trust -U loki --locale=C -E UTF8 >/dev/null &&
+        "${pguser[@]}" "$PGBIN/pg_ctl" -D "$pgdir/data" -l "$pgdir/log" -o "-p $port -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off" -w start >/dev/null </dev/null ) ||
+        { echo "rehearsal: could not start Postgres" >&2; exit 2; }
+    "$PGBIN/psql" -q "postgres://loki@127.0.0.1:$port/postgres" -c 'create database rehearsal' >/dev/null || exit 2
+    echo "TEST: rehearsal (our own, synthetic data, stand-in GitHub and Sigstore)"
+    mkdir -p "$T/re"
+    LOKI_VPR_IMAGE="$image" bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/attest-forge.ts" "$ROOT" "$T/re" --rehearsal "postgres://loki@127.0.0.1:$port/rehearsal" > "$T/re.log" 2>&1
+    while IFS= read -r l; do case "$l" in "  judged "*) echo "$l" ;; "PASS "*) ok "${l#PASS }" ;; "FAIL "*) bad "${l#FAIL }" ;; esac; done < "$T/re.log"
+    grep -qx 'REHEARSAL-DONE' "$T/re.log" || { bad "the rehearsal did not finish"; tail -15 "$T/re.log" | sed 's/^/    | /'; }
+    if [ -f "$T/re/rehearsal-rows.tsv" ]; then
+        printf '\n| Measured (one run) | Result |\n|---|---|\n'
+        while IFS=$'\t' read -r k v; do printf '| %s | %s |\n' "$k" "$v"; done < "$T/re/rehearsal-rows.tsv"
+    fi
+    finish
+    exit "$?"
+fi
 echo "TEST: loki verify-pr"
 export LOKI_NO_COMPLETIONS=1 TMPDIR="$T/tmp"
 mkdir -p "$T/tmp" "$T/bin" "$T/fx"
@@ -86,6 +170,21 @@ L() { bun --no-env-file --config=/dev/null "$ROOT/loki-ts/src/cli.ts" "$@"; }
 
 # ---- rules and helpers (the fixture prints PASS/FAIL lines) ----
 res="$(bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/verify-pr.ts" "$ROOT" "$T/fx" 2>&1)"; rc=$?
+if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ]; then
+    runner_results=('roster|  PASS: runner matrix includes all released PR compatibility entries' 'finished|VPR-DONE')
+    for runner in bun jest pytest vitest; do
+        runner_results+=("${runner}_blocked|  PASS: $runner missing base installation blocks before testing"
+            "${runner}_empty|  PASS: $runner cannot count zero collected tests as a pass")
+        for scenario in correct wrong missing; do
+            runner_results+=("${runner}_${scenario}_base|  PASS: $runner compares base and head with the same base dependency snapshot for $scenario"
+                "${runner}_${scenario}|  PASS: $runner distinguishes proof, a wrong fix, and missing baseline evidence for $scenario")
+        done
+    done
+    for unsupported in "go|go test ./..." "maven|mvn -B test" "gradle|./gradlew test" "dotnet|dotnet test"; do
+        runner_results+=("unsupported_${unsupported%%|*}|  PASS: ${unsupported#*|} gives unsupported runner setup guidance without sandbox execution")
+    done
+    _min_enterprise_gate RUNNER_MATRIX "$rc" "$res" "${runner_results[@]}"
+fi
 [ "$rc" = 0 ] || bad "the verify-pr fixture exited $rc"
 while IFS= read -r l; do case "$l" in "  PASS: "*) ok "${l#  PASS: }" ;; "  FAIL: "*) bad "${l#  FAIL: }" ;; esac; done <<< "$res"
 grep -qx 'VPR-DONE' <<< "$res" || { bad "the verify-pr fixture did not finish"; tail -15 <<< "$res" | sed 's/^/    | /'; }
@@ -99,6 +198,31 @@ while IFS= read -r l; do case "$l" in "  PASS: "*) ok "${l#  PASS: }" ;; "  FAIL
 res="$(bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/practice.ts" "$ROOT" "$T/fx-practice" 2>&1)"
 while IFS= read -r l; do case "$l" in "  PASS: "*) ok "${l#  PASS: }" ;; "  FAIL: "*) bad "${l#  FAIL: }" ;; esac; done <<< "$res"
 grep -qx 'PRACTICE-DONE' <<< "$res" || { bad "the practice fixture did not finish"; tail -15 <<< "$res" | sed 's/^/    | /'; }
+
+# ---- altered copies of a change (loki-ts/src/commands/verify_pr_plant.ts) ----
+res="$(bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/verify-pr-plant.ts" "$ROOT" "$T/fx-plant" 2>&1)"; rc=$?
+while IFS= read -r l; do case "$l" in "  PASS: "*) ok "${l#  PASS: }" ;; "  FAIL: "*) bad "${l#  FAIL: }" ;; esac; done <<< "$res"
+grep -qx 'PLANT-DONE' <<< "$res" || { bad "the planted-copies fixture did not finish (exit $rc)"; tail -15 <<< "$res" | sed 's/^/    | /'; }
+
+# ---- judging those copies (loki-ts/src/commands/verify_pr_planted.ts, fake deps: no docker, no gh) ----
+res="$(bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/verify-pr-planted.ts" "$ROOT" "$T/fx-planted" 2>&1)"; rc=$?
+while IFS= read -r l; do case "$l" in "  PASS: "*) ok "${l#  PASS: }" ;; "  FAIL: "*) bad "${l#  FAIL: }" ;; esac; done <<< "$res"
+grep -qx 'PLANTED-DONE' <<< "$res" || { bad "the planted-judging fixture did not finish (exit $rc)"; tail -15 <<< "$res" | sed 's/^/    | /'; }
+
+# ---- start, status and stop of a planted run (loki-ts/src/commands/verify_pr_history.ts) ----
+res="$(bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/verify-pr-planted-cli.ts" "$ROOT" "$T/fx-planted-cli" 2>&1)"; rc=$?
+while IFS= read -r l; do case "$l" in "  PASS: "*) ok "${l#  PASS: }" ;; "  FAIL: "*) bad "${l#  FAIL: }" ;; esac; done <<< "$res"
+grep -qx 'PLANTED-CLI-DONE' <<< "$res" || { bad "the planted-command fixture did not finish (exit $rc)"; tail -15 <<< "$res" | sed 's/^/    | /'; }
+
+# ---- signed statements of verify-pr and of a planted run (loki-ts/src/engine10/check_statement.ts, fake deps: no docker, no gh) ----
+res="$(bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/verify-pr-statement.ts" "$ROOT" "$T/fx-statement" 2>&1)"; rc=$?
+while IFS= read -r l; do case "$l" in "  PASS: "*) ok "${l#  PASS: }" ;; "  FAIL: "*) bad "${l#  FAIL: }" ;; esac; done <<< "$res"
+grep -qx 'STATEMENT-DONE' <<< "$res" || { bad "the signed-statement fixture did not finish (exit $rc)"; tail -15 <<< "$res" | sed 's/^/    | /'; }
+
+# ---- verify-pr on Bitbucket Cloud and Azure DevOps (a replaced fetch: no network, no docker, no gh) ----
+res="$(bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/verify-pr-hosts.ts" "$ROOT" "$T/fx-hosts" 2>&1)"; rc=$?
+while IFS= read -r l; do case "$l" in "  PASS: "*) ok "${l#  PASS: }" ;; "  FAIL: "*) bad "${l#  FAIL: }" ;; esac; done <<< "$res"
+grep -qx 'VPH-DONE' <<< "$res" || { bad "the verify-pr hosts fixture did not finish (exit $rc)"; tail -15 <<< "$res" | sed 's/^/    | /'; }
 
 # ---- sandbox ----
 SB="$ROOT/scripts/verify-pr-sandbox.sh"
@@ -228,7 +352,7 @@ fitrepo() { local d="$T/fit/$1"; mkdir -p "$d" && git -C "$d" init -q; (cd "$d" 
 VT='{"name":"a","scripts":{"test":"vitest run"},"devDependencies":{"vitest":"^2"}}'
 mk() { mkdir -p "$(dirname "$1")"; printf '%s\n' "${2:-x}" > "$1"; }
 f1="$(fitrepo w1 "mk package.json '$VT'; mk package-lock.json '{}'; mk tests/a.test.ts; mk e2e/login.spec.ts; mk b_test.go")"
-case "$f1" in *"tests it can run     2 files: vitest in ."*"tests it cannot run  1 file needs another runner, for example b_test.go"*"package-lock.json (npm ci), install scripts only of packages it already lets run them"*"not checked          whether the tests need a network"*) ok "FIT1 vitest with a package-lock.json: the runner and folder, the install command, the Go test that cannot run, and what is not checked" ;; *) bad "FIT1 $f1" ;; esac
+case "$f1" in *"Runner execution and base dependencies are unchecked"*"candidate tests      2 files: vitest in ."*"tests it cannot run  1 file needs another runner, for example b_test.go"*"package-lock.json (npm ci), install scripts only of packages it already lets run them"*"not checked          whether the tests need a network"*) ok "FIT1 vitest with a package-lock.json: the runner and folder, the install command, the Go test that cannot run, and what is not checked" ;; *) bad "FIT1 $f1" ;; esac
 f2="$(fitrepo w2 "mk package.json '$VT'; mk bun.lock '{}'; mk tests/a.test.ts")"
 case "$f2" in *"bun.lock (bun install), install scripts only of packages it already lets run them"*) ok "FIT2 a bun lockfile: the install command" ;; *) bad "FIT2 $f2" ;; esac
 f3="$(fitrepo w3 "mk package.json '$VT'; mk yarn.lock; mk .yarnrc.yml; mk tests/a.test.ts")"
@@ -236,12 +360,17 @@ case "$f3" in *"yarn.lock: Yarn 2 or later can run repository code during instal
 f4="$(fitrepo w4 "mk package.json '$VT'; mk tests/a.test.ts")"
 case "$f4" in *"no lockfile for package.json"*"every pull request comes out blocked"*) ok "FIT4 dependencies and no lockfile: blocked, with the reason" ;; *) bad "FIT4 $f4" ;; esac
 f5="$(fitrepo w5 "mk main.go; mk main_test.go")"
-case "$f5" in *'No vitest, jest or pytest test was found, so every pull request will say "No proof".'*"1 file needs another runner, for example main_test.go"*) case "$f5" in *"install  "*) bad "FIT5 an install line with nothing to run: $f5" ;; *) ok "FIT5 only Go tests: no runnable test, every pull request will say No proof, and no install line" ;; esac ;; *) bad "FIT5 $f5" ;; esac
+case "$f5" in *"No tests for a supported runner were detected"*"1 file needs another runner, for example main_test.go"*) case "$f5" in *"install  "*) bad "FIT5 an install line with nothing to run: $f5" ;; *) ok "FIT5 only Go tests: report detected scope and no install plan" ;; esac ;; *) bad "FIT5 $f5" ;; esac
+if [[ "$f5" == *"bun (bun, JUnit)"* && "$f5" == *"jest (node, JSON)"* && "$f5" == *"pytest (python, JUnit)"* && "$f5" == *"vitest (node, JUnit)"* ]]; then
+  ok "FIT5b capabilities remain visible when the repository has no supported test"
+else
+  bad "FIT5b $f5"
+fi
 f6="$(fitrepo w6 "mk package.json '$VT'; mk package-lock.json '{}'; mk tests/a.test.ts; printf '%s\n' '//npm.pkg.github.com/:_authToken=\${NPM_TOKEN}' > .npmrc")"
 case "$f6" in *'.npmrc uses ${NPM_TOKEN}, which is not set in the container: a pull request that touches the repository may be blocked if a package needs it'*) case "$f6" in *"every pull request comes out blocked"*) bad "FIT6 a token variable is not a sure block: $f6" ;; *) ok "FIT6 an .npmrc that takes a token from a variable: said as 'may be blocked if a package needs it', not as every pull request blocked" ;; esac ;; *) bad "FIT6 $f6" ;; esac
 fwf="$T/fit/w1/.github/workflows/loki-verify.yml"; cp "$fwf" "$T/fit/w1.before"
 f7="$(cd "$T/fit/w1" && L verify-pr init 2>&1)"
-case "$f7" in *"already there; nothing changed"*"tests it can run     2 files: vitest in ."*) cmp -s "$fwf" "$T/fit/w1.before" && ok "FIT7 with the file already there the lines still print and the file is unchanged" || bad "FIT7 file changed" ;; *) bad "FIT7 $f7" ;; esac
+case "$f7" in *"already there; nothing changed"*"candidate tests      2 files: vitest in ."*) cmp -s "$fwf" "$T/fit/w1.before" && ok "FIT7 with the file already there the lines still print and the file is unchanged" || bad "FIT7 file changed" ;; *) bad "FIT7 $f7" ;; esac
 case "$f1" in *"To see a result now, close and reopen a pull request that is already open and has no merge conflict."*"New pull requests get the check by themselves."*) case "$f1" in *"Without more setup"*) bad "FIT8 the old TESTED promise is still printed" ;; *) ok "FIT8 step 2 says to close and reopen an open pull request, and no longer promises TESTED" ;; esac ;; *) bad "FIT8 $f1" ;; esac
 f9="$(fitrepo w9 "mk package.json '$VT'; mk package-lock.json '{}'; mk tests/a.test.ts; for i in 1 2 3 4 5 6 7; do mk services/s\$i/pyproject.toml '[project]';  mk services/s\$i/tests/test_a.py; done")"
 case "$f9" in *"pytest in services/s1,"*"pytest in services/s6 and 2 more"*) ok "FIT9 a monorepo lists at most 6 runner folders and counts the rest" ;; *) bad "FIT9 $f9" ;; esac
@@ -250,9 +379,9 @@ bigrepo() { local d="$T/fit/$1"; mkdir -p "$d/tests" && git -C "$d" init -q; (cd
     local blob; blob="$(git hash-object -w --stdin < /dev/null)"
     awk -v b="$blob" -v n="$2" 'BEGIN{p="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"; for(i=0;i<n;i++) printf "100644 %s\tpad/%s-%d.txt\n", b, p, i}' | git update-index --add --index-info; L verify-pr init 2>&1); }
 g4a="$(bigrepo g4a 12000)"
-case "$g4a" in *"tests it can run     1 file: vitest in ."*) case "$g4a" in *"No vitest, jest or pytest test was found"*) bad "G4a no-test message with tests present" ;; *) ok "G4a a file list over 1 MB (12000 files) is read whole: the tests are found" ;; esac ;; *) bad "G4a $(head -c 600 <<< "$g4a")" ;; esac
+case "$g4a" in *"candidate tests      1 file: vitest in ."*) case "$g4a" in *"No tests for a supported runner were detected"*) bad "G4a no-test message with tests present" ;; *) ok "G4a a file list over 1 MB (12000 files) is read whole: the tests are found" ;; esac ;; *) bad "G4a $(head -c 600 <<< "$g4a")" ;; esac
 g4b="$(bigrepo g4b 20500)"
-case "$g4b" in *"No vitest, jest or pytest test was found"*|*'"No proof"'*) bad "G4b a cut list said No proof: $g4b" ;; *"so what the check can run is not known"*"Only the first 20000 files"*) ok "G4b a list cut at 20000 files says it is cut and what it cannot tell, never No proof" ;; *) bad "G4b $(head -c 800 <<< "$g4b")" ;; esac
+case "$g4b" in *"No tests for a supported runner were detected"*|*'"No proof"'*) bad "G4b a cut list said No proof: $g4b" ;; *"so what the check can run is not known"*"Only the first 20000 files"*) ok "G4b a list cut at 20000 files says it is cut and what it cannot tell, never No proof" ;; *) bad "G4b $(head -c 800 <<< "$g4b")" ;; esac
 g5="$(fitrepo g5 "mk package.json '$VT'; mk package-lock.json '{}'; mk tests/a.test.ts; mk web/package.json '$VT'; mk web/yarn.lock; mk web/.yarnrc.yml; mk web/t.test.ts")"
 case "$g5" in *"Until that changes, pull requests that touch web come out blocked."*) case "$g5" in *"every pull request comes out blocked"*) bad "G5 too wide: $g5" ;; *"package-lock.json (npm ci)"*) ok "G5 a refusal in web/ names web, not every pull request, and the root install still shows" ;; *) bad "G5 $g5" ;; esac ;; *) bad "G5 $g5" ;; esac
 g5b="$(fitrepo g5b "mk package.json '$VT'; mk package-lock.json '{}'; mk tests/a.test.ts; printf '%s\n' '//x/:_authToken=\${UNRELATED_TOKEN}' > docs.npmrc; mkdir -p docs; mv docs.npmrc docs/.npmrc")"
@@ -261,6 +390,20 @@ g9="$(fitrepo g9 "mk package.json '$VT'; mk package-lock.json '{}'; mk tests/a.t
 case "$g9" in *$'\x1b'*) bad "G9 a control character was printed" ;; *"for example go/?[31mred_test.go"*) ok "G9 control characters in a file name are not printed" ;; *) bad "G9 $g9" ;; esac
 doc="$ROOT/docs/verify-pr.md"
 grep -q 'Package suites run only after the pull request.s own tests or the issue.s check hold' "$doc" && grep -q 'Both files have three jobs' "$doc" && grep -q 'run on `pull_request` and `merge_group`, never' "$doc" && ! grep -q 'on `pull_request` only' "$doc" && ok "G8 the docs say package suites run only after the own tests or the issue's check hold; G10 both files run on merge_group and have three jobs" || bad "G8/G10 docs"
+planted="$(awk '/^### Plant wrong versions of your own merged changes$/{on=1;next} /^##/{on=0} on' "$doc")"
+for want in "not an accuracy rate" "can still be wrong" "not shown wrong" "loki verify-pr --history planted [N] [owner/repo]" "planted status [owner/repo] [--json]" "planted stop [owner/repo]"; do
+  grep -qiF -- "$want" <<< "$(tr '\n' ' ' <<< "$planted")" && ok "the planted-versions section says: $want" || bad "the planted-versions section lacks: $want"
+done
+cmds="$(awk '/^## Commands$/{on=1;next} /^##/{on=0} on' "$doc")"
+for want in '| `loki verify-pr --history [N] [owner/repo]` |' '| `loki verify-pr --history status` |' '| `loki verify-pr --history planted [N] [owner/repo]` |'; do
+  grep -qF -- "$want" <<< "$cmds" && ok "the commands table has: $want" || bad "the commands table lacks: $want"
+done
+# A link into this page from the merge queue page lands on a heading that exists.
+slugs="$(sed -n 's/^##* //p' "$doc" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9 _\n-' | tr ' ' '-')"
+links="$(grep -o 'verify-pr\.md#[a-z0-9_-]*' "$ROOT/docs/merge-queue.md" | cut -d'#' -f2)"
+dead=""; for a in $links; do grep -qx -- "$a" <<< "$slugs" || dead="$dead $a"; done
+[ -n "$links" ] && [ -z "$dead" ] && ok "docs/merge-queue.md links only to headings docs/verify-pr.md has" || bad "docs/merge-queue.md links to no heading:${dead:- (no link)}"
+grep -F '"loki verify-pr --history planted N", codeOnly(' "$ROOT/loki-ts/src/cli/registry.ts" >/dev/null && ok "the registry calls planted versions code-only" || bad "the registry line for planted versions is missing or not code-only"
 # L3d/L3e: origin/HEAD is read from the clone, so init can say that the default branch lacks the workflow without a network call.
 mkdir -p "$T/up" && git -C "$T/up" init -q && git -C "$T/up" symbolic-ref HEAD refs/heads/trunk
 vgit() { git -C "$1" -c user.name=t -c user.email=t@example.com -c commit.gpgSign=false -c core.hooksPath=/dev/null "${@:2}"; }
@@ -500,137 +643,23 @@ at="$(bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/attest-forg
 while IFS= read -r l; do case "$l" in "PASS "*) ok "AT ${l#PASS }" ;; "FAIL "*) bad "AT ${l#FAIL }" ;; esac; done <<< "$at"
 grep -qx 'FORGE-DONE' <<< "$at" || { bad "AT the forge set did not finish"; tail -15 <<< "$at" | sed 's/^/    | /'; }
 # Queue checks run on the combined tree even when both individual revisions pass.
-cat > "$T/queue.ts" <<'TS'
-import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
-const vp = await import(`${process.env.ROOT}/loki-ts/src/commands/verify_pr.ts`);
-const v = readFileSync(`${process.env.ROOT}/VERSION`, "utf8").trim();
-for (const options of [{}, { attest: true }, { host: "ghe.example.com" }]) {
-  const { on, jobs, env: workflowEnv } = Bun.YAML.parse(vp.initWorkflow(v, options));
-  assert.ok("merge_group" in on);
-  const q = jobs.queue;
-  assert.equal(q["runs-on"], options.host ? "self-hosted" : "ubuntu-latest");
-  assert.deepEqual(vp.keptSettings(vp.initWorkflow(v, options)), {
-    requireVerified: false, attest: !!options.attest, ...(options.host ? { runsOn: "self-hosted" } : {})
-  });
-  assert.equal(q.if, "github.event_name == 'merge_group'");
-  assert.match(q.name, /'merge_group' && 'Loki verify'/);
-  assert.deepEqual(q.permissions, { contents: "read", "pull-requests": "read", issues: "read" });
-  assert.match(q.steps.at(-1).run, /loki verify-pr merge-group\s*$/);
-  assert.equal(q.steps.at(-1).env[options.host ? "GH_ENTERPRISE_TOKEN" : "GH_TOKEN"], "${{ github.token }}");
-  if (options.host) assert.equal(workflowEnv.LOKI_VPR_QUEUE_HOST, options.host);
-  assert.doesNotMatch(JSON.stringify(q.steps.map(s => s.run)), /checkout|neutral|\$\{\{/);
-  for (const j of options.host ? [jobs.verify, jobs.report] : [jobs.loki])
-    assert.ok(j.if.includes(`github.event_name == '${options.attest ? "pull_request_target" : "pull_request"}'`));
-}
-const doc = readFileSync(`${process.env.ROOT}/docs/verify-pr.md`, "utf8");
-const sec = doc.slice(doc.indexOf('## The "Loki verify" check on GitHub')), m = /```yaml\n([\s\S]*?)```/.exec(sec);
-assert.equal(m[1], vp.initWorkflow(v));
-
-const [base, a, b, first, combined, rebuilt] = [..."abcdef"].map(c => c.repeat(40));
-const repo = "o/r", head_ref = "refs/heads/gh-readonly-queue/main/pr-2";
-const env = { GITHUB_EVENT_PATH: process.argv[2], GITHUB_EVENT_NAME: "merge_group", GITHUB_REPOSITORY: repo, GITHUB_REF: head_ref, GITHUB_SHA: combined };
-const deps = { env, out() {}, err: console.error,
-  prMeta: ({number}) => ({ headSha: number === 1 ? a : b, baseSha: base, targetSha: base, files: ["one"], change: { logins: [String(number)], firstCommitAt: `2026-01-0${number}T00:00:00.000Z` } }),
-  pinnedCurrent: ({number}) => ({ repo, number, state: "open", merged: false, head: number === 1 ? a : b, target: base, branch: "main", defaultBranch: "main" }) };
-const api = path => path.includes("/git/ref/") ? { sha: path.endsWith("/heads/main") ? base : env.GITHUB_SHA }
-  : path.includes("/git/commits/") ? path.endsWith(first) ? [base, a] : [first, b]
-  : path.includes(a) ? [{number: 1, state: "open", head: a, base: "main"}] : [{number: 2, state: "open", head: b, base: "main"}];
-const seen = [];
-async function run(head_sha, conflict = false, replay = false, host = "github.com") {
-  env.GITHUB_SHA = head_sha;
-  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ action: "checks_requested", repository: { full_name: repo, default_branch: "main" },
-    merge_group: { head_sha, head_ref, base_sha: base, base_ref: "refs/heads/main" } }));
-  return vp.verifyGroup(host, deps, api, async (pr, d) => {
-    const meta = d.prMeta(pr), head = replay ? combined : meta.headSha;
-    assert.equal(meta.change.firstCommitAt, "2026-01-01T00:00:00.000Z");
-    assert.deepEqual(meta.change.logins, ["1", "2"]);
-    seen.push([pr.number, meta.headSha, meta.baseSha, meta.files]);
-    const failed = conflict && head === combined && pr.number === 2;
-    const proof = { candidates: [{ id: "t", reading: "old-test", author: "old", before: "assertion", standin: "not needed",
-      after: failed ? "fail" : "pass", statement: null, rests_on: null, kept_lines_ran: null }] };
-    return { pr, head, base, merge: { head, target: base, state: "same" }, blocked: false, source: "issue", proof,
-      verdict: failed ? "NOT PROVEN" : "VERIFIED" };
-  });
-}
-assert.equal(await run(combined, true), 1);
-assert.deepEqual(seen, [[1, combined, base, undefined], [2, combined, base, undefined]]);
-assert.equal(await run(combined), 0);
-assert.equal(await run(rebuilt, false, true), 1);
-assert.equal(await run(rebuilt), 0);
-// Exercise the real judge with a synthetic checkout and sandbox. Both
-// changes fix the same bug alone. Applying both fixes doubles the result.
-const work = mkdtempSync(join(tmpdir(), "group-proof-"));
-const trees = new Map();
-for (const [sha, left, right] of [[base, 0, 0], [a, 1, 0], [b, 0, 1], [combined, 1, 1], [rebuilt, 1, 0]]) {
-  const dir = join(work, sha);
-  mkdirSync(join(dir, "tests"), { recursive: true });
-  mkdirSync(join(dir, "src"));
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "calc", scripts: { test: "vitest run" }, devDependencies: { vitest: "^2" } }));
-  writeFileSync(join(dir, "package-lock.json"), "{}");
-  writeFileSync(join(dir, "tests/calc.test.ts"), "old test\n");
-  writeFileSync(join(dir, "src/calc.ts"), `export const count = ${left} + ${right}\n`);
-  trees.set(sha, dir);
-}
-const issue = "Check: `npx vitest run tests/calc.test.ts`";
-const checked = [];
-const simulation = { ...deps,
-  prMeta: ref => ({ ...deps.prMeta(ref), cloneUrl: "fixture", issueRefs: [repo + "#3"] }),
-  issue: () => ({ repo, author: "owner", authorAssociation: "OWNER", body: issue,
-    versions: [{ author: "owner", at: "2025-12-01T00:00:00Z", bot: false, text: issue }] }),
-  findings: () => null,
-  checkout: (_, meta) => ({ baseDir: trees.get(base), headDir: trees.get(meta.headSha), changed: ["src/calc.ts"], merge: { state: "same" } }),
-  image: () => ({ image: "fixture", kind: "node" }),
-  install: () => ({ deps: "/fixture", note: "synthetic" }),
-  sandbox: (dir, cmd) => {
-    const suite = cmd.startsWith("npm test");
-    const result = readFileSync(join(dir, "src/calc.ts"), "utf8").match(/(\d) \+ (\d)/);
-    const count = Number(result[1]) + Number(result[2]);
-    const pass = suite || count === 1;
-    if (!suite) checked.push(count);
-    const failure = pass ? "" : `<failure message="expected ${count} to be 1">expected ${count} to be 1</failure>`;
-    return { status: "COMPLETED", exit_code: pass ? 0 : 1, detail: "fixture", output: "",
-      report: `<testsuites tests="1" failures="${Number(!pass)}"><testsuite name="calc"><testcase classname="tests/calc.test.ts" name="count">${failure}</testcase></testsuite></testsuites>` };
-  },
-};
-for (const number of [1, 2]) {
-  const ref = { repo, number };
-  const result = await vp.judgePr(ref, { ...simulation, packageSuites: vp.defaultPackageSuites,
-    current: () => ({ head: simulation.prMeta(ref).headSha, target: base }) }, join(work, "member-" + number));
-  assert.equal(result.verdict, "VERIFIED", JSON.stringify(result.reasons));
-}
-await run(combined);
-checked.length = 0;
-assert.equal(await vp.verifyGroup("github.com", simulation, api), 1);
-assert.ok(checked.includes(2), "the combined checkout must fail the independent check");
-await run(rebuilt);
-checked.length = 0;
-assert.equal(await vp.verifyGroup("github.com", simulation, api), 0);
-assert.ok(checked.filter(count => count === 1).length >= 2, "both members need fresh proof on the rebuilt revision");
-env.LOKI_VPR_QUEUE_HOST = "ghe.example.com";
-env.GITHUB_SERVER_URL = "https://ghe.example.com";
-assert.equal(await run(rebuilt, false, false, "ghe.example.com"), 0);
-assert.equal(await run(rebuilt), 1);
-env.GITHUB_SERVER_URL = "https://other.example.com";
-assert.equal(await run(rebuilt, false, false, "ghe.example.com"), 1);
-delete env.LOKI_VPR_QUEUE_HOST;
-delete env.GITHUB_SERVER_URL;
-const meta = deps.prMeta;
-deps.prMeta = ref => ({ ...meta(ref), change: { logins: ["1"] } });
-assert.equal(await run(rebuilt), 1);
-deps.prMeta = meta;
-const live = deps.pinnedCurrent;
-deps.pinnedCurrent = ref => ({ ...live(ref), target: first });
-assert.equal(await run(rebuilt), 1);
-deps.pinnedCurrent = ref => ({ ...live(ref), head: first });
-assert.equal(await run(rebuilt), 1);
-deps.pinnedCurrent = () => null;
-assert.equal(await run(rebuilt), 1);
-TS
-if ROOT="$ROOT" bun --no-env-file --config=/dev/null "$T/queue.ts" "$T/event.json" >"$T/queue.log" 2>&1
-then ok "Queue workflows require fresh combined proof for every member"; else bad "Queue checks: $(cat "$T/queue.log")"; fi
+group_marker=''
+group_pattern='^ENTERPRISE_GROUP_REPORT \{"scope":"local_git_and_synthetic_sandbox","sha256":"[0-9a-f]{64}"\}$'
+if ROOT="$ROOT" bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/verify-pr-group.ts" "$T/event.json" >"$T/queue.log" 2>&1
+then
+    ok "Queue workflows require fresh combined proof for every member"
+    if [ -n "${LOKI_ENTERPRISE_GROUP_REPORT:-}" ]; then
+        if [ "$(grep -Ec '^ENTERPRISE_GROUP_REPORT([[:space:]]|$)' "$T/queue.log")" = 1 ] &&
+            group_marker="$(grep -E "$group_pattern" "$T/queue.log")"; then
+            :
+        else
+            group_marker=''
+            bad "Queue checks did not emit one synthetic group digest"
+        fi
+    fi
+else
+    bad "Queue checks: $(sed '/^ENTERPRISE_GROUP_REPORT/d' "$T/queue.log")"
+fi
 rel="$ROOT/scripts/release.sh"
 if grep -q 'for f in .github/workflows/loki-verify-pr.yml docs/verify-pr.md; do' "$rel" && grep -q '"loki-verify-pr.yml version default"' "$rel" \
    && grep -q '^RELEASE_COMMIT_FILES=.*\.github/workflows/loki-verify-pr\.yml docs/verify-pr\.md"' "$rel"; then
@@ -675,14 +704,96 @@ for _ in $(seq 100); do [ -s "$T/net.port" ] && break; sleep 0.05; done; nport="
 # Bun prefers lowercase proxy settings. Route all test requests, including the positive control, to the same local recorder.
 recorder="http://127.0.0.1:$nport"
 net_env=("HTTP_PROXY=$recorder" "HTTPS_PROXY=$recorder" "http_proxy=$recorder" "https_proxy=$recorder" NO_PROXY= no_proxy=)
+net_dir="$T/nw"
 # netrun <name> [VAR=value...] -- <loki arguments>: sets nrc; calls go to $T/net-<name>.
 netrun() { local name="$1" v=(); shift; while [ "$1" != -- ]; do v+=("$1"); shift; done; shift
     export V_LOG="$T/v-net"; mkdir -p "$T/nh-$name" "$T/nw"; : > "$T/net-$name"
-    (cd "$T/nw" && env -u LOKI_TELEMETRY_DISABLED -u DO_NOT_TRACK -u LOKI_NO_UPDATE_CHECK HOME="$T/nh-$name" NET_LOG="$T/net-$name" PATH="$T/nbin:$T/gbin:$PATH" CI=true GITHUB_ACTIONS=true "${net_env[@]}" \
+    (cd "$net_dir" && env -u LOKI_TELEMETRY_DISABLED -u DO_NOT_TRACK -u LOKI_NO_UPDATE_CHECK HOME="$T/nh-$name" NET_LOG="$T/net-$name" PATH="$T/nbin:$T/gbin:$PATH" CI=true GITHUB_ACTIONS=true "${net_env[@]}" \
         LOKI_TS_ENTRY="$ROOT/loki-ts/src/cli.ts" LOKI_VPR_DOCKER="$T/bin/docker" LOKI_VPR_IMAGE=img:1 "${v[@]+"${v[@]}"}" bash "$ROOT/bin/loki" "$@" > "$T/net-$name.out" 2>&1 < /dev/null); nrc=$?; }
 netrun help LOKI_TELEMETRY_DISABLED=true -- verify-pr --help; n1=$nrc
-netrun check LOKI_TELEMETRY_DISABLED=true -- verify-pr "o/r#7" --json --out "$T/nw/out"; n2=$nrc
-netrun post LOKI_TELEMETRY_DISABLED=true -- verify-pr reseal --from "$T/nw/out/verify-pr-result.json" --out "$T/nw/out" --post; n3=$nrc
+post_host=()
+link_report="${LOKI_ENTERPRISE_LINK_REPORT:-}"
+if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ] && [ -z "$link_report" ]; then
+    link_report="$T/enterprise-first-verification.json"
+fi
+if [ -n "$link_report" ]; then
+    # A distinct synthetic repository goes from tenancy registration through
+    # local onboarding to its first offline verification.
+    company="enterprise-fixture"; org="enterprise-01"; project="checkout"
+    repo="$org/repo-001"; remote="https://github.enterprise.test/$repo.git"
+    post_host=(GH_HOST=github.enterprise.test GH_ENTERPRISE_TOKEN="$ETOK")
+    checkout="$T/enterprise-checkout"
+    enterprise_cli() {
+        (cd "$checkout" && env LOKI_CONTROL_DB="$T/enterprise.db" LOKI_TELEMETRY_DISABLED=true LOKI_TS_ENTRY="$ROOT/loki-ts/src/cli.ts" \
+            bash "$ROOT/bin/loki" "$@")
+    }
+    if git clone -q --local "$T/pr" "$checkout" &&
+        git -C "$checkout" remote set-url origin "$remote" &&
+        git -C "$checkout" update-ref refs/pull/7/head "$V_HEAD" &&
+        git -C "$checkout" config uploadpack.allowAnySHA1InWant true &&
+        enterprise_cli control tenancy company create "$company" > "$T/enterprise-company" &&
+        enterprise_cli control tenancy org create "$org" > "$T/enterprise-org" &&
+        enterprise_cli control tenancy company org "$company" --add "$org" > "$T/enterprise-membership" &&
+        enterprise_cli control tenancy org repos "$org" --project "$project" --add "$repo" > "$T/enterprise-repos" &&
+        git -C "$checkout" rev-parse HEAD > "$T/enterprise-onboard-head" &&
+        git -C "$checkout" remote get-url origin > "$T/enterprise-onboard-origin" &&
+        enterprise_cli onboard --json > "$T/enterprise-onboard"; then
+        net_dir="$checkout"
+        netrun check LOKI_TELEMETRY_DISABLED=true "${post_host[@]}" FAKE_REPO="$checkout" FAKE_URL="$remote" -- verify-pr "$repo#7" --json --out "$T/nw/out"; n2=$nrc
+        netrun hold LOKI_TELEMETRY_DISABLED=true "${post_host[@]}" FAKE_REPO="$checkout" FAKE_URL="$remote" STUB_NO_IMAGE=1 LOKI_VPR_IMAGE=missing-local-image:1 -- verify-pr "$repo#7" --json --out "$T/nw/hold"; hold_rc=$nrc
+        if git -C "$checkout" rev-parse HEAD > "$T/enterprise-verified-head" &&
+            git -C "$checkout" remote get-url origin > "$T/enterprise-verified-origin" &&
+            python3 -IB - "$T" "$link_report" "$company" "$org" "$project" "$repo" "$V_BASE" "$V_HEAD" "$n2" "$hold_rc" <<'PYLINK'
+import hashlib, json, pathlib, sqlite3, sys
+
+work, report = map(pathlib.Path, sys.argv[1:3])
+company, org, project, repo, base, head, code, hold_code = sys.argv[3:]
+origin = f"https://github.enterprise.test/{repo}.git"
+for phase in ("onboard", "verified"):
+    assert (work / f"enterprise-{phase}-head").read_text().strip() == head
+    assert (work / f"enterprise-{phase}-origin").read_text().strip() == origin
+with sqlite3.connect((work / "enterprise.db").as_uri() + "?mode=ro", uri=True) as conn:
+    assert conn.execute("select company_id from orgs where id = ?", (org,)).fetchone() == (company,)
+    assert conn.execute("select repo from project_repos where org_id = ? and project_id = ?", (org, project)).fetchall() == [(repo,)]
+onboard = (work / "enterprise-onboard").read_bytes()
+result = (work / "nw/out/verify-pr-result.json").read_bytes()
+hold = (work / "nw/hold/verify-pr-result.json").read_bytes()
+info, first, blocked = json.loads(onboard), json.loads(result), json.loads(hold)
+assert info["scope"] == "current_folder" and info["executed"] is False and "python" in info["stacks"]
+for evidence in (first, blocked):
+    assert (evidence["pr"]["repo"], evidence["pr"]["number"], evidence["base"], evidence["head"]) == (repo, 7, base, head)
+    assert evidence["pr"].get("host") == "github.enterprise.test"
+assert (code, first["verdict"], first["blocked"], first["source"]) == ("4", "NOT PROVEN", False, "pr-tests"), first
+expected_first = {"outcome": "unproven", "basis": "insufficient_evidence", "follow_up": "inspect_check_results"}
+assert all(first["decision"].get(k) == v for k, v in expected_first.items()), first
+assert any("without a runner report showing a passing test on head" in reason for reason in first["reasons"]), first
+assert (hold_code, blocked["verdict"], blocked["blocked"]) == ("2", "NOT PROVEN", True), blocked
+expected_blocked = {"outcome": "blocked", "basis": "image", "follow_up": "check_container_image"}
+assert all(blocked["decision"].get(k) == v for k, v in expected_blocked.items()), blocked
+for evidence in (first, blocked):
+    assert (evidence["decision"]["head"], evidence["decision"]["base"], evidence["decision"]["merge_authorized"]) == (head, base, False)
+assert any("image not present locally: missing-local-image:1" in reason for reason in blocked["reasons"]), blocked
+summary = dict(company=company, organisation=org, project=project, repository=repo, change=f"{repo}#7", origin=origin,
+               base=base, head=head, verdict=first["verdict"], exit_code=int(code), decision=first["decision"],
+               hold=dict(exit_code=int(hold_code), decision=blocked["decision"], reasons=blocked["reasons"],
+                         verification_sha256=hashlib.sha256(hold).hexdigest()),
+               reasons=first["reasons"], evidence="offline_synthetic_fixture",
+               onboarding_sha256=hashlib.sha256(onboard).hexdigest(), verification_sha256=hashlib.sha256(result).hexdigest())
+with report.open("x") as out:
+    json.dump(summary, out)
+    out.write("\n")
+print("ENTERPRISE_FIRST_VERIFICATION " + json.dumps(summary, separators=(",", ":")))
+PYLINK
+        then ok "enterprise handoff verifies the registered checkout and records why the first change stays on hold"
+        else bad "enterprise handoff did not preserve the expected first decision and missing-image hold"; fi
+    else
+        bad "enterprise handoff could not register and onboard the synthetic checkout"
+        netrun check LOKI_TELEMETRY_DISABLED=true -- verify-pr "o/r#7" --json --out "$T/nw/out"; n2=$nrc
+    fi
+else
+    netrun check LOKI_TELEMETRY_DISABLED=true -- verify-pr "o/r#7" --json --out "$T/nw/out"; n2=$nrc
+fi
+netrun post LOKI_TELEMETRY_DISABLED=true ${post_host[@]+"${post_host[@]}"} -- verify-pr reseal --from "$T/nw/out/verify-pr-result.json" --out "$T/nw/out" --post; n3=$nrc
 netrun homeon LOKI_TELEMETRY=on LOKI_TELEMETRY_DISABLED=true -- verify-pr --help; n4=$nrc
 # The same command with default reports, last: once its report is in the log, the earlier ones, sent the same way, had their time too.
 netrun control -- verify-pr --help
@@ -731,4 +842,28 @@ chmod +x "$T/use/bin/claude"
 heal_out="$(cd "$T/use/code" && env -u LOKI_DIR PATH="$T/use/bin:$PATH" LOKI_CLAUDE_CLI="$T/use/bin/claude" LOKI_PROVIDER=claude bash "$ROOT/autonomy/loki" heal "$T/use/code" 2>&1)"
 use_row "$T/use/code/.loki/uses.jsonl" heal 0.25 && [ ! -e "$T/use/code/.loki/healing/.use-cost" ] && ok "USE3 a heal session leaves one record with the dollars the session reported" || bad "USE3 $(cat "$T/use/code/.loki/uses.jsonl" 2>&1) | $(tail -5 <<< "$heal_out")"
 
+# ---- the heal gates (autonomy/hooks/migration-hooks.sh) ----
+HG="$T/heal-gate"; mkdir -p "$HG/bin" "$HG/code/.loki/healing/behavioral-baseline"
+printf '#!/bin/sh\nexit 0\n' > "$HG/bin/npm"; chmod +x "$HG/bin/npm"; : > "$HG/code/marker"
+hg() { (cd "$HG" && env -u LOKI_TEST_COMMAND LOKI_HEAL_MODE=true PATH="$HG/bin:$PATH" "$@" 2>&1); }
+hsrc='. "$1/autonomy/hooks/migration-hooks.sh"'
+o="$(hg LOKI_CODEBASE_PATH=code LOKI_TEST_COMMAND='test -f marker' bash -c "$hsrc; hook_healing_phase_gate stabilize isolate" _ "$ROOT")" \
+    && ok "HG1 a set LOKI_TEST_COMMAND runs in the codebase" || bad "HG1 $o"
+echo '{"scripts":{"test":"x"}}' > "$HG/code/package.json"
+echo '{"boundary":"cli:a","command":"echo new","stdout":"old","exit_code":0}' > "$HG/code/.loki/healing/behavioral-baseline/boundary-a.json"
+o="$(hg LOKI_CODEBASE_PATH=code bash -c "$hsrc; hook_healing_phase_gate modernize validate" _ "$ROOT")"; rc=$?
+[ "$rc" = 1 ] && grep -q '\[CHANGED\] cli:a' <<< "$o" && ok "HG2 the test command does not move the gate: a changed boundary under a relative path still blocks" || bad "HG2 rc=$rc $o"
+echo '{' > "$HG/code/.loki/healing/behavioral-baseline/boundary-a.json"
+o="$(hg bash -c "$hsrc; hook_compare_behavioral_baseline code" _ "$ROOT")"; rc=$?
+[ "$rc" = 1 ] && grep -q 'unreadable golden-master' <<< "$o" && ok "HG3 an unreadable baseline artifact counts as changed" || bad "HG3 rc=$rc $o"
+rm "$HG/code/.loki/healing/behavioral-baseline/boundary-a.json"
+echo '[{"id":"reads","command":"cat"},{"id":"big","command":"printf %02000000d 0"}]' > "$HG/code/.loki/healing/boundaries.json"
+o="$(hg bash -c "$hsrc; hook_capture_behavioral_baseline code && hook_compare_behavioral_baseline code" _ "$ROOT")"; rc=$?
+[ "$rc" = 0 ] && grep -q 'captured 2 golden-master' <<< "$o" && grep -q 'all 2 boundary' <<< "$o" \
+    && ok "HG4 a boundary that reads stdin eats no other, and a 2 MB output is captured and compared" || bad "HG4 rc=$rc $(head -c 600 <<< "$o")"
+echo '[{"id":"fails","command":"echo no; exit 3"}]' > "$HG/code/.loki/healing/boundaries.json"; rm -f "$HG/code/.loki/healing/behavioral-baseline"/boundary-*.json
+o="$(hg bash -c "$hsrc; hook_capture_behavioral_baseline code; hook_compare_behavioral_baseline code" _ "$ROOT")"; rc=$?
+[ "$rc" = 0 ] && grep -q '1 boundary(ies) equivalent' <<< "$o" && ok "HG5 a boundary that exits non-zero is captured and compared, not the end of the gate" || bad "HG5 rc=$rc $o"
+
+[ "$_min_fail" != 0 ] || [ -z "$group_marker" ] || printf '%s\n' "$group_marker"
 finish

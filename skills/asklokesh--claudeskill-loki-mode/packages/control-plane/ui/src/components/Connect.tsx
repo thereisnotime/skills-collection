@@ -1,12 +1,14 @@
-// Settings, Connections: every outside part the Hub and the loki command use (where the code lives, where apps go, databases, where keys are kept, where you are told,
+// Settings, Connections: every outside system the Hub and the loki command use (where the code lives, where apps go, databases, where keys are kept, where you are told,
 // model endpoints), one row each, from GET /v1/connections. One table: name, kind, state in a word, last tested and one action. A row opens a panel with what the part
 // does, its limits, where its key goes and the buttons the server lists for it (test, remove, put back). Under the table: where this person is told, and a fold with what
 // the Loki verify check sends (NETWORK_LINES and NETWORK_NOTE, the same words as docs/verify-pr.md) and the three ways to run the Hub. Every command named there exists in
 // this tree: `loki control serve` (loki-ts/src/commands/control.ts), docker/Dockerfile.control-plane, the chart at deploy/helm/control-plane, and the runner settings
 // LOKI_CONTROL_URL and LOKI_CONTROL_TOKEN (loki-ts/src/e10ext/ship_hook.ts).
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { PartFacts as Statements } from "../../../../../loki-ts/src/util/part_words";
+import { PartFacts } from "./PartFacts";
 import { getConnections, getNoticeChoice, HttpError, putNoticeChoice, removeConnection, restoreConnection, testConnection, testNotices, type Connections, type ConnectionRow, type NoticeChoice, type NoticeRecord, type NoticeTest, type PartKind } from "../api";
-import { dot, plainScope } from "../lib/model";
+import { ago, dot, plainScope } from "../lib/model";
 import { href, setQuery, useRoute } from "../lib/router";
 import { useDo } from "./Admin";
 import { Button, ConfirmDialog, Fold, ReorderList, SidePanel } from "./Controls";
@@ -42,7 +44,7 @@ export function ConnectDetails({ startOpen = false }: { startOpen?: boolean }) {
           <h2>Ways to run the Hub</h2>
           <p className="lk-f2">One machine, listening on this machine only:</p>
           <pre className="lk-code" tabIndex={0}>loki control serve</pre>
-          <p className="lk-f2">A container, with one volume for the record (built from this repository, no image is published). It listens on every address, so it refuses to start without LOKI_CONTROL_TOKEN:</p>
+          <p className="lk-f2">A container, with one volume for the record (built from this repository, no image is published). It listens on every address, so it refuses to start without an access token:</p>
           <pre className="lk-code" tabIndex={0}>{"docker build -f docker/Dockerfile.control-plane -t loki-control-plane .\ndocker run -p 47821:47821 -e LOKI_CONTROL_TOKEN -v loki-control:/data loki-control-plane"}</pre>
           <p className="lk-f2">A cluster, with the chart in this repository (not yet tried on a real cluster):</p>
           <pre className="lk-code" tabIndex={0}>{"kubectl create secret generic loki-control-token --from-literal=LOKI_CONTROL_TOKEN=...\nhelm install loki-control deploy/helm/control-plane --set controlToken.existingSecret=loki-control-token"}</pre>
@@ -55,7 +57,7 @@ export function ConnectDetails({ startOpen = false }: { startOpen?: boolean }) {
 
 export const NOT_ALLOWED = "An admin of the organisation, or the owner of this Hub, sets connections.";
 export const SHARED_HUB = "This Hub serves more than one organisation, so only its owner sets connections.";
-export const NO_PARTS = "No outside parts were found on this Hub.";
+export const NO_PARTS = "No outside systems were found on this Hub.";
 
 // ---- one word for the state of a part ----
 export interface PartState { word: string; weight?: Weight; action: "Test" | "Connect" | "Fix" | "Put back" | null }
@@ -136,6 +138,8 @@ export function TellHere() {
 }
 
 // ---- the panel of one part ----
+// The four statements of a part's result file, as the server sends them on its row; an older Hub sends none.
+declare module "../api" { interface ConnectionRow extends Partial<Statements> {} }
 export interface PartPanelProps { r: ConnectionRow; says: string | null; busy: boolean; on: { test: () => void; remove: () => void; restore: () => void; close: () => void } }
 export function PartPanel({ r, says, busy, on }: PartPanelProps) {
   const [ask, setAsk] = useState(false), st = stateOf(r), can = r.actions, note = says ?? r.last_note;
@@ -146,9 +150,10 @@ export function PartPanel({ r, says, busy, on }: PartPanelProps) {
       <p>{r.can[0] ?? "What it does is not described yet."}</p>
       {r.can.length > 1 ? <ul>{r.can.slice(1).map((c) => <li key={c}>{c}</li>)}</ul> : null}
       {r.cannot.length ? <ul>{r.cannot.map((c) => <li key={c.call}>{c.call}: {c.why}</li>)}</ul> : null}
+      <PartFacts part={r} />
       {r.stand_in ? <Note tone="warn" icon="alert">This is a test copy, not the real system.</Note> : r.mark === "stand-in" ? <Note tone="warn" icon="alert">So far it was tried on a test copy, not on the real system.</Note> : null}
       <FactList rail items={[["Where the key goes", r.key_where ?? "It needs no key"], ["Tried before release", r.mark_words || (r.mark === "real" ? "passed on the real system" : r.mark === "stand-in" ? "passed on a test copy" : "not run")], ["Ran against", r.against ?? "Nothing yet"], ["Checked", r.checked_at ? <Time key="c" at={r.checked_at} /> : "Not checked in this build"], ["Address", <code key="a">{r.id}</code>]]} />
-      {r.kind === "model" ? <p className="lk-f2">To test one from a terminal, by its address: <code>loki doctor --model http://localhost:11434</code></p> : null}
+      {r.kind === "model" ? <p className="lk-f2">To test one by its address, run: <code>loki doctor --model http://localhost:11434</code></p> : null}
       {r.remove_instead && !can.includes("remove") && !r.off ? <p className="lk-f2">{r.remove_instead}</p> : null}
       <div className="lk-acts">
         {can.includes("test") ? <Button kind="main" busy={busy} aria-label={`Test ${r.title}`} onClick={on.test}>Test</Button> : null}
@@ -173,12 +178,12 @@ export function ConnectionTable({ data, open, busy, find, kind, state, on }: Con
     { key: "name", label: "Name", cell: (r) => <span className="lk-line"><b className="lk-name lk-cut">{r.title}</b>{r.stand_in ? <Tag>Test copy</Tag> : null}</span> },
     { key: "kind", label: "Kind", from: 1280, w: 140, cell: (r) => KIND_WORD[r.kind] ?? r.kind },
     { key: "state", label: "State", w: 190, cell: (r) => { const s = stateOf(r); return <StateWord word={s.word} weight={s.weight} />; } },
-    { key: "tested", label: "Last tested", from: 1280, w: 120, num: true, cell: (r) => (r.last_answered_at ? <Time at={r.last_answered_at} /> : null) },
+    { key: "tested", label: "Last tested", w: 120, num: true, cell: (r) => (r.last_answered_at ? <Time at={r.last_answered_at} /> : null) },
     { key: "do", label: "", w: 110, num: true, cell: act },
   ];
   return (
     <DataTable label="Connections" columns={cols} rows={rows} rowId={(r) => r.id} openId={open} onPeek={on.peek} flush
-      summary={(r) => { const s = stateOf(r); return { title: r.title, facts: KIND_WORD[r.kind] ?? r.kind, right: <StateWord word={s.word} weight={s.weight} /> }; }}
+      summary={(r) => { const s = stateOf(r); return { title: r.title, facts: `${KIND_WORD[r.kind] ?? r.kind}${r.last_answered_at ? `, tested ${ago(r.last_answered_at)}` : ""}`, right: <StateWord word={s.word} weight={s.weight} /> }; }}
       empty={<Empty icon="plug" title="No connection matches">Try fewer letters, or clear a filter.</Empty>} />
   );
 }
@@ -190,10 +195,13 @@ export function Connect() {
   const [data, setData] = useState<Connections | null>(null);
   const [err, setErr] = useState<{ text: string; denied: boolean } | null>(null);
   const [says, setSays] = useState<Record<string, string>>({});
-  const [find, setFind] = useState(""), [kind, setKind] = useState<string[]>([]), [state, setState] = useState<string[]>([]);
+  // the search and filters are in the address, so a reload and a shared link keep them; own keys, because Runners below reads q and state
+  const set = (q: Record<string, string | null>): void => setQuery({ ...route.query, ...q });
+  const find = route.query?.["cq"] ?? "", kind = route.query?.["ckind"] ? [route.query["ckind"]] : [], state = route.query?.["cstate"] ? [route.query["cstate"]] : [];
+  const setFind = (v: string): void => set({ cq: v || null }), setKind = (v: string[]): void => set({ ckind: v[0] ?? null }), setState = (v: string[]): void => set({ cstate: v[0] ?? null });
   const { busy, run } = useDo();
   const alive = useRef(true);
-  const load = (): Promise<void> => getConnections().then((d) => { if (alive.current) { setData(d); setErr(null); } }).catch((e: Error) => { if (alive.current) setErr({ text: plainScope(e.message), denied: e instanceof HttpError && e.status === 403 }); });
+  const load = (): Promise<void> => getConnections().then((d) => { if (alive.current) { setData(d); setErr(null); } }).catch((e: Error) => { if (alive.current) setErr({ text: e instanceof HttpError && e.status === 403 ? plainScope(e.message) : "", denied: e instanceof HttpError && e.status === 403 }); });
   useEffect(() => { alive.current = true; void load(); return () => { alive.current = false; }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const then = (f: () => Promise<string>): void => void run(async () => { const t = await f(); await load(); return t; });
   const on = {
@@ -206,19 +214,19 @@ export function Connect() {
   const kinds = data ? data.groups.filter((g) => data.rows.some((r) => r.kind === g.kind)).map((g) => ({ value: g.kind, label: g.title })) : [];
   const openRow = data?.rows.find((r) => r.id === open) ?? null;
   const tests = (data?.rows ?? []).filter((r) => r.actions.includes("test")).length;
-  const body = err && !data ? <Unread what="The outside parts could not be read." details={err.text} retry={() => void load()} />
-    : data === null ? <Loading what="Reading the outside parts this Hub uses" rows={4} />
+  const body = err ? <Unread what="The outside systems could not be read." details="Check the connection to this Hub and try again." retry={() => void load()} />
+    : data === null ? <Loading what="Reading the outside systems this Hub uses" rows={4} />
     : data.rows.length === 0 ? <Empty icon="plug" title={NO_PARTS} action={<Button onClick={() => void load()}>Read again</Button>} />
-    : <ConnectionTable data={data} open={open} busy={busy} find={find} kind={kind} state={state} on={{ test: on.test, peek: (r) => setQuery({ open: r.id }) }} />;
+    : <ConnectionTable data={data} open={open} busy={busy} find={find} kind={kind} state={state} on={{ test: on.test, peek: (r) => set({ open: r.id }) }} />;
   return (
     <>
-      <div className="lk-line lk-outside"><div className="lk-grow"><h2 className="lk-h2">Outside systems</h2>{data ? <p className="lk-f2">{data.rows.length} outside parts, {tests} you can test</p> : null}</div>{tests > 0 ? <Button busy={busy} onClick={on.all}>Test all</Button> : null}</div>
+      <div className="lk-line lk-outside"><div className="lk-grow"><h2 className="lk-h2">Outside systems</h2>{data ? <p className="lk-f2">{data.rows.length} outside system{data.rows.length === 1 ? "" : "s"}, {tests} you can test</p> : null}</div>{!err && tests > 0 ? <Button busy={busy} onClick={on.all}>Test all</Button> : null}</div>
       <FilterBar search={{ value: find, onChange: setFind, placeholder: "Search in list" }}
         filters={[{ key: "kind", label: "Kind", options: kinds, value: kind, onChange: setKind }, { key: "state", label: "State", options: STATES.map((s) => ({ value: s, label: s })), value: state, onChange: setState }]} />
       {body}
-      {data && data.groups.some((g) => g.kind === "notices") ? <TellHere /> : null}
+      {!err && data && data.groups.some((g) => g.kind === "notices") ? <TellHere /> : null}
       <ConnectDetails />
-      {openRow ? <PartPanel key={openRow.id} r={openRow} says={says[openRow.id] ?? null} busy={busy} on={{ test: () => on.test(openRow), remove: () => on.remove(openRow), restore: () => on.restore(openRow), close: () => setQuery({ open: null }) }} /> : null}
+      {!err && openRow ? <PartPanel key={openRow.id} r={openRow} says={says[openRow.id] ?? null} busy={busy} on={{ test: () => on.test(openRow), remove: () => on.remove(openRow), restore: () => on.restore(openRow), close: () => set({ open: null }) }} /> : null}
     </>
   );
 }

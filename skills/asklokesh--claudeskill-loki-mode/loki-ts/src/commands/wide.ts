@@ -14,8 +14,8 @@ import { allRefs, listRecords, load, locked, readEvents, type WideRef } from "..
 import type { ActAnswer, AfterEnd, Sign, UndoLine, WideAct, WideDeps, WideEvent, WideItem, WideLeft, WidePlan, WideRecord, WideStage, WideSummary, Who } from "../wide/types.ts";
 
 const TEXT_MAX = 100_000; // the Hub's TASK_MAX: the whole brief of a run is the change's text and more
-export const WIDE_COMMANDS = ["list", "show", "scope", "go", "way", "again", "stop", "undo", "run", "events", "look", "ready", "diff"] as const;
-export const WIDE_USAGE = `One change, every repository:
+const WIDE_COMMANDS = ["list", "show", "scope", "go", "way", "again", "stop", "undo", "run", "events", "look", "ready", "diff"] as const;
+const WIDE_USAGE = `One change, every repository:
        loki wide "<what to change>" [--only a,b] [--sign <words>] [--pilot-count N] [--wave-size N|auto] [--at-once N] [--ask-each-wave] [--no-draft]
                 [--example commit:<repo>@<sha> | issue:<repo>#<n> | file:<repo>:<path>] [--stop-at <usd>] [--per-owner N]
                                 find every connected repository the change applies to, show why for each, and wait for you
@@ -26,6 +26,7 @@ export const WIDE_USAGE = `One change, every repository:
        loki wide go <id>                       let the scope go (it starts the first few), or after a hold decide what happens to each that did not make it:
                 [--again <repo>]... [--leave-out <repo>]... [--stand <repo>]... [--rest again|leave-out|stand] [--note "<text>"]
                 [--others [--use-version "<version>"]]   let the repositories that depend on a library go before its pull request is merged
+                                on a stopped change: let it go on where it was
        loki wide way <id> [--edit <file> | --approve]   read the way the first few taught, change it, or approve it for all the rest
        loki wide again <id> <repo> [--note "<text>"]   send one repository again, with a note for the new try
        loki wide stop <id> [--reason "<text>"]         stop the runs that are going; nothing is taken back
@@ -121,7 +122,7 @@ const KIND_WORDS: Record<string, string> = {
   "wide.created": "started this change", "wide.scope.read": "read the repositories", "wide.scope.proposed": "proposed what applies", "wide.scope.changed": "changed the scope",
   "wide.scope.approved": "let the scope go", "wide.wave.started": "started a wave", "wide.item.started": "started a run", "wide.item.ended": "a run ended", "wide.wave.ended": "a wave ended",
   "wide.way.written": "wrote the way", "wide.way.edited": "edited the way", "wide.way.approved": "approved the way", "wide.held": "held the change", "wide.let_go": "let it go on",
-  "wide.item.again": "sent one again", "wide.item.left_out": "left one out", "wide.stopped": "stopped the change", "wide.done": "finished", "wide.undo.planned": "worked out how to take it back", "wide.undo.applied": "took it back",
+  "wide.item.again": "sent one again", "wide.item.left_out": "left one out", "wide.stopped": "stopped the change", "wide.resumed": "let it go on after a stop", "wide.done": "finished", "wide.undo.planned": "worked out how to take it back", "wide.undo.applied": "took it back",
   "wide.scope.widened": "searched again with other words", "wide.owner.told": "told the owners on the pull request", "wide.ready": "marked pull requests ready for review",
   "wide.left.read": "looked for what is left of the old way", "wide.answer.started": "answered an owner on a pull request",
 };
@@ -131,7 +132,9 @@ const eventLine = (e: WideEvent): string => {
   return `${e.at.slice(0, 19).replace("T", " ")}  ${e.by.kind === "loki" ? "Loki" : e.by.id}: ${KIND_WORDS[e.kind] ?? e.kind}${bits.length ? ` (${bits.join("; ")})` : ""}`;
 };
 
-type ByOwner = { owner: string; repos: number; open: number };
+/** merged, said_no and not_started are absent from an older Hub. */
+type ByOwner = { owner: string; repos: number; open: number; merged?: number; said_no?: number; not_started?: number };
+const ownerLine = (b: ByOwner): string => [plural(b.repos, "repository", "repositories"), b.merged ? `${b.merged} merged` : "", b.open ? `${b.open} open now` : "", b.said_no ? `${b.said_no} said no` : "", b.not_started ? `${b.not_started} not started` : ""].filter(Boolean).join(", ");
 type View = WideSummary & { needs?: unknown[]; can?: { act: boolean; whole?: boolean; start: boolean; why_not: string | null }; headline?: string; by_owner?: ByOwner[] };
 const shortWho = (w: Who): string => (w.kind === "loki" ? "Loki" : w.id);
 
@@ -142,10 +145,15 @@ function readLine(v: View): string {
 const LEFT_WORDS: Record<WideLeft["repos"][number]["what"], string> = { open: "in an open pull request", merged: "merged, but still in the copy on this machine", no_pr: "with no pull request", left_out: "left out by a person", said_no: "the owner said no", new: "in a repository added since", out: "in one that was not in scope" };
 /** The newest try that made the change: a pass that answers an owner never stands for it. */
 const tryOf = changeTry;
-function boardWords(i: WideItem): string {
+function boardWords(i: WideItem, stage: View["stage"]): string {
   const t = tryOf(i);
   if (i.state === "left_out") return `left out${i.reason ? ` (${flat(i.reason, 100)})` : ""}`;
-  if (!t) return i.state === "waiting" ? "waiting for the ones it depends on or a free slot" : "not started";
+  if (!t) {
+    if (stage === "stopped") return "not started: the change was stopped";
+    if (stage === "held") return "not started: the change is held";
+    if (i.state === "waiting" && i.blocked) return `not started: ${flat(i.blocked, 160)}`;
+    return i.state === "waiting" ? "waiting for the ones it depends on or a free slot" : "not started";
+  }
   const pr = t.pr_url ? `, pull request ${t.pr_url}${t.pr_state ? ` (${t.pr_state})` : ""}` : "";
   if (i.state === "running" || t.ended_at === null) return `running, try ${t.n}${t.said ? `; ${flat(t.said, 120)}` : ""}`;
   return `${t.label ?? "ended with no label"}${pr}${t.said ? `; ${flat(t.said, 120)}` : ""}${t.n > 1 ? ` (try ${t.n})` : ""}${t.stood ? `; ${shortWho(t.stood)} let it stand` : ""}`;
@@ -173,7 +181,9 @@ function nextStep(v: View, items: readonly WideItem[]): string[] {
       const first = items.find((i) => i.wave === 0 && tryOf(i)?.run_id);
       return [...(first ? [`To see one real change before you decide: loki wide diff ${id} --repo ${first.repo}`] : []), `Next: read the way above. Change it with loki wide way ${id} --edit <file>, or approve it for all the rest with loki wide way ${id} --approve`];
     }
-    case "held": if (v.held?.kind === "waits_merge") return [`Next: wait for the pull requests above to be merged, or let the others go now with: loki wide go ${id} --others [--use-version "<version>"]`];
+    case "stopped": return v.can?.whole === false ? [] : [`Go on with: loki wide go ${id}`];
+    case "held": if (v.held?.kind === "owner_no") return [`Next: send them anyway with loki wide go ${id} --rest again (or --again <repo>), or leave them out with --rest leave-out (or --leave-out <repo>).`];
+      if (v.held?.kind === "waits_merge") return [`Next: wait for the pull requests above to be merged, or let the others go now with: loki wide go ${id} --others [--use-version "<version>"]`];
       return v.held && v.held.repos.length === 0 ? [`Next: let it go on with loki wide go ${id}, or stop it with loki wide stop ${id}`] : [`Next: decide what happens to each that did not make it: loki wide again ${id} <repo> --note "<what to try>", or loki wide go ${id} --leave-out <repo> --stand <repo> --again <repo>, or --rest again|leave-out|stand for all of them.`];
     case "pilot": case "rolling": return [`It goes on as long as the command that carries it, or a Hub on this machine, is running. If that was stopped: loki wide run ${id}`, `Look again with: loki wide show ${id}   Stop it with: loki wide stop ${id}`];
     default: return v.stage === "done" ? [`To search again for what is left: loki wide look ${id}`, `To take it back: loki wide undo ${id}`] : [];
@@ -206,7 +216,7 @@ function describe(v: View, items: readonly WideItem[], o: { hits: number; all: b
   if ((v.stage === "scope_waiting" || v.stage === "way_waiting") && v.counts.in > 0) {
     const pilot = v.waves.find((w) => w.n === 0)?.repos.length ?? 0;
     L.push("", `The plan: ${v.forecast ? forecastText(v.forecast, { ...v.plan, pilot }) : `${plural(v.counts.in, "run")}, ${v.plan.at_once} at once.`}`, ...planLimits(v).map((l) => `  ${l}`));
-    if (v.by_owner?.length) L.push("  By owner:", ...v.by_owner.slice(0, 12).map((b) => `    ${b.owner}: ${plural(b.repos, "repository", "repositories")}${b.open ? `, ${b.open} open now` : ""}`), ...(v.by_owner.length > 12 ? [`    and ${v.by_owner.length - 12} more owners`] : []));
+    if (v.by_owner?.length) L.push("  By owner:", ...v.by_owner.slice(0, 12).map((b) => `    ${b.owner}: ${ownerLine(b)}`), ...(v.by_owner.length > 12 ? [`    and ${v.by_owner.length - 12} more owners`] : []));
     if (pilot > 0) L.push(`  ${pilot === 1 ? "The first one is a draft pull request" : `The first ${pilot} are draft pull requests`} and nobody is told until you approve the way.`);
   }
   if (v.held?.kind === "waits_merge" && v.held.waits?.length) L.push("", ...v.held.waits.map((w) => `  ${w.repo} waits for its pull request to be merged${w.pr_url ? ` (${w.pr_url})` : ""}${w.owners.length ? `, owners: ${w.owners.slice(0, 4).join(", ")}` : ""}`));
@@ -225,7 +235,8 @@ function describe(v: View, items: readonly WideItem[], o: { hits: number; all: b
   if (worked.some((i) => i.state !== "none")) {
     const c = v.counts;
     L.push("", `Progress: ${c.good} good, ${c.not_good} not good, ${c.running} running, ${c.waiting} waiting, ${Math.max(0, c.in - c.good - c.not_good - c.running - c.waiting)} not started. Pull requests: ${c.pr_open} open, ${c.pr_merged} merged, ${c.pr_closed} closed. ${c.spent_usd === null ? (c.unpriced ? `Cost not measured for ${plural(c.unpriced, "run")}.` : "") : `Spent $${c.spent_usd.toFixed(2)}.`}`.trimEnd());
-    L.push(...worked.filter((i) => i.state !== "none").map((i) => `  ${i.repo}: ${boardWords(i)}${i.note ? `   note: ${flat(i.note, 100)}` : ""}`));
+    // once the change stands still, a repository it never reached is named with that, not only counted
+    L.push(...worked.filter((i) => i.state !== "none" || ["stopped", "held", "done"].includes(v.stage)).map((i) => `  ${i.repo}: ${boardWords(i, v.stage)}${i.note ? `   note: ${flat(i.note, 100)}` : ""}`));
   }
   if (v.way) {
     L.push("", `The way${v.way.approved_by ? ` (approved by ${shortWho(v.way.approved_by)})` : " (not approved yet)"}:`, ...v.way.text.split("\n").map((l) => `  ${l}`));
@@ -428,18 +439,22 @@ function hubBackend(base: string, env: NodeJS.ProcessEnv): Backend {
     ? { ok: true }
     : { ok: false, status: ([400, 403, 404, 409].includes(r.status) ? r.status : 409) as 400 | 403 | 404 | 409, code: String(r.json["code"] ?? "not_waiting") as never, error: String(r.json["error"] ?? `The Hub answered ${r.status}.`), ...(Array.isArray(r.json["repos"]) ? { repos: (r.json["repos"] as unknown[]).map(String) } : {}) };
   const enc = encodeURIComponent;
+  const list = async (all: boolean): Promise<View[]> => {
+    const r = await call("GET", `/v1/wide?state=${all ? "all" : "open"}`);
+    if (r.status >= 300) throw new Error(String(r.json["error"] ?? `The Hub answered ${r.status}.`));
+    return (r.json["wide"] as View[] | undefined) ?? [];
+  };
   return {
     hub: true,
     resolve: async (arg) => {
       if (arg) return arg;
-      const r = await call("GET", "/v1/wide?state=open");
-      return NEWEST_OPEN(((r.json["wide"] as View[] | undefined) ?? []));
+      return NEWEST_OPEN(await list(false));
     },
     create: async (i) => {
       const r = await call("POST", "/v1/wide", { text: i.text, ...(i.only ? { only: i.only } : {}), ...(i.signs.length ? { signs: i.signs } : {}), plan: i.plan, ...(i.example ? { example: i.example } : {}) });
       return r.status === 201 && typeof r.json["id"] === "string" ? { id: r.json["id"] } : { refused: String(r.json["error"] ?? `The Hub answered ${r.status}.`) };
     },
-    list: async (all) => { const r = await call("GET", `/v1/wide?state=${all ? "all" : "open"}`); if (r.status >= 300) throw new Error(String(r.json["error"] ?? `The Hub answered ${r.status}.`)); return (r.json["wide"] as View[] | undefined) ?? []; },
+    list,
     view: async (id) => { const r = await call("GET", `/v1/wide/${enc(id)}`); if (r.status === 404 && r.json["code"] !== "hub_old") return null; if (r.status >= 300) throw new Error(String(r.json["error"] ?? `The Hub answered ${r.status}.`)); return r.json as unknown as View; },
     items: async (id) => {
       const all: WideItem[] = [];
@@ -608,15 +623,18 @@ export async function runWide(argv: readonly string[], env: NodeJS.ProcessEnv = 
     } else if (sub === "go") {
       const v = await b.view(id);
       if (!v) return fail(`No wide change ${id}.`);
+      if (v.stage === "stopped" && ["--again", "--leave-out", "--stand", "--rest", "--note", "--others", "--use-version"].some((f) => p.flags.has(f))) return fail(`This change is stopped. Let it go on with only: loki wide go ${id}`, 2);
       if (p.flags.has("--others") && v.stage !== "held") return fail("Nothing waits for a pull request to be merged, so there are no others to let go.", 2);
       if (v.stage === "scope_waiting") a = { act: "scope", go: true };
+      else if (v.stage === "stopped") a = { act: "go" };
       else if (v.stage === "held") {
         if (p.flags.has("--others") && v.held?.kind !== "waits_merge") return fail("Nothing waits for a pull request to be merged, so there are no others to let go.", 2);
         const items = [...many(p, "--again").flatMap(names).map((repo) => ({ repo, do: "again" as AfterEnd, ...(one(p, "--note") ? { note: one(p, "--note")! } : {}) })), ...many(p, "--leave-out").flatMap(names).map((repo) => ({ repo, do: "leave_out" as AfterEnd })), ...many(p, "--stand").flatMap(names).map((repo) => ({ repo, do: "stand" as AfterEnd }))];
         const rest = one(p, "--rest")?.replace("-", "_");
         if (rest !== undefined && !["again", "leave_out", "stand"].includes(rest)) return fail("--rest takes again, leave-out or stand", 2);
+        if (v.held?.kind === "owner_no" && (p.flags.has("--stand") || rest === "stand")) return fail("Send them anyway (--again) or leave them out (--leave-out).", 2);
         a = { act: "go", ...(items.length ? { items } : {}), ...(rest ? { all: rest as AfterEnd } : {}), ...(one(p, "--note") ? { note: one(p, "--note")! } : {}), ...(p.flags.has("--others") ? { others: true } : {}), ...(one(p, "--use-version") ? { use_version: one(p, "--use-version")! } : {}) };
-      } else { out(`Nothing is waiting for go. ${STAGE_WORDS[v.stage]}`); return v.stage === "stopped" ? 1 : 0; }
+      } else { out(`Nothing is waiting for go. ${STAGE_WORDS[v.stage]}`); return 0; }
     } else if (sub === "way") {
       if (p.flags.has("--edit") && p.flags.has("--approve")) return fail("Edit the way first, read it, then approve it: they are two steps.", 2);
       if (p.flags.has("--approve")) a = { act: "way", approve: true };
@@ -643,7 +661,8 @@ async function undoFlow(b: Backend, id: string, p: Args, json: boolean, env: Nod
   const off = apply && !b.hub && env["LOKI_UNDO"] !== "1";
   const r = await b.undo(id, { apply: apply && !off, only });
   if ("refused" in r) { if (json) out(JSON.stringify({ refused: r.code, message: r.refused })); else process.stderr.write(`${r.refused}\n`); return r.code === "undo_off" ? 2 : 1; }
-  if (json) { out(JSON.stringify({ plan: r, applied: apply && !off }, null, 2)); return off ? 2 : 0; }
+  const failed = apply && !off && r.some((l) => !l.can && l.command !== null); // a row with a command left to run was not taken back
+  if (json) { out(JSON.stringify({ plan: r, applied: apply && !off }, null, 2)); return off ? 2 : failed ? 1 : 0; }
   if (r.length === 0) out("Nothing has been made yet, so there is nothing to take back.");
   for (const l of r) {
     out(`${l.repo}  (run ${l.run_id || "none"})`);
@@ -652,5 +671,5 @@ async function undoFlow(b: Backend, id: string, p: Args, json: boolean, env: Nod
   }
   if (off) { process.stderr.write("Taking a change back is off on this machine, so nothing was done. Turn it on with LOKI_UNDO=1 and run this again.\n"); return 2; }
   if (!apply && r.some((l) => l.can)) out(`This only lists. To do it: loki wide undo ${id} --apply`);
-  return 0;
+  return failed ? 1 : 0;
 }

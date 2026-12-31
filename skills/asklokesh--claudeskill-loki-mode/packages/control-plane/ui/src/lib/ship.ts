@@ -2,6 +2,9 @@
 // the generic senders; these are one feature. Each returns the answer or throws HttpError, whose message is the command's own sentence.
 import { getShipPlan, sendJson, type DeliveryChangeView, type DeliveryView, type ShipPlanAnswer } from "../api";
 
+/** A repository as the cards and the delivery read name it: the code host, when there is one, dropped. */
+export const cardRepo = (repo: string): string => { const p = repo.split("/"); return p.length >= 3 ? p.slice(1).join("/") : repo; };
+
 /** Older servers only report a count. Never infer that delivery is clear from an empty list. */
 export function deliveryHold(v: DeliveryView): DeliveryView["hold"] {
   return v.hold ?? (v.unreadable ? { kind: "unreadable", change: null,
@@ -25,11 +28,11 @@ export function deliveryLine(c: DeliveryChangeView): string {
   return c.say;
 }
 
-export interface DecideBody { repo: string; target: string; environment: string; reason: string; /** production rollback only: the environment's name, typed */ confirm?: string }
+export interface DecideBody { repo: string; target: string; environment: string; reason: string; /** production rollback only: the environment's name, typed */ confirm?: string; gitops_move?: string; expected_deploy: string }
 export interface UndoPlanOf { files: number | null; lines: string[]; can_apply: boolean; why_not: string | null; command: string }
 
-export const acceptDeploy = (b: DecideBody): Promise<{ ok: true; say: string }> => sendJson("POST", "/v1/ship/accept", b);
-export const rollBackDeploy = (b: DecideBody): Promise<{ ok: true; say: string }> => sendJson("POST", "/v1/ship/rollback", b);
+export const acceptDeploy = (b: DecideBody): Promise<unknown> => sendJson("POST", "/v1/ship/accept", b);
+export const rollBackDeploy = (b: DecideBody): Promise<unknown> => sendJson("POST", "/v1/ship/rollback", b);
 const runPath = (source: string, run: string): string => `/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/undo`;
 export const planUndo = (source: string, run: string): Promise<{ plan: UndoPlanOf }> => sendJson("POST", runPath(source, run), {});
 export const applyUndo = (source: string, run: string): Promise<{ ok: true; say: string }> => sendJson("POST", runPath(source, run), { apply: true });

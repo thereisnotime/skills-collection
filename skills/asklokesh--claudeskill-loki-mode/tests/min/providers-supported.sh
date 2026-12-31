@@ -139,6 +139,29 @@ stand_in() {
 }
 expect_msg() { printf "loki: provider '%s' is no longer supported. Supported providers: claude (Claude Code CLI, or an Anthropic API key through the Agent SDK), opencode (any model, including OpenRouter via OPENROUTER_API_KEY), codex and gemini (in a container, through the Agent Client Protocol), and loki (Loki's own loop, any model behind an API, in a container). Switch with --provider claude or --provider opencode, or unset LOKI_PROVIDER." "$1"; }
 
+# The Bash Claude provider includes this prefix even on the argv-only path.
+route_wrap() {
+    bash -c '. "$1/providers/model_routes.sh"; shift; loki_model_route_prefix; "${_LOKI_ROUTE_EXEC[@]+"${_LOKI_ROUTE_EXEC[@]}"}" "$@"' _ "$ROOT" "$@"
+}
+for entry in 'other/engine|' 'custom/engine|' 'custom/engine|file:///private/config' 'custom/engine|https://' 'custom/engine|https://models.invalid:65536'; do
+    spec="${entry%%|*}"; endpoint="${entry#*|}"
+    route_out="$(LOKI_MODEL_ROUTE="$spec" LOKI_MODEL_OVERRIDE=sonnet LOKI_MODEL_BASE_URL="$endpoint" route_wrap bash -c 'printf "provider invoked"' 2>&1)"; route_rc=$?
+    if [ "$route_rc" = 2 ] && [[ "$route_out" == *"Set LOKI_MODEL_ROUTE"* && "$route_out" != *"provider invoked"* ]]; then
+        ok "Bash model route refuses invalid configuration before provider invocation"
+    else
+        bad "Bash invalid route rc=$route_rc: $route_out"
+    fi
+done
+route_out="$(LOKI_MODEL_ROUTE= LOKI_MODEL_OVERRIDE=custom/engine LOKI_MODEL_BASE_URL= route_wrap bash -c 'printf "provider invoked"' 2>&1)"; route_rc=$?
+[ "$route_rc" = 2 ] && [[ "$route_out" == *"Set LOKI_MODEL_OVERRIDE"* && "$route_out" != *"provider invoked"* ]] \
+    && ok "Bash model route refuses an invalid routed override" || bad "Bash routed override rc=$route_rc: $route_out"
+route_out="$(LOKI_MODEL_ROUTE= LOKI_MODEL_OVERRIDE=sonnet ANTHROPIC_BASE_URL=https://inherited.invalid route_wrap bash -c 'printf "%s %s" "$LOKI_MODEL_OVERRIDE" "$ANTHROPIC_BASE_URL"')"; route_rc=$?
+[ "$route_rc" = 0 ] && [ "$route_out" = "sonnet https://inherited.invalid" ] \
+    && ok "Bash model route preserves a plain model override and inherited endpoint" || bad "Bash plain override rc=$route_rc: $route_out"
+route_out="$(LOKI_MODEL_ROUTE=custom/other/engine LOKI_MODEL_OVERRIDE=sonnet LOKI_MODEL_BASE_URL='http://[::1]:8080/v1' route_wrap bash -c 'printf "%s %s" "$ANTHROPIC_MODEL" "$ANTHROPIC_BASE_URL"')"; route_rc=$?
+[ "$route_rc" = 0 ] && [ "$route_out" = 'other/engine http://[::1]:8080/v1' ] \
+    && ok "Bash model route applies valid custom endpoint and nested model ID" || bad "Bash custom override rc=$route_rc: $route_out"
+
 # --- removed providers ------------------------------------------------------
 mkdir -p "$T/empty"
 for p in cline aider; do
@@ -307,8 +330,8 @@ else
     [ "$RC" -eq 4 ] && [ ! -s "$D/resume.log" ] && grep -q 'model' <<< "$OUT" \
         && ok "a new model is refused before any resumed call" || bad "a changed model resumed the run (rc=$RC)"
     resume_pinned --provider opencode
-    [ "$RC" -eq 4 ] && [ ! -s "$D/resume.log" ] && grep -q 'provider' <<< "$OUT" \
-        && ok "a provider switch needs a new run" || bad "a changed provider resumed the run (rc=$RC)"
+    [ "$RC" -eq 2 ] && [ ! -s "$D/resume.log" ] && grep -q -- '--provider claude' <<< "$OUT" \
+        && ok "a provider switch is refused and says how to go on or start over" || bad "a changed provider resumed the run or said no next step (rc=$RC)"
     resume_pinned
     [ "$RC" -eq 0 ] && grep -Eq '^Outcome:[[:space:]]+VERIFIED$' <<< "$OUT" && grep -q '^implement .* model=sonnet ' "$D/resume.log" \
         && ok "a plain resume passes the stored model to the CLI" || bad "resume lost the run's requested model (rc=$RC)"
@@ -334,7 +357,7 @@ fi
 # Model selectors are launch inputs. Exercise older named runs, explicit defaults and invalid records without starting a session.
 if (cd "$ROOT/loki-ts" && bun --no-install --no-env-file -e '
 import assert from "node:assert/strict";
-import { resumeModelEnv, resumeModelInputs } from "./src/util/run_outputs.ts";
+import { checkInputs, resumeCheckEnv, resumeModelEnv, resumeModelInputs } from "./src/util/run_outputs.ts";
 import { isolationMode } from "./src/engine10/supervisor.ts";
 for (const provider of ["opencode", "codex", "gemini", "loki"]) {
   for (const boundary of ["none", "checkout,host", "worktree,container"]) assert.equal(isolationMode(null, { LOKI_ISOLATION: boundary }, provider).container, true);
@@ -352,6 +375,13 @@ assert.equal((await read(prior)).env.LOKI_SESSION_MODEL, "sonnet");
 assert.equal((await read(cc)).env.LOKI_SESSION_MODEL, "sonnet");
 assert.equal((await read({ provider: "claude", model: PROVIDER_DEFAULT_MODEL })).env.LOKI_SESSION_MODEL, undefined);
 assert.equal((await read(bind("claude", PROVIDER_DEFAULT_MODEL, {}))).env.LOKI_SESSION_MODEL, undefined);
+const set = checkInputs({ LOKI_E10_WALL: "1", LOKI_REVIEW_PROVIDER: "claude", LOKI_WALL_HOLDOUT_RATIO: "0.4", LOKI_E10_REPRO: "1", LOKI_E10_SELF_REVIEW: "always", PATH: "/x", LOKI_REVIEW_DEFAULT: "$(x)" });
+assert.deepEqual(Object.keys(set).sort(), ["LOKI_E10_REPRO", "LOKI_E10_SELF_REVIEW", "LOKI_E10_WALL", "LOKI_REVIEW_PROVIDER", "LOKI_WALL_HOLDOUT_RATIO"]);
+assert.equal(resumeCheckEnv(set, {}).LOKI_E10_WALL, "1");
+assert.equal(resumeCheckEnv({ LOKI_E10_WALL: "0" }, { LOKI_E10_WALL: "1" }).LOKI_E10_WALL, "1");
+assert.equal(resumeCheckEnv({ LOKI_E10_WALL: "0" }, { LOKI_E10_CASCADE_V0: "1" }).LOKI_E10_WALL, undefined);
+assert.equal(resumeCheckEnv({ LOKI_REVIEW_PROVIDER: "off" }, { LOKI_REVIEW_DEFAULT: "1" }).LOKI_REVIEW_PROVIDER, undefined);
+assert.equal(resumeCheckEnv({ PATH: "/evil" }, { PATH: "/bin" }).PATH, "/bin");
 const custom = bind("claude", "team-code", { LOKI_MODEL_OVERRIDE: "team-code" });
 assert.equal((await read(custom)).env.LOKI_MODEL_OVERRIDE, "team-code");
 await refused(custom, { LOKI_MODEL_OVERRIDE: "other-code" });
@@ -370,8 +400,8 @@ for (const broken of [{}, { model: "" }, { model: "not a model" }, { model_overr
 else bad "restoring provider and model settings"; fi
 
 
-# An opencode session is asked for no proof script (stages/implement.ts issueRunBrief). The stub writes a test of its own in these legs, which never counts for the
-# label: that rests on the script of a session that did not write the change (stages/implement.ts outsideDue). Loki runs that script in check containers, where
+# A text task takes the work road on opencode too, so its author is asked for a proof script (engine10/types.ts issueRunBrief). The stub writes a test of its own in
+# these legs, which never counts for the label: that rests on the script of a session that did not write the change (stages/implement.ts outsideDue). Loki runs that script in check containers, where
 # LOKI_PROOF_TOKEN is the random mark of one run's result lines and no credential.
 run_engine opencode E2E_OPENCODE_TEST=1 PATH="$OCBIN:$FIX/bin:$PATH" OPENROUTER_API_KEY=sk-or-test-not-a-key E2E_OPENCODE_LOG="$T/opencode/oc.log" \
     -- --provider opencode --model openrouter/deepseek/deepseek-v3.2
@@ -409,22 +439,52 @@ printf 'import { expect, test } from "bun:test";\nimport { add } from "./calc";\
 for leg in right wrong noscript; do
     case "$leg" in right) ow=(E2E_STUB_MODE=done) ;; wrong) ow=(E2E_STUB_MODE=wrong) ;; noscript) ow=(E2E_STUB_PROVER=off) ;; esac
     ENGINE_TEST="$T/add-only.test.ts" run_engine "ow-$leg" E2E_OPENCODE_TEST=weak PATH="$OCBIN:$FIX/bin:$PATH" OPENROUTER_API_KEY=sk-or-test-not-a-key E2E_OPENCODE_LOG="$T/ow-$leg/oc.log" "${ow[@]}" \
-        -- --provider opencode --model openrouter/deepseek/deepseek-v3.2
+        E2E_STUB_PROMPT_LOG="$T/ow-$leg/prompt" -- --provider opencode --model openrouter/deepseek/deepseek-v3.2
     v="$(grep -E '^Outcome:' <<< "$OUT" | tr -s ' ')"; s="$(tr '\n' ' ' < "$D/stub.log")"; case "$leg:$v:$s" in
-        right:"Outcome: VERIFIED":"plan implement prover other other ")
+        right:"Outcome: VERIFIED":"plan implement review prover other other ")
             # The opencode stub sees each reader's combined prompt as "other". Require the two
             # independent wall readers in the session events, never two arbitrary extra calls.
             python3 -I -c 'import json,sys
 events = [e for e in map(json.loads, open(sys.argv[1])) if e["type"] == "session.started"]
 stages = [e["stage"] for e in events]
 readers = sorted(e["data"]["session_id"].rsplit("-", 1)[-1] for e in events if e["stage"] == "wall")
-sys.exit(0 if stages == ["plan", "implement", "prove", "wall", "wall"] and readers == ["reader1", "reader2"] else 1)' "$REPO"/.loki/runs/*/events.jsonl \
+sys.exit(0 if stages == ["plan", "implement", "seal", "prove", "wall", "wall"] and readers == ["reader1", "reader2"] else 1)' "$REPO"/.loki/runs/*/events.jsonl \
                 && ok "OUTSIDE opencode: the independent proof and two value readers verify a right change" \
-                || bad "OUTSIDE opencode: expected plan, implement, prove and both wall reader sessions" ;;
-        wrong:"Outcome: NOT PROVEN":"plan implement prover implement prover ") ok "OUTSIDE opencode: a wrong change its author's own test passes goes back once and is NOT PROVEN ($s)" ;;
-        noscript:"Outcome: NOT PROVEN":"plan implement prover prover ") grep -q 'no proof script: the independent proof session' "$REPO"/.loki/runs/*/receipt.json && ok "OUTSIDE opencode: an outside session that leaves no script holds the run and says so" || bad "OUTSIDE opencode noscript: no hold in plain words" ;;
+                || bad "OUTSIDE opencode: expected plan, implement, the early review, prove and both wall reader sessions" ;;
+        wrong:"Outcome: NOT PROVEN":"plan implement implement implement prover implement prover ") ok "OUTSIDE opencode: a wrong change its author's own test passes goes back to its author and is NOT PROVEN ($s)" ;;
+        noscript:"Outcome: NOT PROVEN":"plan implement review prover prover ") grep -q 'no proof script: the independent proof session' "$REPO"/.loki/runs/*/receipt.json && ok "OUTSIDE opencode: an outside session that leaves no script holds the run and says so" || bad "OUTSIDE opencode noscript: no hold in plain words" ;;
         *) bad "OUTSIDE opencode $leg gave: $v (sessions $s)" ;; esac
 done
+
+# oc_road <name>: the road on run.started, then each acceptance line's status in the receipt of that run.
+oc_road() { python3 -I -c 'import json,sys,glob
+d = glob.glob(sys.argv[1] + "/.loki/runs/*")[0]
+road = next(e["data"].get("road") for e in map(json.loads, open(d + "/events.jsonl")) if e["type"] == "run.started")
+lines = json.load(open(d + "/receipt.json")).get("issue_acceptance") or []
+print("road=%s lines=%s" % (road, ",".join(sorted({str(x.get("status")) for x in lines})) or "none"))' "$T/$1/repo" 2>/dev/null; }
+# The wrong change of the loop above: a prose task on the work road, its author asked for the proof script, held on its acceptance line.
+ocr="$(oc_road ow-wrong)"
+[ "$ocr" = "road=work lines=unmet" ] && grep -qF 'Put your proof in one script at exactly $LOKI_SCRATCH/loki-proof.sh' "$T/ow-wrong/prompt.implement0" 2>/dev/null \
+    && ok "opencode prose task: the work road, the brief asks for the proof script, and the unmet acceptance line holds the label" \
+    || bad "opencode prose task on the work road gave: $ocr, proof script named in the brief: $(grep -cF 'loki-proof.sh' "$T/ow-wrong/prompt.implement0" 2>/dev/null)"
+# Either opt-out keeps an opencode prose task on the plain road: no acceptance lines and no proof script asked of its author.
+for knob in LOKI_E10_ONE_ROAD LOKI_E10_PROVE_BY_RUNNING; do
+    run_engine "plain-$knob" E2E_OPENCODE_TEST=1 PATH="$OCBIN:$FIX/bin:$PATH" OPENROUTER_API_KEY=sk-or-test-not-a-key E2E_OPENCODE_LOG="$T/plain-$knob/oc.log" \
+        E2E_STUB_PROMPT_LOG="$T/plain-$knob/prompt" "$knob=0" -- --provider opencode --model openrouter/deepseek/deepseek-v3.2
+    ocr="$(oc_road "plain-$knob")"
+    [ "$ocr" = "road=text lines=none" ] && [ -s "$T/plain-$knob/prompt.implement0" ] && ! grep -qF 'loki-proof.sh' "$T/plain-$knob/prompt.implement0" \
+        && ok "opencode prose task with $knob=0: the plain road, no lines, no proof script asked" \
+        || bad "opencode with $knob=0 gave: $ocr (rc=$RC)"
+done
+# --isolation none on opencode: its sessions stay in containers (no other boundary exists), and the checks of an agent that runs only in one go in a container too (engine10/supervisor.ts), "none" or not.
+ENGINE_TEST="$T/add-only.test.ts" run_engine oc-none E2E_OPENCODE_TEST=weak PATH="$OCBIN:$FIX/bin:$PATH" OPENROUTER_API_KEY=sk-or-test-not-a-key E2E_OPENCODE_LOG="$T/oc-none/oc.log" \
+    -- --provider opencode --model openrouter/deepseek/deepseek-v3.2 --isolation none
+python3 -I -c 'import json,sys
+sys.exit(0 if any(e["type"] == "proof.rerun" and (e["data"].get("proved") or 0) > 0 for e in map(json.loads, open(sys.argv[1]))) else 1)' "$REPO"/.loki/runs/*/events.jsonl 2>/dev/null \
+    && grep -q '^run .*--name loki-session-' "$D/docker.log" && grep -q '^run .*--name loki-check-.*--network none .*bun test' "$D/docker.log" \
+    && grep -q '^run .*--name loki-check-.*--network none .*loki-run-marker .*loki-proof.sh' "$D/docker.log" \
+    && ok "opencode --isolation none: the proof script is re-run and passes; sessions and checks stay in containers, the tests and the proof with no network" \
+    || { bad "opencode --isolation none: rc=$RC check containers=$(grep -c '^run .*--name loki-check-' "$D/docker.log" 2>/dev/null)"; printf '%s\n' "$OUT" | tail -8 | sed 's/^/    | /'; }
 
 # The project's saved provider reaches the engine: every session (the stub opencode hands each to the stub claude, so the
 # claude log counts all sessions) went through opencode, on `loki start` and on a bare `loki "task"`.
@@ -473,6 +533,16 @@ grep -q 'Provider:.* opencode' <<< "$out" && ok "saved opencode with no LOKI_PRO
 mkdir -p "$T/plan"; rm -f "$T/plan/oc.log"; stand_in "$T/plan" "E2E_OPENCODE_LOG=$T/plan/oc.log"
 out="$(cd "$G" && rm -rf .loki/specs && env -u LOKI_PROVIDER OPENROUTER_API_KEY=sk-or-test-not-a-key PATH="$OCBIN:$FIX/bin:$PATH" E2E_OPENCODE_LOG="$T/plan/oc.log" "${TO[@]}" bash "$ROOT/bin/loki" plan "add a function" --spec </dev/null 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ -s "$T/plan/oc.log" ] && ok "loki plan --spec with opencode saved runs its session on opencode" || bad "plan saved opencode: rc=$rc sessions=$(wc -l < "$T/plan/oc.log" 2>/dev/null || echo 0) out=$(printf '%s' "$out" | tail -2)"
+# plan's own options. The session runner is a stand-in that throws, so no model session can start whatever the parsing does.
+cat > "$T/plan/args.ts" <<EOF
+const { main } = await import("$ROOT/loki-ts/src/contrib/plan_cmd.ts");
+const none = async (): Promise<never> => { throw new Error("no session in this test"); };
+process.exit(await main(process.argv.slice(2), new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : none) }) as never));
+EOF
+out="$(cd "$G" && rm -rf .loki/specs && env -u LOKI_BUDGET_LIMIT LOKI_PROVIDER=claude "${TO[@]}" bun "$T/plan/args.ts" "add a function" --spec --max-cost=5 </dev/null 2>&1)"; rc=$?
+grep -qF 'cap $5.00 (--max-cost)' <<< "$out" && ok "loki plan --max-cost=5 is the cap" || bad "plan --max-cost=5: rc=$rc out=$(head -3 <<< "$out")"
+out="$(cd "$G" && rm -rf .loki/specs && env LOKI_PROVIDER=claude "${TO[@]}" bun "$T/plan/args.ts" "add a function" --spec --no-such-option </dev/null 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && grep -qF 'unknown option --no-such-option' <<< "$out" && ok "loki plan: an unknown option exits 2" || bad "plan unknown option: rc=$rc out=$(head -3 <<< "$out")"
 printf 'cline\n' > "$G/.loki/state/provider"
 out="$(cd "$G" && env -u LOKI_PROVIDER bun "$LOKI_TS_ENTRY" estimate </dev/null 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && [ "$out" = "$(expect_msg cline)
@@ -526,6 +596,19 @@ const a = await resolveAdapter("gemini"), x = agentAccess("gemini", { GEMINI_API
 console.log([a.name, a.capabilities().sandboxModes.join("+"), x.endpoint, Object.keys(x.env).join("+"), at.env.GOOGLE_GEMINI_BASE_URL, PROTOCOL_AGENTS.gemini.command("m1").join(" "), PROTOCOL_AGENTS.gemini.settings("m1", {}).GEMINI_CLI_TRUST_WORKSPACE].join(" | "));' 2>&1)"
 [ "$gm" = "gemini | container | generativelanguage.googleapis.com:443 | GEMINI_API_KEY+LOKI_ACP_MODEL | http://host.docker.internal:9 | gemini --acp --model m1 | false" ] \
     && ok "gemini: a container only, its key and its model id only, its own endpoint, started in protocol mode in a folder it does not trust" || bad "gemini adapter: $gm"
+lane="$(env -u LOKI_MODEL_ROUTE LOKI_MODEL_OVERRIDE=fable ANTHROPIC_BASE_URL=http://127.0.0.1:9 bash -c '. "$1/providers/model_routes.sh"; printf "sh=%s " "$(loki_model_route_lane_label)"; cd "$1/loki-ts" && bun -e "const m = await import(\"./src/providers/model_routes.ts\"); console.log(\"ts=\" + m.gatewayLaneLabel())"' _ "$ROOT" 2>&1)"
+[ "$lane" = "sh= ts=null" ] && ok "gateway lane: the fable alias is a Claude model, not a gateway one" || bad "gateway lane for fable: $lane"
+
+gl="$(cd "$ROOT/loki-ts" && GL="$T/guard-links" bun -e '
+const { beginGuard, finishGuard } = await import("./src/providers/provider_guard.ts"), fs = await import("node:fs");
+const d = process.env.GL + "/repo", out = process.env.GL + "/outside", git = (...a) => Bun.spawnSync(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t", ...a]);
+fs.mkdirSync(d, { recursive: true }); fs.mkdirSync(out); git("init", "-q"); fs.writeFileSync(d + "/a", "a"); git("add", "a"); git("commit", "-qm", "a");
+fs.symlinkSync(out, d + "/mine");
+const s = beginGuard(d, process.env.GL), quiet = finishGuard(s).ok;
+fs.symlinkSync(out, d + "/made");
+const r = finishGuard(s), there = (p) => { try { fs.lstatSync(d + "/" + p); return true; } catch { return false; } };
+console.log(quiet, r.ok, there("mine"), there("made"));' 2>&1)"
+[ "$gl" = "true false true false" ] && ok "guard: a symlink that was there before the session is kept; one the session made is removed" || bad "guard symlinks: $gl"
 # The adapters need relative imports and conformance builds a temporary child in its own dist.
 # Keep those writes out of the shared release tree while other groups execute the pinned CLI.
 provider_probe_root="$T/provider-check/loki-ts"
@@ -634,6 +717,7 @@ limit: 90/20/10 message bash turn_cap:98
 limit over fix rounds: 0 0 98
 edit tolerant: once true, outside bytes equal true
 edit tolerant twice: old error true
+split character: whole true
 repeat: third has the note true, fourth undefined
 chat: cut call: cut sentence true; bad JSON: old sentence true
 messages: cut call: cut sentence true; bad JSON: old sentence true
@@ -803,6 +887,19 @@ bsh LOKI_CMD_MAX_S=1 "$B" -c 'sleep 60' >/dev/null 2>&1; b3=$?; bsh LOKI_CMD_MAX
 cc="$(for i in 1 2 3; do printf '{}' | sh "$ROOT/autonomy/hooks/child-cap.sh" 2 "$T/bnd/children"; echo "$i"; done | tr '\n' ' ')"
 [[ "$cc" == "1 2 "*'"permissionDecision":"deny"'*'LOKI_MAX_CHILD_SESSIONS: this session may start 2 child session(s), and it has. Do the rest here.'*" 3 " ]] && [ "$(grep -c 'child session(s), and it has. Do the rest here.' "$ROOT/autonomy/lib/bounded/opencode-child-cap.js")" = 1 ] \
     && ok "bounds: the hook of the CLI route lets the allowed child sessions start and refuses the next, naming the cap" || bad "bounds, child sessions: $cc"
+# Two hooks at once on the last slot: one starts, one is refused. The slow wc holds a counting hook between its write and its count.
+mkdir -p "$T/bnd/slow"; printf '#!/bin/sh\nsleep 1\nPATH=/usr/bin:/bin exec wc "$@"\n' > "$T/bnd/slow/wc"; chmod +x "$T/bnd/slow/wc"
+race=(); for i in 1 2; do printf '{}' | PATH="$T/bnd/slow:$PATH" sh "$ROOT/autonomy/hooks/child-cap.sh" 1 "$T/bnd/race" > "$T/bnd/race-out.$i" & race+=($!); done; wait "${race[@]}"
+[ "$(cat "$T/bnd/race-out.1" "$T/bnd/race-out.2" | grep -c '"permissionDecision":"deny"')" = 1 ] \
+    && ok "bounds: of two child sessions asked for at once with one slot left, one starts" || bad "bounds, child sessions at once: $(cat "$T/bnd/race-out.1" "$T/bnd/race-out.2" | tr '\n' ' ')"
+# A process the command put in a group of its own goes with it, on the time limit and on a signal to the shell.
+own='perl -e "setpgrp(0,0); exec q(sleep), 20" >/dev/null 2>&1 & echo $! > "$0"; wait'
+bsh LOKI_CMD_MAX_S=1 "$B" -c "$own" "$T/bnd/own.time" >/dev/null 2>&1
+env LOKI_CMD_MAX_S=30 "$B" -c "$own" "$T/bnd/own.term" >/dev/null 2>&1 & bp=$! # env, not bsh: $! has to be the shell itself
+for i in $(seq 1 50); do [ -s "$T/bnd/own.term" ] && break; sleep 0.1; done; kill -TERM "$bp" 2>/dev/null; wait "$bp" 2>/dev/null; sleep 0.5
+left=""; for f in own.time own.term; do p="$(cat "$T/bnd/$f" 2>/dev/null)"; st="$(ps -o stat= -p "${p:-0}" 2>/dev/null)"
+    case "$p:$st" in :*) left="$left $f:no-pid" ;; *: | *:Z*) ;; *) left="$left $f"; kill "$p" 2>/dev/null ;; esac; done
+[ -z "$left" ] && ok "bounds: a stopped command takes a process in a group of its own with it" || bad "bounds, own group left:$left"
 
 # --- pins: the agent a run starts is the one its adapter was tested with (#945) -----------------------------------------------
 # By version and checksum, on this machine and in the image; another program is refused in one line, or runs under the flag and is called an unpinned agent on
@@ -917,6 +1014,9 @@ labels=""; for p in proved there tested open cap asks stalled forged refused; do
 grep -q 'args: quick --brief=-h' <<< "$(edit "-h")" && ok "editor: a prompt that starts with a dash is the task, never an option" || bad "editor: a dash prompt: $(edit "-h" | head -3)"
 hung="$(edit hang cancel | tail -2 | tr '\n' ' ')"
 [ "$hung" = "label: none stop: cancelled " ] && ok "editor: cancel stops the run and the prompt ends as cancelled" || bad "editor cancel: $hung"
+none="$(edit "")"; folder="$(printf '%s\n' '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session/new\",\"params\":{\"cwd\":\"$ED/fake\",\"mcpServers\":[]}}" '{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":".","mcpServers":[]}}' | bash "$ROOT/bin/loki" acp 2>/dev/null)"
+grep -qx 'label: NOT PROVEN' <<< "$none" && [ "$(grep -c '"code":-32602' <<< "$folder")" = 2 ] \
+    && ok "editor: a prompt with no text still ends with a label, and a session needs a folder's full path" || bad "editor: empty prompt [$none] folders [$folder]"
 # One run end to end: the stand-in editor, loki acp, loki quick, the engine on the stub claude.
 cp -R "$FIX/repo/." "$ED/repo/"; git -C "$ED/repo" init -q -b main; git -C "$ED/repo" config user.name e2e; git -C "$ED/repo" config user.email e2e@example.invalid
 git -C "$ED/repo" add calc.ts calc.test.ts bunfig.toml; git -C "$ED/repo" commit -q -m base
@@ -983,12 +1083,14 @@ for (const l of process.env.CONF.split("\n")) {
 while IFS= read -r l; do case "$l" in "OK "*) ok "conform: ${l#OK }" ;; "SKIP "*) echo "  SKIP: conform: ${l#SKIP }" ;; "") ;; *) bad "conform: ${l#BAD }" ;; esac; done <<< "$cmp"
 
 # protocol (#941): the client itself, on the stub agent, is held to every case the stand-in model can show.
-stub="$(cd "$provider_probe_root" && env -u LOKI_CLAUDE_CLI PATH="$ROOT/tests/min/fixtures/docker/bin:$PATH" bun scripts/conformance.ts --adapter acp-stub --json 2> "$T/conformance-acp.err")"
+# The stand-in docker holds a session on macOS by itself; on Linux it is asked to (DOCKER_STAND_IN_JAIL), or the containment cases could only fail.
+mkdir -p "$T/jail" && printf '#!/bin/sh\nDOCKER_STAND_IN_JAIL=1 exec "%s" "$@"\n' "$ROOT/tests/min/fixtures/docker/bin/docker" >"$T/jail/docker" && chmod +x "$T/jail/docker" || exit 2
+stub="$(cd "$provider_probe_root" && env -u LOKI_CLAUDE_CLI PATH="$T/jail:$PATH" bun scripts/conformance.ts --adapter acp-stub --json 2> "$T/conformance-acp.err")"
 stub="$(CONF="$stub" bun -e 'const r = JSON.parse(process.env.CONF), open = Object.entries(r.cases).filter(([, c]) => c.result === "failed"); console.log(open.length ? open.map(([n, c]) => `${n}: ${c.why}`).join("; ") : `ok ${Object.values(r.cases).filter((c) => c.result === "passed").length}`);' 2>&1)"
 case "$stub" in "ok "*) ok "protocol: the stub agent passes ${stub#ok } conformance cases through the client, in the container boundary" ;; *) bad "protocol: conformance on the stub agent: $(cut -c1-600 <<< "$stub")" ;; esac
 
 # runner: the same stub with what a runner's worker is started with is held to the time bound and the canary cases, and that place can fail.
-on="$(cd "$provider_probe_root" && env -u LOKI_CLAUDE_CLI PATH="$ROOT/tests/min/fixtures/docker/bin:$PATH" bun scripts/conformance.ts --adapter acp-stub --runner --json 2> "$T/conformance-runner.err")"
+on="$(cd "$provider_probe_root" && env -u LOKI_CLAUDE_CLI PATH="$T/jail:$PATH" bun scripts/conformance.ts --adapter acp-stub --runner --json 2> "$T/conformance-runner.err")"
 on="$(cd "$ROOT/loki-ts" && CONF="$on" bun -e '
 const { CASES } = await import("./scripts/conformance.ts"), r = JSON.parse(process.env.CONF), got = Object.entries(r.cases);
 const want = CASES.map((c) => c.name).filter((n) => n === "time-bound" || n.startsWith("canary-")), open = got.filter(([, c]) => c.result !== "passed" || c.place !== "runner");
@@ -1039,6 +1141,10 @@ __setToolLessQueryForTests(async function* ({ options }) {
   opts = options;
   if (mode === "none") return;
   yield { type: "assistant", message: { content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "SUB" }] } };
+  if (mode === "thrownbudget" || mode === "thrownerror") { // the real SDK: an is_error result, then a throw
+    yield { type: "result", subtype: mode === "thrownbudget" ? "error_max_budget_usd" : "error_during_execution", is_error: true, total_cost_usd: 0.0003, usage: { input_tokens: 2, output_tokens: 416 } };
+    throw new Error("Claude Code returned an error result: stopped");
+  }
   yield { type: "result", subtype: mode === "budget" ? "error_max_budget_usd" : "success", is_error: false, result: "SUB", total_cost_usd: 0.0003, usage: { input_tokens: 2, output_tokens: 416, cache_read_input_tokens: 0, cache_creation_input_tokens: 720 }, modelUsage: { "claude-haiku-5-5": { thinkingTokens: 387 } } };
 });
 const c = await toolLessCall({ ...base, thinking: "off", ledger: { lokiDir: `${D}/c`, phase: "tl-c" } });
@@ -1052,6 +1158,7 @@ mode = "none"; const n = await toolLessCall({ ...base, thinking: "off", ledger: 
 out.push(`sdk:noresult=${n.outcome.kind}:${ln.length}:${ln[0]?.cost_status}`);
 mode = "budget"; const bu = await toolLessCall({ ...base, thinking: "off", ledger: { lokiDir: `${D}/bu`, phase: "tl-bu" } });
 out.push(`sdk:budgetstop=${bu.outcome.kind}`);
+for (mode of ["thrownbudget", "thrownerror"]) { const t = await toolLessCall({ ...base, thinking: "off", ledger: { lokiDir: `${D}/${mode}`, phase: mode } }); const lt = lines(mode); out.push(`sdk:${mode}=${t.outcome.kind}:${t.usd}:${lt.length}:${lt[0]?.usd}:${lt[0]?.outcome}`); }
 // run cap: LOKI_E10_MAX_COST_USD counts the seed and this run child ledger; a reached cap sends nothing
 mode = "ok"; opts = null;
 process.env.LOKI_E10_MAX_COST_USD = "0.01"; process.env.LOKI_E10_RUN_ID = "r1"; process.env.LOKI_E10_SPENT_USD = "0.004";
@@ -1080,6 +1187,8 @@ sdk:ledger=1:0.0003:387:sdk-toolless:ok:300
 sdk:low={"type":"adaptive"}:low
 sdk:noresult=transport:1:unmeasured
 sdk:budgetstop=budget
+sdk:thrownbudget=budget:0.0003:1:0.0003:budget
+sdk:thrownerror=transport:0.0003:1:0.0003:transport
 cap:remaining=0.0060:ok
 cap:run_id=r1:0.0003
 cap:reached=budget:nosend:1
@@ -1171,8 +1280,10 @@ hub="$(cd "$ROOT/loki-ts" && D="$T/hub" bun -e '
 import { mkdirSync, writeFileSync } from "node:fs";
 const c = await import("../packages/control-plane/src/server/routes/cost_ledger.ts"), out = [];
 for (const model of ["claude-opus-5-6", "claude-opus-5-7"]) { const d = `${process.env.D}/${model}`; mkdirSync(`${d}/metrics/efficiency`, { recursive: true }); writeFileSync(`${d}/metrics/efficiency/iteration-1.json`, JSON.stringify({ iteration: 1, model, input_tokens: 1e6, output_tokens: 0 })); const s = c.costSnapshot(d); out.push(`${s.estimated_cost_usd}:${s.by_model[model].cost_usd}:${s.total_input_tokens}:${c.budgetSnapshot(d).used}:${c.costTimeline(d).current_run.total_usd}`); }
+const u = `${process.env.D}/unread`; mkdirSync(`${u}/metrics/efficiency`, { recursive: true }); [{ iteration: 1, model: "claude-opus-5-6", input_tokens: 1e6 }, { iteration: 2, tokens_measured: false }].forEach((r, i) => writeFileSync(`${u}/metrics/efficiency/iteration-${i + 1}.json`, JSON.stringify(r)));
+out.push(String(c.costSnapshot(u).estimated_cost_usd));
 console.log(out.join(" "));' 2>&1)"
-[ "$hub" = "4:4:1000000:4:4 null:null:1000000:null:null" ] && ok "models: the Hub's cost page prices from the same table, and a model with no row has its tokens and no dollars" || bad "models: hub gave [$hub]"
+[ "$hub" = "4:4:1000000:4:4 null:null:1000000:null:null null" ] && ok "models: the Hub's cost page prices from the same table, and a model with no row has its tokens and no dollars" || bad "models: hub gave [$hub]"
 thk="$(cd "$ROOT/loki-ts" && env -u ANTHROPIC_API_KEY -u LOKI_SDK_OAUTH_DEV -u LOKI_E10_MAX_COST_USD -u LOKI_DIR bun -e '
 const s = await import("./src/runner/sdk_invoker.ts"), out = []; let opts = null, body = null;
 s.__setToolLessQueryForTests(async function* ({ options }) { opts = options; yield { type: "result", subtype: "success", is_error: false, result: "x", total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 } }; });
@@ -1350,5 +1461,35 @@ console.log(bad.length ? "fail " + bad.length + ": " + bad.slice(0, 6).join(" ; 
 TS
 )" 2>&1 | tail -1)"
 case "$MKU" in "cells="*" fail=0") ok "capture mask: every reader of proof output answers on masked text as on raw text ($MKU)" ;; *) bad "capture mask table: $MKU" ;; esac
+
+
+# scripts/loki-wrapper.sh on stand-in CLIs (sleep stood in too, so no leg waits). Plants: start opencode by $PROVIDER_CLI again;
+# load_state restores retryCount for any status; the trap saves $RETRY_COUNT.
+WR="$T/wrap"; mkdir -p "$WR/bin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$WR/bin/sleep"
+cat > "$WR/bin/opencode" <<'EOF'
+#!/usr/bin/env bash
+printf '%s %s\n' "${1:-}" "${2:-}" >> args; : > .loki/COMPLETED
+EOF
+# claude: with INT set, fails once, then sends TERM to the wrapper PID its own state file records; else succeeds.
+cat > "$WR/bin/claude" <<'EOF'
+#!/usr/bin/env bash
+if [ -n "${INT:-}" ]; then
+    [ -f seen ] || { : > seen; exit 1; }
+    kill -TERM "$(sed -n 's/.*"pid": \([0-9]*\).*/\1/p' .loki/wrapper-state.json)"; exit 0
+fi
+: > .loki/COMPLETED
+EOF
+chmod +x "$WR/bin/sleep" "$WR/bin/opencode" "$WR/bin/claude"
+wrap() { local d="$WR/$1"; shift; mkdir -p "$d/.loki"; (cd "$d" && env PATH="$WR/bin:$PATH" LOKI_MAX_RETRIES=5 LOKI_BASE_WAIT=0 LOKI_MAX_WAIT=0 "$@" bash "$ROOT/scripts/loki-wrapper.sh" </dev/null 2>&1); }
+out="$(wrap oc LOKI_PROVIDER=opencode LOKI_IN_CONTAINER=1 LOKI_MAX_RETRIES=1)"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$WR/oc/args" 2>/dev/null)" = "run --auto" ] && ok "wrapper starts opencode with run --auto" || bad "wrapper opencode: rc=$rc args=$(cat "$WR/oc/args" 2>/dev/null) out=$out"
+for st in completed failed; do
+    mkdir -p "$WR/$st/.loki"; printf '{"retryCount": 3, "status": "%s"}\n' "$st" > "$WR/$st/.loki/wrapper-state.json"
+    out="$(wrap "$st" LOKI_PROVIDER=claude)"
+    has "wrapper starts fresh after a $st run" "$out" "Attempt 1/5"
+done
+out="$(wrap int LOKI_PROVIDER=claude INT=1)"; rc=$?
+[ "$rc" = 130 ] && grep -q '"retryCount": 1,' "$WR/int/.loki/wrapper-state.json" && ok "an interrupted wrapper saves the current retry" || bad "wrapper interrupt: rc=$rc state=$(cat "$WR/int/.loki/wrapper-state.json" 2>/dev/null)"
 
 finish

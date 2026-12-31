@@ -10,6 +10,7 @@ import { askedView, currentActor } from "../auth.ts";
 import { meterPeriod, USAGE_COLS, usageOf, ZERO, type UsageAgg } from "../../db/usage.ts";
 export { meterPeriod };
 import type { RouteCtx } from "./index.ts";
+import { utcText } from "../runs.ts";
 import { costPerVerified, labelVersions } from "./stats.ts";
 
 // B3 BUDGETS AND METERING. Period usage for a budget check (GET /v1/cost/usage) and a metering statement (GET /v1/cost/metering), both from the
@@ -78,12 +79,14 @@ export function metering(db: Db, by: MeterBy, since: string, until: string, view
   if (by === "change") {
     for (const r of db.select({ k: runs.changeId, ...USAGE_COLS }).from(runs).where(where).groupBy(runs.changeId).all()) rows.set(r.k ?? NONE_KEY.change, addAgg(rows.get(r.k ?? NONE_KEY.change) ?? ZERO, r));
   } else {
-    const perRepo = db.select({ k: sql<string>`lower(coalesce(${runs.originRepo}, ''))`, ...USAGE_COLS }).from(runs).where(where).groupBy(sql`lower(coalesce(${runs.originRepo}, ''))`).all();
+    const perRepo = db.select({ k: sql<string>`lower(coalesce(${runs.originRepo}, ''))`, o: runs.orgId, ...USAGE_COLS }).from(runs).where(where).groupBy(sql`lower(coalesce(${runs.originRepo}, ''))`, runs.orgId).all();
     const groupsOf = new Map<string, Set<string>>(), put = (repo: string, g: string) => { const k = repo.toLowerCase(); if (!groupsOf.has(k)) groupsOf.set(k, new Set()); groupsOf.get(k)!.add(g); };
     if (by === "org") for (const x of db.select().from(projectRepos).all()) if (named(x.orgId)) put(x.repo, x.orgId);
     if (by === "team") for (const x of db.select().from(teamRepos).all()) if (named(x.orgId)) put(x.repo, `${x.orgId}/${x.teamId}`);
     for (const r of perRepo) {
-      const keys = by === "repo" ? [r.k || NONE_KEY.repo] : [...(groupsOf.get(r.k) ?? [unnamed])];
+      // a team's money is its own organisation's runs, as its page counts them (db/caps.ts teamSpent): a repository listed in two is not counted in both
+      const listed = [...(groupsOf.get(r.k) ?? [])].filter((g) => by !== "team" || g.startsWith(`${r.o}/`));
+      const keys = by === "repo" ? [r.k || NONE_KEY.repo] : listed.length ? listed : [unnamed];
       for (const k of keys) rows.set(k, addAgg(rows.get(k) ?? ZERO, r));
     }
   }
@@ -164,12 +167,12 @@ export function mount(ctx: RouteCtx): void {
     const g = new Map<string, Run[]>();
     for (const r of labelVersions(ctx.db, ctx.db.select().from(runs).where(asked.view ? mine(asked.view) : undefined).all())) {
       const k = r.originRepo ?? "(unknown)";
-      g.set(k, [...(g.get(k) ?? []), r]);
+      (g.get(k) ?? g.set(k, []).get(k)!).push(r);
     }
     const rows = [...g.entries()].sort((x, y) => x[0].localeCompare(y[0])).map(([repo, rs]) => {
       const priced = rs.filter((r) => r.costUsd !== null), usd = priced.reduce((t, r) => t + r.costUsd!, 0), cpv = costPerVerified(rs);
       return {
-        repo, runs: rs.length, total_usd: round(usd), avg_usd: priced.length ? round(usd / priced.length) : null,
+        repo, runs: rs.length, total_usd: priced.length ? round(usd) : null, avg_usd: priced.length ? round(usd / priced.length) : null,
         verified_runs: cpv.verified_runs, usd_per_verified: cpv.value, usd_per_verified_n: cpv.n,
       };
     });
@@ -184,7 +187,7 @@ export function mount(ctx: RouteCtx): void {
     if (since !== undefined && Number.isNaN(Date.parse(since))) return c.json({ error: "since must be an ISO date" }, 400);
     const asked = askedView(c, ctx.db);
     if (asked instanceof Response) return asked;
-    const all = ctx.db.select().from(runs).where(and(since ? gte(runs.startedAt, since) : undefined, asked.view ? mine(asked.view) : undefined)).all();
+    const all = ctx.db.select().from(runs).where(and(since ? gte(runs.startedAt, utcText(since)) : undefined, asked.view ? mine(asked.view) : undefined)).all();
 
     const groups = new Map<string, Acc>();
     const total = mk({});

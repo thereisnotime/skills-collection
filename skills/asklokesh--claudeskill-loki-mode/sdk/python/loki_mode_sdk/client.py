@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import urllib.error
@@ -34,6 +35,25 @@ class StalePrDecision(PrDecision):
 class UnknownPrDecision(TypedDict):
     outcome: Literal["unknown"]
     merge_authorized: Literal[False]
+
+
+# The words the Hub's audit log writes for an action that was done. Any other word reads as not done.
+_DONE = frozenset((
+    "ok", "saved", "updated", "removed", "delivered", "published", "done", "added", "lifted", "claimed",
+    "stopped", "cancelled", "queued", "already queued", "started", "accepted", "recorded", "revoked", "trusted", "allowed",
+    "verified", "made", "pushed", "armed", "posted", "registered", "deleted", "asked", "paused", "running",
+    "requeued", "deferred", "bound", "sealed", "settled", "leased", "permanently_voided", "repeat", "unchanged", "deduped",
+    "undone",
+))
+# These kinds record a stage, a checkpoint name or a digest where the result word goes: the row itself is the done action.
+_NO_WORD = frozenset(("queue.stage", "queue.checkpoint", "queue.finish_receipt"))
+
+
+def _succeeded(a: Dict[str, Any]) -> bool:
+    result = str(a.get("result"))
+    if len(result) == 3 and result.isdigit():  # run.answer and chat.answer record the HTTP status
+        return result.startswith("2")
+    return result in _DONE or a.get("kind") in _NO_WORD
 
 
 class AutonomiError(Exception):
@@ -170,22 +190,26 @@ class AutonomiClient:
         if data is not None:
             body_bytes = json.dumps(data).encode("utf-8")
 
-        req = urllib.request.Request(url, data=body_bytes, method=method)
-        req.add_header("Content-Type", "application/json")
-        req.add_header("Accept", "application/json")
-
-        if self._auth:
-            for key, value in self._auth.headers().items():
-                req.add_header(key, value)
-
         try:
+            req = urllib.request.Request(url, data=body_bytes, method=method)
+            req.add_header("Content-Type", "application/json")
+            req.add_header("Accept", "application/json")
+
+            if self._auth:
+                for key, value in self._auth.headers().items():
+                    req.add_header(key, value)
+
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 if resp.status == 204:
                     return None
-                raw = resp.read().decode("utf-8")
-                if not raw:
-                    return None
-                return json.loads(raw)
+                body = resp.read()
+                status = resp.status
+            if not body:
+                return None
+            try:
+                return json.loads(body.decode("utf-8"))
+            except ValueError as exc:
+                raise AutonomiError(f"{method} {path} did not answer with JSON: is {self.base_url} a Loki Hub?", status_code=status) from exc
         except urllib.error.HTTPError as exc:
             response_body = ""
             try:
@@ -211,31 +235,27 @@ class AutonomiClient:
                 pass
 
             raise error_cls(message, status_code=exc.code, response_body=response_body)
+        except (OSError, ValueError, http.client.HTTPException) as exc:  # no answer: unreachable, refused, timed out, cut short, bad address
+            raise AutonomiError(f"{method} {path} got no answer: {exc}", status_code=0) from exc
 
     def _get(
         self, path: str, params: Optional[Dict[str, Any]] = None
     ) -> Optional[Dict[str, Any]]:
         return self._request("GET", path, params=params)
 
-    def _post(
-        self, path: str, data: Optional[Dict[str, Any]] = None
-    ) -> Optional[Dict[str, Any]]:
-        return self._request("POST", path, data=data)
-
-    def _put(
-        self, path: str, data: Optional[Dict[str, Any]] = None
-    ) -> Optional[Dict[str, Any]]:
-        return self._request("PUT", path, data=data)
-
-    def _delete(self, path: str) -> None:
-        self._request("DELETE", path)
+    def _read(self, path: str, field: str, kind: type, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """GET an answer that must carry `field`. Another program's answer is an error, never an empty list or a zero."""
+        answer = self._get(path, params=params)
+        if not isinstance(answer, dict) or not isinstance(answer.get(field), kind):
+            raise AutonomiError(f"GET {path} answered without {field}: is {self.base_url} a Loki Hub?")
+        return answer
 
     # -- status --------------------------------------------------------------
 
     def get_status(self) -> Dict[str, Any]:
         """The Control Plane's health and version, with status running or idle and how many runs are active."""
-        active = (self._get("/v1/stats") or {}).get("runs_running", 0)
-        return {**(self._get("/health") or {}), "status": "running" if active else "idle", "active_sessions": active}
+        active = self._read("/v1/stats", "runs_running", int)["runs_running"]
+        return {**self._read("/health", "service", str), "status": "running" if active else "idle", "active_sessions": active}
 
     # -- projects ------------------------------------------------------------
 
@@ -284,8 +304,8 @@ class AutonomiClient:
         out: List[Run] = []
         cursor: Optional[str] = "0"
         while cursor is not None and len(out) < 50:
-            page = self._get("/v1/runs", params={"limit": 50 if status is None else 200, "cursor": cursor}) or {}
-            out += [self._run(r) for r in page.get("runs", []) if status in (None, r.get("status"))]
+            page = self._read("/v1/runs", "runs", list, params={"limit": 50 if status is None else 200, "cursor": cursor, "full": 1})
+            out += [self._run(r) for r in page["runs"] if status in (None, r.get("status"))]
             cursor = page.get("next_cursor")
         return out[:50]
 
@@ -334,13 +354,13 @@ class AutonomiClient:
 
     def get_run(self, run_id: str) -> Run:
         """Get a single run by ID ("source:run", or a bare run id)."""
-        return self._run(self._get(f"/v1/runs/{urllib.parse.quote(run_id, safe='')}") or {})
+        return self._run(self._read(f"/v1/runs/{urllib.parse.quote(run_id, safe='')}", "run_id", str))
 
     def cancel_run(self, run_id: str) -> Run:
         """Not available: stop a run where it runs."""
         raise _unavailable(
             "cancel_run",
-            "run `loki stop` in the run's repository (or POST /v1/control/stop on a loopback Control Plane)",
+            'POST /v1/control/stop with {"run_id":"<run ID>"} on a loopback Control Plane, or run `loki stop` in the repository',
         )
 
     def replay_run(self, run_id: str) -> Run:
@@ -357,8 +377,8 @@ class AutonomiClient:
         out: List[RunEvent] = []
         after: Optional[int] = None
         while True:
-            page = self._get(f"/v1/runs/{source}/{run}/events", params={"limit": 500, "after": after}) or {}
-            out += [event_from_control_plane(key, e) for e in page.get("events", [])]
+            page = self._read(f"/v1/runs/{source}/{run}/events", "events", list, params={"limit": 500, "after": after})
+            out += [event_from_control_plane(key, e) for e in page["events"]]
             after = page.get("next_after")
             if not page.get("has_more") or after is None:
                 return out
@@ -403,8 +423,8 @@ class AutonomiClient:
         for _ in range(100):
             if cursor is None or len(out) >= limit:
                 break
-            page = self._get("/v1/audit", params={"limit": 200, "cursor": cursor}) or {}
-            for a in page.get("actions", []) if isinstance(page, dict) else []:
+            page = self._read("/v1/audit", "actions", list, params={"limit": 200, "cursor": cursor})
+            for a in page["actions"]:
                 ts = str(a.get("ts", ""))
                 if action is not None and a.get("kind") != action:
                     continue
@@ -418,8 +438,8 @@ class AutonomiClient:
                     resource_type="",
                     resource_id=str(a.get("target") or ""),
                     user_id=a.get("actor"),
-                    success=a.get("result") == "ok",
+                    success=_succeeded(a),
                 ))
-            nxt = page.get("next_cursor") if isinstance(page, dict) else None
+            nxt = page.get("next_cursor")
             cursor = str(nxt) if nxt is not None else None
         return out[:limit]

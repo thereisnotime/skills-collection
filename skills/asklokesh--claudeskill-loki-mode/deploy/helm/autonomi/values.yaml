@@ -66,6 +66,13 @@ serviceAccount:
 # ---------------------------------------------------------------------------
 # Control Plane (Dashboard / API)
 # ---------------------------------------------------------------------------
+# KEYS AND UPGRADES. Keys handed to the Hub are kept on its volume (LOKI_SECRET_HOME, set by the chart). A release installed by an earlier chart
+# kept them inside the pod: copy them out BEFORE helm upgrade, or they are gone and must be pasted again:
+#   kubectl exec deploy/<release>-autonomi-controlplane -- tar -C /home/loki/.loki -cf - secrets keys > hub-keys.tar
+# and put them back after it:
+#   kubectl exec -i deploy/<release>-autonomi-controlplane -- sh -c 'd="${LOKI_SECRET_HOME:-$HOME/.loki}"; mkdir -p "$d" && tar -C "$d" -xf -' < hub-keys.tar
+# With several Hubs each pod has its own keys and sealing key, and deploy/... reads only one of them: list the pods (kubectl get pods) and copy
+# from each into its own file. The copies cannot be merged: put back one of them and paste the keys it lacks again in Settings.
 controlplane:
   # SIZING BASIS, measured 2026-07-30 on this repo rather than guessed:
   #   import of dashboard.server        118 MB peak RSS, 0.5s
@@ -171,10 +178,10 @@ worker:
   # HPA, Service, PDB, NetworkPolicy or /workspace claim is rendered.
   enabled: true
   # Seconds Kubernetes waits after SIGTERM before SIGKILL. On SIGTERM
-  # `loki queue work` stops the running item's run and the item is leased
-  # again by another worker; it does not finish the build first. The time
-  # only has to cover that stop. k8s defaults to 30; 1800 is kept for
-  # existing installs and may be lowered.
+  # `loki queue work` leases nothing more and finishes the item it holds,
+  # then exits. An item longer than this grace period is still stopped and
+  # leased again by another worker. k8s defaults to 30; lowering this gives
+  # a running item less time to finish.
   terminationGracePeriodSeconds: 1800
   # WORKER SIZING IS NOT MEASURED. The values below are plausible defaults, not
   # observations, and they are the single most likely cause of a mysterious
@@ -188,6 +195,16 @@ worker:
   #
   # An OOMKill is visible after the fact as reason: OOMKilled in
   #   kubectl describe pod <worker-pod>
+  # Which modes isolate each job:
+  #   serverless -- each queue item gets a pod of its own (KEDA, one Job per item).
+  #   job        -- the one build of the release has a pod of its own.
+  #   deployment -- NOT isolated job from job: a pod runs item after item and
+  #                 they share its filesystem, processes and network.
+  # In every mode the sessions of a job are processes in the worker pod: the
+  # chart mounts no container daemon, so there is no container box per job here,
+  # and boxes.enabled does not yet move sessions out of the pod.
+  # worker.runtimeClassName sets what walls the whole pod.
+  #
   # Worker execution model. Pick ONE. Tradeoffs are stated honestly: none of the
   # scale modes are turnkey -- they require infrastructure you must run yourself.
   #
@@ -585,6 +602,12 @@ persistence:
     size: 1Gi
     existingClaim: ""
 
+  # Files a Hub on a database receives from runners (receipts, event logs, app proof records, pictures) and, with them, the keys handed to it and its secrets key.
+  # Name a ReadWriteMany claim that uid 1000 can write to; every Hub mounts it. Set it when controlplane.replicas is above 1, or each Hub keeps
+  # only its own. With no claim, these files live in the pod and are lost when it is replaced. Unused without controlplane.database.existingSecret.
+  # hubFiles:
+  #   existingClaim: ""
+
   # Job-mode worker /workspace volume (the checkout and its .loki run folder).
   # Not created in deployment or serverless mode.
   checkpoints:
@@ -715,6 +738,23 @@ security:
 
   networkPolicy:
     enabled: false
+    # Where pods may ask names from, in every rule this chart writes and in each
+    # `- clusterDNS: true` entry of the egress lists below. Unset = the pods
+    # labelled k8s-app: kube-dns in kube-system (CoreDNS carries it), port 53.
+    # Name another place only when your cluster differs; `to` REPLACES the default.
+    # OpenShift:
+    #   dns:
+    #     to:
+    #       - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
+    #         podSelector: {matchLabels: {dns.operator.openshift.io/daemonset-dns: default}}
+    #     port: 5353
+    # Node-local DNS cache (every address its -localip names; keep the DNS pods):
+    #   dns:
+    #     to:
+    #       - ipBlock: {cidr: 169.254.20.10/32}
+    #       - ipBlock: {cidr: 10.96.0.10/32}   # the kube-dns Service, iptables mode
+    #       - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+    #         podSelector: {matchLabels: {k8s-app: kube-dns}}
     # Egress rules for the control plane. EMPTY = allow-all, which is the
     # default because the engine must reach a hosted provider API and a chart
     # that blocked it by default would leave every new install unable to run a
@@ -728,8 +768,8 @@ security:
     # rule has no `from`). [{podSelector: {}}] admits only pods in this
     # namespace; add a namespaceSelector entry for your ingress controller.
     ingressFrom: []
-    # Egress rules for the worker. EMPTY = deny all egress except: DNS to
-    # kube-system, the Hub (this release's Control Plane pod on its port), and
+    # Egress rules for the worker. EMPTY = deny all egress except: the
+    # cluster's DNS (dns above), the Hub (this release's Control Plane pod on its port), and
     # TCP 443 to public addresses (the model provider and the git host). A
     # NetworkPolicy matches addresses, not host names, so "443 to public
     # addresses" is as narrow as the chart can make it by itself; private
@@ -738,6 +778,9 @@ security:
     # name-based policy, and list those rules here instead. Applies only with
     # security.networkPolicy.enabled=true (off by default).
     workerEgress: []
+    # Egress rules for the webhook receiver. EMPTY = the cluster's DNS and the Hub only. Notification or comment hosts are listed here
+    # (the list replaces the default, so keep `- clusterDNS: true` and the Hub in it).
+    receiverEgress: []
 
 # ---------------------------------------------------------------------------
 # Pod Disruption Budget

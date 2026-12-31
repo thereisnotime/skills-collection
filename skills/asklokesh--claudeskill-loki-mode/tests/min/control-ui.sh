@@ -40,13 +40,23 @@
 need bun
 CP="$ROOT/packages/control-plane"
 [ -d "$CP/node_modules" ] || { echo "control-ui: run 'bun install --cwd loki-ts --frozen-lockfile' first (it installs packages/control-plane)" >&2; exit 2; }
-[ -d "$CP/ui/node_modules" ] || (cd "$CP/ui" && bun install --frozen-lockfile >/dev/null 2>&1) || { echo "control-ui: bun install failed in packages/control-plane/ui" >&2; exit 2; }
+if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ] || [ -n "${LOKI_OFFLINE_DEPENDENCIES_ROOT:-}" ]; then
+    for tool in tsc vite; do
+        [ -x "$CP/ui/node_modules/.bin/$tool" ] || { echo "control-ui: missing pinned local UI executable: $tool" >&2; exit 2; }
+    done
+    tsc=("$CP/ui/node_modules/.bin/tsc")
+    vite=("$CP/ui/node_modules/.bin/vite")
+else
+    [ -d "$CP/ui/node_modules" ] || (cd "$CP/ui" && bun install --frozen-lockfile >/dev/null 2>&1) || { echo "control-ui: bun install failed in packages/control-plane/ui" >&2; exit 2; }
+    tsc=(bunx tsc)
+    vite=(bunx vite)
+fi
 
 echo "TEST: dashboard UI logic, Start route, build"
 
 # The build comes first: the frame legs (D1, D3, D8) open it in a real browser engine.
-out="$(cd "$CP/ui" && bunx tsc --noEmit 2>&1)" && ok "the UI type-checks" || bad "UI tsc errors: $(head -3 <<< "$out" | tr '\n' ' ')"
-out="$(cd "$CP/ui" && bunx vite build --outDir "$T/dist" --emptyOutDir 2>&1)"; rc=$?
+out="$(cd "$CP/ui" && "${tsc[@]}" --noEmit 2>&1)" && ok "the UI type-checks" || bad "UI tsc errors: $(head -3 <<< "$out" | tr '\n' ' ')"
+out="$(cd "$CP/ui" && "${vite[@]}" build --outDir "$T/dist" --emptyOutDir 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ -s "$T/dist/index.html" ] && ok "the UI builds into a scratch directory" || bad "vite build failed: $(tail -3 <<< "$out" | tr '\n' ' ')"
 
 res="$(LOKI_UI_DIST="$T/dist" bun "$ROOT/tests/min/fixtures/control-ui.ts" "$ROOT" 2>&1)"
@@ -106,14 +116,28 @@ const mine = code.filter((f) => rel(f) !== "lib/touch.ts").flatMap((f) => [/navi
 const typed = code.flatMap((f) => readFileSync(f, "utf8").split("\n").filter((l) => /<TextField[^\n]*label=(?:\{`|")Type /.test(l) && !l.includes('kind="code"')).map((l) => `${rel(f)}: ${l.trim().slice(0, 60)}`));
 check("style guard: a word to type back that a phone keyboard would capitalise (kind=\"code\")", typed.length, 0, show(typed));
 check("style guard: navigator.clipboard, or a setInterval that reads, outside lib/touch.ts (copyText, useLive)", mine.length, 0, show(mine));
-// 4. the word guard: the plain words of 5.4, counted on the lines of the source that are not comments; Record and the log (TraceTimeline, and its part in Run) keep the engine's words, and the parts page is in no build
-const lines = code.filter((f) => !/(Record|TraceTimeline|Run)\.tsx$/.test(f) && !rel(f).startsWith("dev/")).flatMap((f) => readFileSync(f, "utf8").split("\n")).filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l));
+// 4. the word guard: the plain words of 5.4, counted on the lines that show them: a string, a piece of a template or JSX text. A name in code, a comment, an import path and a
+// string that is only a type are not read by a person. Record and the log (TraceTimeline, and its part in Run) keep the engine's words, and the parts page is in no build
+const ts = (await import(join(src, "..", "node_modules", "typescript"))).default;
+const shownIn = (f: string): string[] => {
+  const sf = ts.createSourceFile(f, readFileSync(f, "utf8"), ts.ScriptTarget.Latest, true, f.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS), at = new Map<number, string>();
+  const add = (pos: number, text: string): void => text.split("\n").forEach((x, i) => { const n = sf.getLineAndCharacterOfPosition(pos).line + i; at.set(n, `${at.get(n) ?? ""}\u0001${x}`); });
+  const walk = (n: any): void => {
+    if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n) || ts.isLiteralTypeNode(n)) return;
+    if (ts.isJsxText(n)) add(n.pos, n.text);
+    else if (ts.isStringLiteralLike(n) || n.kind === ts.SyntaxKind.TemplateHead || n.kind === ts.SyntaxKind.TemplateMiddle || n.kind === ts.SyntaxKind.TemplateTail) add(n.getStart(sf), n.text);
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return [...at.values()];
+};
+const lines = code.filter((f) => !/(Record|TraceTimeline|Run)\.tsx$/.test(f) && !rel(f).startsWith("dev/")).flatMap(shownIn);
 const count = (w: string): number => lines.filter((l) => l.toLowerCase().includes(w.toLowerCase())).length;
-const banned: Record<string, number> = {"Hand in work": 4, "New work": 9, "Start work": 8, "Roll back": 4, "Take it back": 3, "Take back live": 0, "stand-in": 12, "heartbeat": 4, "last heard from": 1, "runner identity": 2, "dirty tracked tree": 0, "service:hub-token": 0, "Waiting on people": 1, "preflight": 8};
+const banned: Record<string, number> = {"Hand in work": 1, "New work": 7, "Start work": 7, "Roll back": 0, "Take it back": 1, "Take back live": 0, "stand-in": 10, "heartbeat": 1, "last heard from": 0, "runner identity": 2, "dirty tracked tree": 0, "service:hub-token": 0, "Waiting on people": 0, "preflight": 6};
 const total = Object.keys(banned).reduce((a, w) => a + count(w), 0);
 for (const [w, c] of Object.entries(banned)) check(`word guard: "${w}" on a line of visible source`, count(w), c, "(say what 5.4 says; lane Z takes it to 0)");
-check("word guard: LOKI_ names on a line of a page (the variable name belongs in a set-up panel)", count("LOKI_"), 15, "");
-check("word guard: the word terminal on a line of a page", count("terminal"), 19, "");
+check("word guard: LOKI_ names on a line of a page (the variable name belongs in a set-up panel)", count("LOKI_"), 7, "");
+check("word guard: the word terminal on a line of a page", count("terminal"), 16, "");
 out.push(`INFO banned phrases on a line today: ${total}`);
 console.log(out.join("\n"));
 GUARD
@@ -208,11 +232,39 @@ case "$res" in *PASS*) ;; *) bad "reads driver printed no legs: $(head -3 <<< "$
 # ---- Control Plane tenancy (lane A4; on by default since #991): driver tests/min/fixtures/control-tenancy.ts, in-process, nothing bound or spawned ----
 echo "TEST: control plane tenancy (organisations, roles, scoped tokens)"
 mkdir -p "$T/tenancy"
-res="$(bun "$ROOT/tests/min/fixtures/control-tenancy.ts" "$ROOT" "$T/tenancy" 2>&1)"
+ingest_leg='review 3 decision: no scoped token may ingest (refused at the scope check before the body is read), write a change event, read /v1/changes or import; ingest cannot be minted; the source commands are gone'
+refusal_leg='review 2: a previously valid scoped token fails closed with the tenancy tables gone'
+owner_ingest_leg='missing tenancy: only a fresh machine-owner start can create an isolated run and Change'
+sqlite_legs=(migration-991 migration-order)
+res="$(env -u LOKI_TEST_PG bun "$ROOT/tests/min/fixtures/control-tenancy.ts" "$ROOT" "$T/tenancy" 2>&1)"
+tenancy_rc=$?
+sqlite_coverage=false
+if [ "$(grep -Fxc "PASS $refusal_leg" <<< "$res")" = 1 ] &&
+    [ "$(grep -Fxc "PASS $owner_ingest_leg" <<< "$res")" = 1 ] &&
+    [ "$(grep '^SQLITE_VERIFIED ' <<< "$res")" = "$(printf 'SQLITE_VERIFIED %s\n' "${sqlite_legs[@]}")" ]; then
+    sqlite_coverage=true
+else
+    bad "tenancy: missing or repeated SQLite coverage or scoped refusal"
+fi
+sqlite_ingest=false
+if [ "$(grep -Fxc "PASS $ingest_leg" <<< "$res")" = 1 ] && ! grep -Fq "FAIL $ingest_leg:" <<< "$res"; then
+    sqlite_ingest=true
+else
+    bad "tenancy: missing, repeated or failed SQLite scoped ingest decision"
+fi
+tenancy_summaries=0
 while IFS= read -r l; do
-    case "$l" in PASS\ *) ok "tenancy: ${l#PASS }" ;; FAIL\ *) bad "tenancy: ${l#FAIL }" ;; esac
+    case "$l" in
+        PASS\ *) ok "tenancy: ${l#PASS }" ;;
+        FAIL\ *) bad "tenancy: ${l#FAIL }" ;;
+        ENTERPRISE_TENANCY\ *) printf '%s\n' "$l"; tenancy_summaries=$((tenancy_summaries + 1)) ;;
+    esac
 done <<< "$res"
 case "$res" in *PASS*) ;; *) bad "tenancy driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+[ "$tenancy_rc" -eq 0 ] || bad "tenancy driver exited $tenancy_rc"
+if [ "${LOKI_ENTERPRISE_SIMULATION:-}" = 1 ] && [ "$tenancy_summaries" -ne 1 ]; then
+    bad "enterprise tenancy summary count was $tenancy_summaries"
+fi
 
 # `loki enterprise` writes the store through `loki control tenancy`; LOKI_TENANCY=0 turns organisations off and both refuse.
 ent() { (cd "$T" && env HOME="$T/home" LOKI_CONTROL=0 LOKI_CONTROL_DB="$T/tenancy/cli.db" "$@" </dev/null 2>&1); }
@@ -270,6 +322,10 @@ while IFS= read -r l; do
 done <<< "$res"
 case "$res" in *PASS*) ;; *) bad "people driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
 
+# Plant: drop `check` from the export|stream arm of cmd_audit; this leg fails.
+ac="$(bash "$ROOT/autonomy/loki" audit check 2>&1 </dev/null)"
+case "$ac" in *"Usage: loki audit check FILE"*) ok "loki audit check reaches the access statement check" ;; *) bad "loki audit check gave: $ac" ;; esac
+
 # ---- The audit export, its stream to a security team's system and spend caps (#850, #861, #862): driver tests/min/fixtures/control-audit.ts, in-process ----
 echo "TEST: audit export, audit streams and spend caps"
 mkdir -p "$T/audit"
@@ -311,15 +367,76 @@ while IFS= read -r l; do
 done <<< "$res"
 case "$res" in *PASS*) ;; *) bad "hub driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
 
+echo "TEST: what a change reaches on the work page"
+mkdir -p "$T/reach"
+res="$(env HOME="$T/reach" bun "$ROOT/tests/min/fixtures/hub-reach.ts" 2>&1)"; rc=$?
+while IFS= read -r l; do
+    case "$l" in ok\ *) ok "reach: ${l#ok }" ;; bad\ *) bad "reach: ${l#bad }" ;; esac
+done <<< "$res"
+[ "$rc" = 0 ] || bad "reach driver exit $rc: $(head -3 <<< "$res" | tr '\n' ' ')"
+
+# ---- The Hub's own health (server/hub_health.ts): driver tests/min/fixtures/hub-health.ts, in-process ----
+echo "TEST: control plane reports its own health"
+mkdir -p "$T/hub-health/home"
+res="$(env HOME="$T/hub-health/home" bun "$ROOT/tests/min/fixtures/hub-health.ts" "$ROOT" "$T/hub-health" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "hub health: ${l#PASS }" ;; FAIL\ *) bad "hub health: ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "hub health driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
+# ---- The incident card's steps: driver tests/min/fixtures/hub-incident-card.ts, static markup, nothing bound or spawned ----
+mkdir -p "$T/incident-card"
+res="$(env HOME="$T/incident-card" bun "$ROOT/tests/min/fixtures/hub-incident-card.ts" "$ROOT" 2>&1)" && ok "hub: the incident card draws the server's steps as one list" || bad "hub: incident card steps: $(head -3 <<< "$res" | tr '\n' ' ')"
+
+# ---- Challenged readings and runbook proposals on the goal page: driver tests/min/fixtures/hub-goal-challenges.ts, static markup ----
+mkdir -p "$T/goal-challenges"
+res="$(env HOME="$T/goal-challenges" bun "$ROOT/tests/min/fixtures/hub-goal-challenges.ts" "$ROOT" 2>&1)" && ok "hub: the goal page draws challenges and runbook proposals, and a refused call offers no form" || bad "hub: goal challenges: $(head -3 <<< "$res" | tr '\n' ' ')"
+
+# ---- What was watched after a deploy, on the Deploys screen: driver tests/min/fixtures/hub-live-numbers.ts, in-process ----
+mkdir -p "$T/live-numbers/home" "$T/live-numbers/work"
+res="$(env HOME="$T/live-numbers/home" bun "$ROOT/tests/min/fixtures/hub-live-numbers.ts" "$ROOT" "$T/live-numbers/work" 2>&1)" || bad "hub live numbers driver exited $?"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "live numbers: ${l#PASS }" ;; FAIL\ *) bad "live numbers: ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "hub live numbers driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
+# ---- Journey links, customer effect, timelines and tries on the Hub's screens: driver tests/min/fixtures/hub-results-screens.ts, a real store ----
+mkdir -p "$T/results-screens/home"
+res="$(env HOME="$T/results-screens/home" bun "$ROOT/tests/min/fixtures/hub-results-screens.ts" "$ROOT" "$T/results-screens" 2>&1)"; rs_rc=$?
+[ "$rs_rc" = 0 ] || bad "results screens driver exited $rs_rc"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "results screens: ${l#PASS }" ;; FAIL\ *) bad "results screens: ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "results screens driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
 # ---- Hub decisions on a finished run (lane DECISIONS): driver tests/min/fixtures/control-decisions.ts, in-process, gh and push script stubbed ----
 echo "TEST: control plane decisions (fair / not fair per holding item, mark ready)"
 mkdir -p "$T/decisions/home"
 # its own throwaway HOME: the B3 ready leg writes a machine record (~/.loki/repos) that no other block should see
-res="$(env HOME="$T/decisions/home" bun "$ROOT/tests/min/fixtures/control-decisions.ts" "$ROOT" "$T/decisions" 2>&1)"
+decision_rc=0
+res="$(env HOME="$T/decisions/home" bun "$ROOT/tests/min/fixtures/control-decisions.ts" "$ROOT" "$T/decisions" 2>&1)" || decision_rc=$?
 while IFS= read -r l; do
     case "$l" in PASS\ *) ok "decisions: ${l#PASS }" ;; FAIL\ *) bad "decisions: ${l#FAIL }" ;; esac
 done <<< "$res"
 case "$res" in *PASS*) ;; *) bad "decisions driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
+[ "$decision_rc" = 0 ] || bad "decisions driver exited $decision_rc"
+if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ]; then
+    decision_fails="$(grep -c '^FAIL ' <<< "$res" || true)"
+    stale_refused=false
+    unpinned_refused=false
+    fresh_accepted=false
+    interrupted=false
+    [ "$(grep -Fxc 'PASS a new receipt makes the old decisions stale: all_fair false, ready refused again' <<< "$res" || true)" = 1 ] && stale_refused=true
+    [ "$(grep -Fxc 'PASS the replacement receipt refuses both unpinned decision types' <<< "$res" || true)" = 1 ] && unpinned_refused=true
+    [ "$(grep -Fxc 'PASS a fresh pinned dispute has its own resolution and a delayed duplicate cannot change it' <<< "$res" || true)" = 1 ] && fresh_accepted=true
+    [ "$decision_rc" -lt 128 ] || interrupted=true
+    printf 'ENTERPRISE_CONTROL_DECISIONS {"rc":%s,"fail_count":%s,"interrupted":%s,"stale_refused":%s,"unpinned_refused":%s,"fresh_accepted":%s}\n' \
+        "$decision_rc" "$decision_fails" "$interrupted" "$stale_refused" "$unpinned_refused" "$fresh_accepted"
+    [ "$decision_rc" = 0 ] && [ "$decision_fails" = 0 ] && [ "$stale_refused" = true ] &&
+        [ "$unpinned_refused" = true ] && [ "$fresh_accepted" = true ] ||
+        bad "decisions driver did not complete the replacement receipt checks"
+fi
 
 # ---- Control Plane work queue (lane B1, LOKI_QUEUE=control): driver tests/min/fixtures/control-queue.ts, in-process, stub runner ----
 echo "TEST: control plane work queue (store, routes, loki queue with a Control Plane)"
@@ -331,6 +448,69 @@ done <<< "$res"
 case "$res" in *PASS*) ;; *) bad "queue driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
 fails="$(grep -c '^FAIL ' <<< "$res")"
 { [ "$fails" = 0 ] && [ "$qrc" = 0 ]; } || { [ "$fails" != 0 ] && [ "$qrc" != 0 ]; } && ok "queue driver exit code agrees with its legs (rc $qrc, $fails failed)" || bad "queue driver exited $qrc with $fails failed legs"
+# A worker asked to leave finishes its item: driver tests/min/fixtures/worker-leaving.ts, in-process, stub runner.
+mkdir -p "$T/leaving"
+lres="$(bun "$ROOT/tests/min/fixtures/worker-leaving.ts" "$ROOT" "$T/leaving" 2>&1)"; lrc=$?
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "queue leaving: ${l#PASS }" ;; FAIL\ *) bad "queue leaving: ${l#FAIL }" ;; esac
+done <<< "$lres"
+[ "$lrc" = 0 ] && grep -q '^PASS ' <<< "$lres" || bad "queue leaving driver exited $lrc: $(tail -3 <<< "$lres" | tr '\n' ' ')"
+if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ]; then
+    goal_queue_fails="$fails"
+    goal_restart=false
+    goal_settled=false
+    paired_worker=false
+    paired_owner=false
+    paired_closure=false
+    paired_observation=false
+    if [ "$qrc" = 0 ] && [ "$goal_queue_fails" = 0 ]; then
+        [ "$(grep -Fxc 'PASS Local read-only receiver preview retains a signed miss, owner repair and fresh recovery without another dispatch' <<< "$res" || true)" = 1 ] && paired_observation=true
+        [ "$(grep -Fxc 'PASS Local read-only receiver worker reopens the committed output after a lost finish reply' <<< "$res" || true)" = 1 ] && paired_worker=true
+        [ "$(grep -Fxc 'PASS Local read-only receiver owner settles the original held output once after a lost reply' <<< "$res" || true)" = 1 ] && paired_owner=true
+        [ "$(grep -Fxc 'PASS Local read-only receiver releases expired planning only with untouched original checkouts' <<< "$res" || true)" = 1 ] && paired_closure=true
+    fi
+    if [ "$paired_observation" = true ] &&
+        [ "$(grep -Ec '^PAIRED_REHEARSAL \{' <<< "$res" || true)" = 1 ] &&
+        [ "$(grep -c '^PAIRED_REHEARSAL ' <<< "$res" || true)" = 1 ]; then
+        sed -n 's/^PAIRED_REHEARSAL {/ENTERPRISE_PAIRED_REHEARSAL {"rc":0,"fail_count":0,"interrupted":false,/p' <<< "$res"
+    else
+        bad "expected one retained primary and read-only receiver observation receipt"
+    fi
+    if [ "$qrc" = 0 ] && [ "$goal_queue_fails" = 0 ] &&
+        [ "$(grep -Fxc 'PASS Local single writer requires an independent signed dependency report through rehearsal and recovery' <<< "$res" || true)" = 1 ] &&
+        [ "$(grep -Ec '^DEPENDENCY_REHEARSAL \{' <<< "$res" || true)" = 1 ] &&
+        [ "$(grep -c '^DEPENDENCY_REHEARSAL ' <<< "$res" || true)" = 1 ]; then
+        sed -n 's/^DEPENDENCY_REHEARSAL {/ENTERPRISE_DEPENDENCY_REHEARSAL {"rc":0,"fail_count":0,"interrupted":false,/p' <<< "$res"
+    else
+        bad "expected one retained single-writer and independent dependency receipt"
+    fi
+    if [ "$qrc" = 0 ] && [ "$goal_queue_fails" = 0 ] &&
+        [ "$(grep -Fxc 'PASS Terminal scoped writer output binds a local two-service preview and staging rehearsal' <<< "$res" || true)" = 1 ] &&
+        [ "$(grep -c '^WRITER_REHEARSAL ' <<< "$res" || true)" = 1 ]; then
+        # Only the parent knows how the driver terminated. Bind its result
+        # to the same marker as the evidence, as with the other controls.
+        sed -n "s/^WRITER_REHEARSAL {/ENTERPRISE_WRITER_REHEARSAL {\"rc\":$qrc,\"fail_count\":$goal_queue_fails,\"interrupted\":false,/p" <<< "$res"
+    else
+        bad "expected one complete delegated two-writer rehearsal receipt"
+    fi
+    if [ "$qrc" = 0 ] && [ "$goal_queue_fails" = 0 ] &&
+        [ "$(grep -Fxc 'PASS Local goal CLI reopens a committed result after a lost finish reply and Hub restart' <<< "$res" || true)" = 1 ] &&
+        [ "$(grep -Ec '^SINGLE_REHEARSAL \{' <<< "$res" || true)" = 1 ] &&
+        [ "$(grep -c '^SINGLE_REHEARSAL ' <<< "$res" || true)" = 1 ]; then
+        sed 's/^SINGLE_REHEARSAL {/ENTERPRISE_SINGLE_REHEARSAL {"rc":0,"fail_count":0,"interrupted":false,/' <<< "$res" |
+            grep '^ENTERPRISE_SINGLE_REHEARSAL ' || bad "could not retain the single-repository rehearsal receipt"
+    else
+        bad "expected one complete single-repository rehearsal receipt"
+    fi
+    if [ "$qrc" = 0 ] && [ "$goal_queue_fails" = 0 ] &&
+        [ "$(grep -Fxc 'PASS Local goal CLI reopens a committed result after a lost finish reply and Hub restart' <<< "$res" || true)" = 1 ]; then
+        goal_restart=true
+    fi
+    if [ "$qrc" = 0 ] && [ "$goal_queue_fails" = 0 ] &&
+        [ "$(grep -Fxc 'PASS Local goal owner settles held output once after cancellation and reopens the lost reply' <<< "$res" || true)" = 1 ]; then
+        goal_settled=true
+    fi
+fi
 
 # Two real servers on one SQLite file and six real worker processes (`loki queue work` with a stub runner), two per repository, one per server.
 # No item may be held twice and the caps (3 at once, 2 per repository) may never be passed, read back from the store's own actions rows in order.
@@ -357,7 +537,6 @@ else
         done
     done
     i=0; while [ $i -lt 150 ] && [ "$(ls "$QD"/ran-*.ready 2>/dev/null | wc -l | tr -d ' ')" != 6 ]; do sleep 0.1; i=$((i + 1)); done
-    sleep 0.3 # every worker has started its loop before the first item exists
     for r in r1 r2 r3; do
         for i in $(seq 1 20); do curl -s -o /dev/null -X POST -H "authorization: Bearer $QTOK" -H 'content-type: application/json' --data "{\"kind\":\"start\",\"ref\":\"acme/$r#$i\",\"repo\":\"acme/$r\"}" "$QA/v1/queue/items"; done
     done
@@ -427,42 +606,165 @@ PY
 echo "  store race: $hv"
 case "$hv" in OK\ *) ok "four processes on one store, cap 1: 400 items leased once each, never two at once" ;; *) bad "store race: $hv" ;; esac
 
+# ---- A learned fact's owner and dates (knowledge-fact-terms.ts), on SQLite here and on Postgres below.
+_fact_terms() { # label, temp dir, command prefix
+    local label="$1" dir="$2" res rc l; shift 2
+    mkdir -p "$dir/home"
+    res="$("$@" HOME="$dir/home" LOKI_CONTROL=0 bun ${FT_PRELOAD:+--preload "$FT_PRELOAD"} "$ROOT/tests/min/fixtures/knowledge-fact-terms.ts" "$ROOT" "$dir" 2>&1)"; rc=$?
+    while IFS= read -r l; do
+        case "$l" in PASS\ *) ok "$label: ${l#PASS }" ;; FAIL\ *) bad "$label: ${l#FAIL }" ;; SKIP\ *) echo "  SKIP: $label: ${l#SKIP }" ;; esac
+    done <<< "$res"
+    { [ "$rc" = 0 ] && grep -q '^PASS ' <<< "$res"; } || bad "$label: incomplete driver (exit $rc): $(head -3 <<< "$res" | tr '\n' ' ')"
+}
+_fact_terms "fact terms" "$T/fact-terms" env -u LOKI_TEST_PG
+
 # ---- The store on Postgres (#1000): control-store.ts, then the drivers above again with every store a Postgres database (fixtures/on-postgres.ts). A server
 # of this suite's own under $T on a free port, stopped by its PID. Skipped by name when this machine has no initdb.
 echo "TEST: the Hub's store on Postgres (two servers on one database, and the route drivers again)"
-PGBIN=""; for d in /opt/homebrew/opt/postgresql@*/bin /usr/local/opt/postgresql@*/bin /usr/lib/postgresql/*/bin; do [ -x "$d/pg_ctl" ] && [ -x "$d/initdb" ] && PGBIN="$d"; done
+move_store() { # $1 temp dir, $2 Postgres server or ""
+    local res rc l
+    res="$(env -u LOKI_TEST_PG bun "$ROOT/tests/min/fixtures/hub-move-store.ts" "$ROOT" "$1" "$2" 2>&1)"; rc=$?
+    while IFS= read -r l; do
+        case "$l" in PASS\ *) ok "hub move: ${l#PASS }" ;; FAIL\ *) bad "hub move: ${l#FAIL }" ;; esac
+    done <<< "$res"
+    { [ "$rc" = 0 ] && grep -q '^PASS ' <<< "$res"; } || bad "hub move: incomplete driver (exit $rc): $(head -3 <<< "$res" | tr '\n' ' ')"
+}
+PGBIN="$(_min_postgres_bin)" || PGBIN=""
 if [ -z "$PGBIN" ]; then
     echo "  SKIP: postgres (no pg_ctl and initdb on this machine)"
+    move_store "$T/file-move" ""
+    # the store driver's legs that need no server still run
+    res="$(env -u LOKI_TEST_PG bun "$ROOT/tests/min/fixtures/control-store.ts" "$ROOT" "$T/file-store" "" 2>&1)"; file_rc=$?
+    while IFS= read -r l; do
+        case "$l" in PASS\ *) ok "store file: ${l#PASS }" ;; FAIL\ *) bad "store file: ${l#FAIL }" ;; esac
+    done <<< "$res"
+    { [ "$file_rc" = 0 ] && grep -q '^PASS ' <<< "$res"; } || bad "store file: incomplete driver (exit $file_rc): $(head -3 <<< "$res" | tr '\n' ' ')"
 else
     PGPORT_="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-    "$PGBIN/initdb" -D "$T/pgdata" -A trust -U loki --locale=C -E UTF8 >"$T/pg-init.log" 2>&1
-    "$PGBIN/pg_ctl" -D "$T/pgdata" -l "$T/pg.log" -o "-p $PGPORT_ -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off -c max_connections=200" -w start >/dev/null 2>&1 </dev/null
+    if [ -z "$PGPORT_" ] ||
+        ! "$PGBIN/initdb" -D "$T/pgdata" -A trust -U loki --locale=C -E UTF8 >"$T/pg-init.log" 2>&1 ||
+        ! "$PGBIN/pg_ctl" -D "$T/pgdata" -l "$T/pg.log" -o "-p $PGPORT_ -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off -c max_connections=200" -w start >/dev/null 2>&1 </dev/null; then
+        bad "postgres: could not start the suite-owned database"
+        exit 1
+    fi
     trap '"$PGBIN/pg_ctl" -D "$T/pgdata" -m immediate stop >/dev/null 2>&1; _min_cleanup' EXIT
     PGU="postgres://loki@127.0.0.1:$PGPORT_"; mkdir -p "$T/pg"
-    # Legs about the SQLite file itself: its catalogue, its query plan, its older schemas, its tables dropped by hand, a second process that opens the file.
-    PG_FILE_ONLY='review 3 decision: no scoped token may ingest|#991 upgrade|fail open \(review 2, item 2\)|migration order with lane A1|R4 rule 2|tenancy_status|loki control status says tenancy'
-    bun "$ROOT/tests/min/fixtures/control-store.ts" "$ROOT" "$T/pg/store" "$PGU" >"$T/pg/store.log" 2>&1 & pgpids=("$!")
+    move_store "$T/pg/move" "$PGU"
+    # Re-run store coverage under the same offline environment. Enterprise
+    # handoff writers ran on the primary path and own exclusive destinations.
+    pg_fixture_env=(env -u LOKI_ENTERPRISE_PORTFOLIO_DIR -u LOKI_ENTERPRISE_WRITER_EVIDENCE -u LOKI_ENTERPRISE_PAIRED_EVIDENCE -u LOKI_ENTERPRISE_DEPENDENCY_EVIDENCE
+        LOKI_ENTERPRISE_SIMULATION=0 LOKI_TEST_PG="$PGU")
+    "${pg_fixture_env[@]}" bun "$ROOT/tests/min/fixtures/control-store.ts" "$ROOT" "$T/pg/store" "$PGU" >"$T/pg/store.log" 2>&1 & pgpids=("$!")
     for fx in tenancy people audit decisions runners queue; do
         mkdir -p "$T/pg/$fx/home"
-        HOME="$T/pg/$fx/home" LOKI_CONTROL=0 LOKI_TEST_PG="$PGU" bun --preload "$ROOT/tests/min/fixtures/on-postgres.ts" "$ROOT/tests/min/fixtures/control-$fx.ts" "$ROOT" "$T/pg/$fx" >"$T/pg/$fx.log" 2>&1 & pgpids+=("$!")
+        "${pg_fixture_env[@]}" HOME="$T/pg/$fx/home" LOKI_CONTROL=0 bun --preload "$ROOT/tests/min/fixtures/on-postgres.ts" "$ROOT/tests/min/fixtures/control-$fx.ts" "$ROOT" "$T/pg/$fx" >"$T/pg/$fx.log" 2>&1 & pgpids+=("$!")
     done
-    for p in "${pgpids[@]}"; do wait "$p"; done
+    pg_rc=()
+    for p in "${pgpids[@]}"; do
+        if wait "$p"; then pg_rc+=(0); else pg_rc+=("$?"); fi
+    done
+    mkdir -p "$T/pg/results-screens/home"
+    res="$("${pg_fixture_env[@]}" HOME="$T/pg/results-screens/home" bun --preload "$ROOT/tests/min/fixtures/on-postgres.ts" "$ROOT/tests/min/fixtures/hub-results-screens.ts" "$ROOT" "$T/pg/results-screens" 2>&1)" || bad "postgres, results screens: driver exited $?"
+    while IFS= read -r l; do
+        case "$l" in PASS\ *) ok "postgres, results screens: ${l#PASS }" ;; FAIL\ *) bad "postgres, results screens: ${l#FAIL }" ;; esac
+    done <<< "$res"
+    case "$res" in *PASS*) ;; *) bad "postgres, results screens driver printed no legs" ;; esac
+    FT_PRELOAD="$ROOT/tests/min/fixtures/on-postgres.ts" _fact_terms "postgres, fact terms" "$T/pg/fact-terms" "${pg_fixture_env[@]}"
+    pg_index=0 pg_ok=true pg_omissions=() pg_fail_count=0 pg_interrupted=false pg_children=0 pg_ingest=false pg_refusal=false pg_owner_ingest=false
     for fx in store tenancy people audit decisions runners queue; do
         while IFS= read -r l; do
-            case "$l" in PASS\ *) ok "postgres, $fx: ${l#PASS }" ;; FAIL\ *) grep -qE "$PG_FILE_ONLY" <<< "$l" || bad "postgres, $fx: ${l#FAIL }" ;; esac
+            case "$l" in
+                PASS\ *) ok "postgres, $fx: ${l#PASS }" ;;
+                FAIL\ *)
+                    bad "postgres, $fx: ${l#FAIL }"
+                    pg_fail_count=$((pg_fail_count + 1))
+                    pg_ok=false ;;
+            esac
         done < "$T/pg/$fx.log"
-        grep -q '^PASS' "$T/pg/$fx.log" || bad "postgres, $fx: the driver printed no legs: $(head -c 400 "$T/pg/$fx.log" | tr '\n' ' ')"
+        got="${pg_rc[$pg_index]}"
+        pg_index=$((pg_index + 1))
+        if [ "$got" -ge 128 ]; then pg_interrupted=true; fi
+        if [ "$fx" = tenancy ]; then
+            # Pair each declared omission with a completed primary-store check.
+            if [ "$(grep '^PG_SQLITE_ONLY ' "$T/pg/$fx.log")" = "$(printf 'PG_SQLITE_ONLY %s\n' "${sqlite_legs[@]}")" ]; then
+                for omission in "${sqlite_legs[@]}"; do
+                    pg_omissions+=("\"$omission\"")
+                    printf 'NOTE  postgres, tenancy: SQLite-only assertion omitted (%s)\n' "$omission"
+                done
+            else
+                bad "postgres, tenancy: unexpected SQLite-only coverage"
+                pg_ok=false
+            fi
+            if [ "$(grep -Fxc "PASS $refusal_leg" "$T/pg/$fx.log")" = 1 ] && [ "$sqlite_coverage" = true ]; then
+                pg_refusal=true
+            else
+                bad "tenancy: incomplete scoped refusal or SQLite coverage"
+                pg_ok=false
+            fi
+            if [ "$(grep -Fxc "PASS $owner_ingest_leg" "$T/pg/$fx.log")" = 1 ] && [ "$sqlite_coverage" = true ]; then
+                pg_owner_ingest=true
+            else
+                bad "tenancy: missing or repeated owner-only start proof"
+                pg_ok=false
+            fi
+            if [ "$(grep -Fxc "PASS $ingest_leg" "$T/pg/$fx.log")" = 1 ] && ! grep -Fq "FAIL $ingest_leg:" "$T/pg/$fx.log"; then
+                pg_ingest=true
+            else
+                bad "postgres, tenancy: missing, repeated or failed scoped ingest decision"
+                pg_ok=false
+            fi
+        fi
+        if [ "$(grep -Fxc 'PG_FIXTURE_COMPLETE' "$T/pg/$fx.log")" != 1 ] ||
+            ! grep -q '^PASS ' "$T/pg/$fx.log" || [ "$got" != 0 ]; then
+            bad "postgres, $fx: incomplete driver or unexpected exit $got"
+            pg_ok=false
+        else
+            pg_children=$((pg_children + 1))
+        fi
     done
     # The stop fixture has its own ok/bad protocol and opens two handles to the same store.
     mkdir -p "$T/pg/stop/home"
-    if HOME="$T/pg/stop/home" LOKI_CONTROL=0 LOKI_TEST_PG="$PGU" bun --preload "$ROOT/tests/min/fixtures/on-postgres.ts" "$ROOT/tests/min/fixtures/runtime-stop.ts" "$ROOT" >"$T/pg/stop.log" 2>&1 &&
-       grep -q '^ok a queue transfer during gate shutdown' "$T/pg/stop.log" && ! grep -q '^bad ' "$T/pg/stop.log"; then
+    "${pg_fixture_env[@]}" HOME="$T/pg/stop/home" LOKI_CONTROL=0 bun --preload "$ROOT/tests/min/fixtures/on-postgres.ts" "$ROOT/tests/min/fixtures/runtime-stop.ts" "$ROOT" >"$T/pg/stop.log" 2>&1
+    got=$?
+    if [ "$got" -ge 128 ]; then pg_interrupted=true; fi
+    stop_fails="$(grep -c '^bad ' "$T/pg/stop.log")"
+    pg_fail_count=$((pg_fail_count + stop_fails))
+    if [ "$got" = 0 ] && [ "$stop_fails" = 0 ] &&
+       grep -q '^ok a queue transfer during gate shutdown' "$T/pg/stop.log" &&
+       [ "$(grep -Fxc PG_FIXTURE_COMPLETE "$T/pg/stop.log")" = 1 ]; then
         ok "postgres, runtime-stop"
+        pg_children=$((pg_children + 1))
     else
         bad "postgres, runtime-stop: $(tail -5 "$T/pg/stop.log" | tr '\n' ' ')"
+        pg_ok=false
     fi
-    "$PGBIN/pg_ctl" -D "$T/pgdata" -m immediate stop >/dev/null 2>&1
-    trap _min_cleanup EXIT
+    # The Needs you cards of unsure tool calls (tool-needs.ts), on the same server.
+    mkdir -p "$T/pg/tool-needs/home"
+    res="$("${pg_fixture_env[@]}" HOME="$T/pg/tool-needs/home" bun --preload "$ROOT/tests/min/fixtures/on-postgres.ts" "$ROOT/tests/min/fixtures/tool-needs.ts" "$ROOT" "$T/pg/tool-needs" 2>&1)"; got=$?
+    while IFS= read -r l; do
+        case "$l" in PASS\ *) ok "postgres, tool needs: ${l#PASS }" ;; FAIL\ *) bad "postgres, tool needs: ${l#FAIL }"; pg_fail_count=$((pg_fail_count + 1)); pg_ok=false ;; esac
+    done <<< "$res"
+    { [ "$got" = 0 ] && grep -q '^PASS ' <<< "$res"; } || { bad "postgres, tool-needs: incomplete driver (exit $got): $(head -3 <<< "$res" | tr '\n' ' ')"; pg_ok=false; }
+    # The level of a repository, lease credentials and the start revision, on the same server.
+    mkdir -p "$T/pg/repo-level/home"
+    res="$("${pg_fixture_env[@]}" HOME="$T/pg/repo-level/home" LOKI_CONTROL=0 bun --preload "$ROOT/tests/min/fixtures/on-postgres.ts" "$ROOT/tests/min/fixtures/repo-level.ts" "$ROOT" "$T/pg/repo-level" 2>&1)"; got=$?
+    while IFS= read -r l; do
+        case "$l" in PASS\ *) ok "postgres, repo-level: ${l#PASS }" ;; FAIL\ *) bad "postgres, repo-level: ${l#FAIL }"; pg_fail_count=$((pg_fail_count + 1)); pg_ok=false ;; esac
+    done <<< "$res"
+    { [ "$got" = 0 ] && grep -q '^PASS ' <<< "$res"; } || { bad "postgres, repo-level: incomplete driver (exit $got): $(head -3 <<< "$res" | tr '\n' ' ')"; pg_ok=false; }
+    if "$PGBIN/pg_ctl" -D "$T/pgdata" -m immediate stop >/dev/null 2>&1; then
+        trap _min_cleanup EXIT
+    else
+        bad "postgres: could not stop the suite-owned database"
+        pg_ok=false
+    fi
+    if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ]; then
+        pg_status=1
+        if [ "$pg_ok" = true ] && [ "$sqlite_ingest" = true ] && [ "$tenancy_rc" = 0 ]; then pg_status=0; fi
+        omissions="$(IFS=,; printf '%s' "${pg_omissions[*]-}")"
+        printf 'ENTERPRISE_HUB_POSTGRES {"rc":%s,"fail_count":%s,"interrupted":%s,"complete":%s,"children":%s,"scoped_ingest_sqlite":%s,"scoped_ingest_postgres":%s,"missing_tenancy_scoped_refusal":%s,"missing_tenancy_owner_start":%s,"sqlite_only_omissions":[%s]}\n' \
+            "$pg_status" "$pg_fail_count" "$pg_interrupted" "$pg_ok" "$pg_children" "$sqlite_ingest" "$pg_ingest" "$pg_refusal" "$pg_owner_ingest" "$omissions"
+    fi
 fi
 
 # ---- B2 campaigns across processes: one real server, the real `loki queue campaign` CLI and real worker processes (stub runner) ----
@@ -566,6 +868,14 @@ while IFS= read -r l; do
 done <<< "$res"
 case "$res" in *PASS*) ;; *) bad "contract driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
 
+echo "TEST: the agreement in the contract preview"
+mkdir -p "$T/contract-agreement"
+res="$(bun "$ROOT/tests/min/fixtures/contract-agreement.ts" "$ROOT" "$T/contract-agreement" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "agreement: ${l#PASS }" ;; FAIL\ *) bad "agreement: ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "agreement driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
 # ---- Hub steering (lane STEER, routes/steer.ts registerSteer): driver tests/min/fixtures/control-steer.ts, in-process, nothing bound ----
 # The live stub-run leg (a direction reaches a real engine run and is acknowledged) is in tests/min/engine10-e2e-stub.sh, block HUB-STEER.
 # Planted defects (run 2026-12-09, each applied to routes/steer.ts alone through this suite, then the file restored byte for byte; red legs):
@@ -598,11 +908,20 @@ case "$res" in *PASS*) ;; *) bad "runners driver printed no legs: $(head -3 <<< 
 # give" runs a subset. Planted defects: listed in the fixture header, each turned its leg red.
 echo "TEST: the always-on runner (restart, hand-over, stop, chat and tracker)"
 mkdir -p "$T/runner" "$T/home-runner"
-res="$(LOKI_CONTROL=0 HOME="$T/home-runner" bun "$ROOT/tests/min/fixtures/control-runner.ts" "$ROOT" "$T/runner" 2>&1)"
+runner_rc=0
+res="$(LOKI_CONTROL=0 HOME="$T/home-runner" bun "$ROOT/tests/min/fixtures/control-runner.ts" "$ROOT" "$T/runner" 2>&1)" || runner_rc=$?
 while IFS= read -r l; do
     case "$l" in PASS\ *) ok "runner: ${l#PASS }" ;; FAIL\ *) bad "runner: ${l#FAIL }" ;; "    "*) printf '%s\n' "$l" ;; esac
 done <<< "$res"
 [ "$(grep -c '^PASS ' <<< "$res")" -eq "$(wc -w <<< "${RUNNER_LEGS:-trust proof seen restart survivor answered away give stop chat}" | tr -d ' ')" ] || bad "runner: not every leg passed or ran: $(grep -v '^PASS\|^    ' <<< "$res" | tail -3 | tr '\n' ' ')"
+if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ]; then
+    paired_cli=false
+    paired_runner_fails="$(grep -c '^FAIL ' <<< "$res" || true)"
+    if [ "$runner_rc" = 0 ] && [ "$paired_runner_fails" = 0 ] &&
+        [ "$(grep -Ec '^PASS proof \([0-9]+ s\)$' <<< "$res" || true)" = 1 ]; then
+        paired_cli=true
+    fi
+fi
 
 
 # ---- What a person says from chat or the terminal (approve a deploy, stop one goal): driver tests/min/fixtures/say.ts, a stand-in Hub and chat ----
@@ -612,6 +931,36 @@ while IFS= read -r l; do
     case "$l" in PASS\ *) ok "say: ${l#PASS }" ;; FAIL\ *) bad "say: ${l#FAIL }" ;; esac
 done <<< "$res"
 case "$res" in *PASS*) ;; *) bad "say driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
+# The first task of a person who joins a Hub that already has work (GET /v1/me `started`, and Home): driver tests/min/fixtures/hub-first-task.ts.
+mkdir -p "$T/first-task" "$T/home-first-task"
+first_rc=0
+res="$(HOME="$T/home-first-task" bun "$ROOT/tests/min/fixtures/hub-first-task.ts" "$ROOT" "$T/first-task" 2>&1)" || first_rc=$?
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "first task: ${l#PASS }" ;; FAIL\ *) bad "first task: ${l#FAIL }" ;; esac
+done <<< "$res"
+[ "$first_rc" = 0 ] || bad "hub-first-task exited $first_rc: $(tail -3 <<< "$res" | tr '\n' ' ')"
+
+# Plan review: who the change reaches, and the buttons for approaches and edge cases: driver tests/min/fixtures/hub-plan-reach.ts.
+mkdir -p "$T/home-plan-reach"
+reach_rc=0
+res="$(HOME="$T/home-plan-reach" bun --no-env-file "$ROOT/tests/min/fixtures/hub-plan-reach.ts" "$ROOT" 2>&1)" || reach_rc=$?
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "plan reach: ${l#PASS }" ;; FAIL\ *) bad "plan reach: ${l#FAIL }" ;; esac
+done <<< "$res"
+[ "$reach_rc" = 0 ] || bad "hub-plan-reach exited $reach_rc: $(tail -3 <<< "$res" | tr '\n' ' ')"
+
+# A run that is over with a stage that never ended: that step is not done and its time does not grow. A step the run went past stays done.
+CUT="$(ROOT="$ROOT" bun --no-env-file --config=/dev/null -e '
+const d = await import(process.env.ROOT + "/packages/control-plane/ui/src/lib/detail.ts");
+const s = (stage, status, end) => ({ stage, started_at: "2026-12-10T00:00:00Z", ended_at: end, status, reason: null });
+const done = (stage) => s(stage, "completed", "2026-12-10T00:00:05Z");
+const say = (a) => d.foldStages(a, false, null, null, Date.parse("2026-12-13T00:00:00Z")).map((g) => g.status + ":" + g.seconds).join(",");
+console.log([say([done("verify"), s("review", "started", null)]), say([done("plan"), s("wall", "started", null), done("implement")])].join("|"));
+' 2>&1)"
+[ "$CUT" = 'waiting:null,waiting:null,waiting:null,waiting:5,waiting:null|waiting:null,done:5,done:5,waiting:null,waiting:null' ] \
+    && ok "a stage cut off in a finished run is not done and its time does not grow" \
+    || bad "cut stage gave: $CUT"
 
 # RELEASE B: the Hub shows what a run without its own acceptance list promised before the build (runs.ts promiseView, from the plan stage event, else the
 # judge event of a cut plan stage: intake-promise before Release A, understand after it), apart from acceptance; and a skipped stage on the strip says why (detail.ts skippedSay, the plan's reason
@@ -640,6 +989,13 @@ if signal_help="$(LOKI_CONTROL=1 bash "$ROOT/autonomy/loki" control signals --he
 else
     bad "signals help failed"
 fi
+# signals-cli-steps.ts: list prints the steps of each incident; source-add replaces a source only with --yes.
+res="$(bun "$ROOT/tests/min/fixtures/signals-cli-steps.ts" "$ROOT" 2>&1)"
+if [ "$(grep -c '^PASS: ' <<<"$res")" = 13 ] && ! grep -q '^FAIL' <<<"$res"; then
+    ok "signals list prints each incident's steps and source-add keeps a named source"
+else
+    bad "signals list steps: $res"
+fi
 if audit_help="$(LOKI_CONTROL=1 bash "$ROOT/autonomy/loki" audit export --help)" && grep -q -- '--outbound' <<<"$audit_help"; then
     ok "audit export help includes outbound reporting"
 else
@@ -647,17 +1003,94 @@ else
 fi
 
 # control-verify-routes.ts: GET /v1/verify-pr/checks and /setup (stubbed gh). control-checks.ts: the Pull request checks page. control-setup.ts: the Loki verify setup card and the network card. control-pages.ts: the pages of 13.x, from the public proof page to moves. control-montrics.ts: the Montrics numbers, their rows, the drift check and the trace.
-for spec in "verify-routes:control-verify-routes:$T/verify-routes" "checks:control-checks:" "setup:control-setup:" "programs-routes:control-programs-routes:$T/programs-routes" "goals:control-goals:" "pages:control-pages:$T/pages" "scale:control-scale:$T/scale" "montrics:control-montrics:$T/montrics"; do
+goal_roster_rc=127
+goal_roster_fails=0
+goal_roster=false
+paired_goals_rc=127
+paired_goals_fails=0
+paired_operator=false
+paired_requester=false
+paired_owner_ui=false
+# Three parts side by side; each driver has its own HOME and folder. Results are read back in the order below.
+hub_leg() { # hub_leg <fixture>
+    local tag="${1#control-}" dir=""
+    [ -f "$ROOT/tests/min/fixtures/$1.ts" ] || return 0
+    mkdir -p "$T/home-$tag"
+    case "$tag" in checks | setup | goals) ;; *) dir="$T/$tag"; mkdir -p "$dir" ;; esac
+    LOKI_CONTROL=0 HOME="$T/home-$tag" bun "$ROOT/tests/min/fixtures/$1.ts" "$ROOT" ${dir:+"$dir"}
+}
+_min_parts hub_leg "control-verify-routes control-checks control-setup" "control-programs-routes control-goals" \
+    "control-pages control-scale control-montrics drift-screens"
+for spec in "verify-routes:control-verify-routes:$T/verify-routes" "checks:control-checks:" "setup:control-setup:" "programs-routes:control-programs-routes:$T/programs-routes" "goals:control-goals:" "pages:control-pages:$T/pages" "scale:control-scale:$T/scale" "montrics:control-montrics:$T/montrics" "drift-screens:drift-screens:"; do
     tag="${spec%%:*}"; rest="${spec#*:}"; fx="${rest%%:*}"; dir="${rest#*:}"
     echo "TEST: Hub $tag fixture ($fx.ts)"
     if [ ! -f "$ROOT/tests/min/fixtures/$fx.ts" ]; then echo "SKIP: tests/min/fixtures/$fx.ts does not exist yet (its lane has not landed)"; continue; fi
-    mkdir -p "$T/home-$tag"; [ -n "$dir" ] && mkdir -p "$dir"
-    res="$(LOKI_CONTROL=0 HOME="$T/home-$tag" bun "$ROOT/tests/min/fixtures/$fx.ts" "$ROOT" ${dir:+"$dir"} 2>&1)"
+    _min_part_out "$fx"
+    res="$part_out" fixture_rc="$part_rc"
+    [ "$fixture_rc" = 0 ] || bad "$tag driver exited $fixture_rc"
     while IFS= read -r l; do
         case "$l" in PASS\ *) ok "$tag: ${l#PASS }" ;; FAIL\ *) bad "$tag: ${l#FAIL }" ;; esac
     done <<< "$res"
     case "$res" in *PASS*) ;; *) bad "$tag driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+    # montrics-row-link.ts: an opened row of the Montrics rows dialog, in a browser. Beside control-montrics.ts.
+    if [ "$fx" = control-montrics ]; then
+        mkdir -p "$T/home-row-link" "$T/row-link"
+        row_link="$(LOKI_CONTROL=0 HOME="$T/home-row-link" bun "$ROOT/tests/min/fixtures/montrics-row-link.ts" "$ROOT" "$T/row-link" 2>&1)" || bad "montrics row link driver exited $?"
+        while IFS= read -r l; do
+            case "$l" in PASS\ *) ok "montrics row link: ${l#PASS }" ;; FAIL\ *) bad "montrics row link: ${l#FAIL }" ;; SKIP\ *) echo "$l" ;; esac
+        done <<< "$row_link"
+        case "$row_link" in *PASS*|SKIP\ *) ;; *) bad "montrics row link driver printed no legs: $(head -3 <<< "$row_link" | tr '\n' ' ')" ;; esac
+    fi
+    if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ] && [ "$fx" = control-programs-routes ]; then
+        goal_roster_rc="$fixture_rc"
+        goal_roster_fails="$(grep -c '^FAIL ' <<< "$res" || true)"
+        if [ "$goal_roster_rc" = 0 ] && [ "$goal_roster_fails" = 0 ] &&
+            [ "$(grep -Fxc 'PASS P10c machine owner reviews the exact workspace commits and cannot approve an outdated roster' <<< "$res" || true)" = 1 ]; then
+            goal_roster=true
+        fi
+    fi
+    if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ] && [ "$fx" = control-goals ]; then
+        paired_goals_rc="$fixture_rc"
+        paired_goals_fails="$(grep -c '^FAIL ' <<< "$res" || true)"
+        if [ "$paired_goals_rc" = 0 ] && [ "$paired_goals_fails" = 0 ]; then
+            [ "$(grep -Fxc 'PASS G8paired-observation signed paired rehearsal evidence keeps the receiver and original receipt pinned' <<< "$res" || true)" = 1 ] &&
+            [ "$(grep -Fxc 'PASS G18paired-observation direct Learning reopens only the current paired recovery' <<< "$res" || true)" = 1 ] &&
+            [ "$(grep -Fxc 'PASS G8paired only the approved primary can rehearse beside the original read-only receiver' <<< "$res" || true)" = 1 ] &&
+            [ "$(grep -Fxc 'PASS G18paired the owner sees a receiver hold and rejects a stale peer digest before fetching a new plan' <<< "$res" || true)" = 1 ] && paired_owner_ui=true
+            [ "$(grep -Fxc 'PASS G17b3 assigned read-only peer requires explicit review and the exact current intake' <<< "$res" || true)" = 1 ] && paired_operator=true
+            [ "$(grep -Fxc 'PASS G18peer requester reopens only the exact read-only receiver and clears disputed evidence' <<< "$res" || true)" = 1 ] && paired_requester=true
+        fi
+    fi
 done
+if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ]; then
+    goal_rc="$qrc"
+    [ "$goal_rc" != 0 ] || goal_rc="$goal_roster_rc"
+    goal_fails=$((goal_queue_fails + goal_roster_fails))
+    goal_interrupted=false
+    [ "$qrc" -lt 128 ] && [ "$goal_roster_rc" -lt 128 ] || goal_interrupted=true
+    printf 'ENTERPRISE_GOAL_PATH {"rc":%s,"fail_count":%s,"interrupted":%s,"restart_committed":%s,"roster_reviewed":%s,"held_output_reconciled":%s}\n' \
+        "$goal_rc" "$goal_fails" "$goal_interrupted" "$goal_restart" "$goal_roster" "$goal_settled"
+    [ "$goal_rc" = 0 ] && [ "$goal_fails" = 0 ] && [ "$goal_interrupted" = false ] &&
+        [ "$goal_restart" = true ] && [ "$goal_roster" = true ] && [ "$goal_settled" = true ] ||
+        bad "goal restart, settlement and workspace roster fixtures did not complete their required cases"
+    paired_rc="$qrc"
+    [ "$paired_rc" != 0 ] || paired_rc="$runner_rc"
+    [ "$paired_rc" != 0 ] || paired_rc="$paired_goals_rc"
+    paired_fails=$((goal_queue_fails + paired_runner_fails + paired_goals_fails))
+    paired_interrupted=false
+    [ "$qrc" -lt 128 ] && [ "$runner_rc" -lt 128 ] && [ "$paired_goals_rc" -lt 128 ] || paired_interrupted=true
+    paired_complete=false
+    if [ "$paired_rc" = 0 ] && [ "$paired_fails" = 0 ] && [ "$paired_interrupted" = false ] &&
+        [ "$paired_worker" = true ] && [ "$paired_owner" = true ] && [ "$paired_closure" = true ] &&
+        [ "$paired_observation" = true ] && [ "$paired_owner_ui" = true ] &&
+        [ "$paired_cli" = true ] && [ "$paired_operator" = true ] && [ "$paired_requester" = true ]; then
+        paired_complete=true
+    fi
+    printf 'ENTERPRISE_PAIRED_GOAL_PATH {"rc":%s,"fail_count":%s,"interrupted":%s,"complete":%s,"worker_reopened":%s,"owner_settled":%s,"planning_closed":%s,"cli_replay_guards":%s,"operator_review":%s,"requester_scope":%s,"primary_review":%s,"signed_recovery":%s}\n' \
+        "$paired_rc" "$paired_fails" "$paired_interrupted" "$paired_complete" "$paired_worker" "$paired_owner" "$paired_closure" \
+        "$paired_cli" "$paired_operator" "$paired_requester" "$paired_owner_ui" "$paired_observation"
+    [ "$paired_complete" = true ] || bad "ordinary paired operator review, owner decisions and worker readback did not complete"
+fi
 
 # Release 13.11.0: the Connections routes (list, test, remove, put back, test notice) against a throwaway home; its page is drawn by frame leg D9b of control-ui.ts and the axe leg D8.
 TEST_NAME="Hub connections routes (control-connections.ts)"; echo "TEST: $TEST_NAME"
@@ -672,19 +1105,48 @@ fi
 
 # Release 13.12.0: one line per new fixture, each against a throwaway home (changes to look at and open your app, recurring jobs in the Hub, the engine under them, answer once),
 # then the Hub parts for looking after an app, an update of a pull request, what a run costs and who steps in (control-after.ts), who may learn, allow, merge and put live (learning-hub.ts),
-# the read-only look before a yes (control-looks.ts), what people wrote on a waiting pull request (control-needs.ts), the cases made from taken back changes (review-eval.ts),
+# the read-only look before a yes (control-looks.ts), what people wrote on a waiting pull request (control-needs.ts), the cases made from taken back changes (review-eval.ts), each bug fix traced to its change and checks (review-misses.ts),
 # and the book of a repository: its plan, its write and its reading (control-book.ts), and how a chapter is written from excerpts (book-write.ts).
-for spec in "look-and-app:look-and-app" "lines-hub:lines-hub" "lines:lines" "answer-once:answer-once" "control-after:control-after" "learning-hub:learning-hub" "looks:control-looks" "wrote:control-needs" "review-eval:review-eval" "book:control-book" "book-write:book-write"; do
+# store-results.ts: the store tables of migration 0067, compare-fixes and the decision figures.
+tag_leg() { # tag_leg <tag>:<fixture>, written tag=fixture because the name is also a file name
+    local tag="${1%%=*}" fx="${1#*=}"
+    [ -f "$ROOT/tests/min/fixtures/$fx.ts" ] || return 0
+    mkdir -p "$T/$tag/home"
+    env HOME="$T/$tag/home" bun "$ROOT/tests/min/fixtures/$fx.ts" "$ROOT" "$T/$tag"
+}
+_min_parts tag_leg "look-and-app=look-and-app lines-hub=lines-hub lines=lines answer-once=answer-once" \
+    "control-after=control-after learning-hub=learning-hub looks=control-looks" \
+    "wrote=control-needs review-eval=review-eval review-misses=review-misses book=control-book book-write=book-write stop-effects=stop-effects repo-level=repo-level" \
+    "results=store-results"
+for spec in "look-and-app:look-and-app" "lines-hub:lines-hub" "lines:lines" "answer-once:answer-once" "control-after:control-after" "learning-hub:learning-hub" "looks:control-looks" "wrote:control-needs" "review-eval:review-eval" "review-misses:review-misses" "book:control-book" "book-write:book-write" "results:store-results" "stop-effects:stop-effects" "repo-level:repo-level"; do
     tag="${spec%%:*}"; fx="${spec#*:}"
     echo "TEST: Hub $tag fixture ($fx.ts)"
     if [ ! -f "$ROOT/tests/min/fixtures/$fx.ts" ]; then echo "SKIP: tests/min/fixtures/$fx.ts does not exist yet (its lane has not landed)"; continue; fi
-    mkdir -p "$T/$tag/home"
-    res="$(env HOME="$T/$tag/home" bun "$ROOT/tests/min/fixtures/$fx.ts" "$ROOT" "$T/$tag" 2>&1)"
+    _min_part_out "$tag=$fx"
+    res="$part_out" fixture_rc="$part_rc"
+    [ "$fixture_rc" = 0 ] || bad "$fx exited $fixture_rc"
+    if [ "$fx" = control-needs ]; then
+        _min_enterprise_gate QUEUE_ADVICE "$fixture_rc" "$res" \
+            "retired_revision|PASS merge queue observations route to one owner and retire replaced group revisions without an override"
+    fi
     while IFS= read -r l; do
         case "$l" in PASS\ *) ok "$tag: ${l#PASS }" ;; FAIL\ *) bad "$tag: ${l#FAIL }" ;; esac
     done <<< "$res"
     case "$res" in *PASS*) ;; *) bad "$tag driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
 done
+
+echo "TEST: Hub misses fixture (hub-misses.ts)"
+res="$(bun --no-env-file "$ROOT/tests/min/fixtures/hub-misses.ts" 2>&1)" || bad "hub-misses failed: $(tail -3 <<< "$res" | tr '\n' ' ')"
+while IFS= read -r l; do case "$l" in ok\ *) ok "misses: ${l#ok }" ;; bad\ *) bad "misses: ${l#bad }" ;; esac; done <<< "$res"
+
+echo "TEST: Hub receipt key fixture (hub-receipt-key.ts)"
+res="$(bun --no-env-file "$ROOT/tests/min/fixtures/hub-receipt-key.ts" 2>&1)" || bad "hub-receipt-key failed: $(tail -3 <<< "$res" | tr '\n' ' ')"
+while IFS= read -r l; do case "$l" in ok\ *) ok "receipt key: ${l#ok }" ;; bad\ *) bad "receipt key: ${l#bad }" ;; esac; done <<< "$res"
+
+echo "TEST: Hub upgrade copy (hub-upgrade-copy.ts)"
+mkdir -p "$T/upgrade-copy"
+res="$(HOME="$T/upgrade-copy" bun --no-env-file "$ROOT/tests/min/fixtures/hub-upgrade-copy.ts" 2>&1)" || bad "hub-upgrade-copy: $(tail -3 <<< "$res" | tr '\n' ' ')"
+while IFS= read -r l; do case "$l" in PASS\ *) ok "${l#PASS }";; FAIL\ *) bad "${l#FAIL }";; esac; done <<< "$res"
 
 # Hub fix release, the cards of Needs you and the frame: a card draws the steps the server sent as a numbered list above its buttons, the seen action like any
 # other, the app's name and folder, a second chip for an edited or unsigned record beside the unchanged label; the frame draws no Start pill when the viewer may
@@ -744,7 +1206,7 @@ const a = draw(seal(full)), none = draw(seal(undefined)), older = draw([]);
 const nored = draw(seal({ asked: { read: false, why: "the change was read in parts", say: "x" } }));
 console.log([
   storyOf(seal(undefined) as never) === null && storyOf(seal({ rounds: 5, findings: "x", asked: [] }) as never) === null,
-  a.includes("work went back to the builder 2 times (1 after review") && !a.includes("It was built in one round") && !a.includes("The list below") && both.includes("work went back to the builder 2 times (1 after review") && both.includes("The list below shows the one time it went back to repair a failed check"),
+  a.includes("work went back to the builder 2 times (1 after review") && !a.includes("It was built in one round") && !a.includes("build round was recorded") && !a.includes("The list below") && both.includes("work went back to the builder 2 times (1 after review") && both.includes("The list below shows the one time it went back to repair a failed check"),
   /Each round[\s\S]*After review[\s\S]*closed not measured[\s\S]*Undone/.test(a),
   /Findings that hold this change[\s\S]*The total ignores tax\.[\s\S]*href="https:\/\/github\.com\/o\/r\/pull\/7\/files"[\s\S]*src\/cart\.ts:12[\s\S]*names no place/.test(a),
   /Is this what was asked[\s\S]*A reader holds 1 thing/.test(a) && a.includes("could not tell about line 2"),
@@ -783,5 +1245,27 @@ fi
 
 # The shipper's loop: a Hub down then up, no re-read with nothing new, and an append made after the read.
 if fx="$(HOME="$T/home" LOKI_CONTROL=0 bun --no-env-file "$ROOT/tests/min/fixtures/control-ship.ts" "$T/ship" 2>&1)"; then ok "shipper: an unchanged log is not read again and no line is lost"; else bad "shipper: $fx"; fi
+
+# Company tools in the Hub: guard cases of the browser sign-in (tool-connect.ts) and of the note written to a linked item (tool-items.ts).
+echo "TEST: company tools sign-in and linked items"
+mkdir -p "$T/tool-connect/home" "$T/tool-items/home"
+res="$(HOME="$T/tool-connect/home" bun "$ROOT/tests/min/fixtures/tool-connect.ts" "$T/tool-connect" 2>&1)" || bad "tool-connect failed: $(tail -3 <<< "$res" | tr '\n' ' ')"
+while IFS= read -r l; do case "$l" in PASS\ *) ok "tool sign-in: ${l#PASS }" ;; FAIL\ *) bad "tool sign-in: ${l#FAIL }" ;; esac; done <<< "$res"
+res="$(HOME="$T/tool-items/home" bun "$ROOT/tests/min/fixtures/tool-items.ts" 2>&1)" || bad "tool-items failed: $(tail -3 <<< "$res" | tr '\n' ' ')"
+while IFS= read -r l; do case "$l" in ok\ *) ok "tool items: ${l#ok }" ;; bad\ *) bad "tool items: ${l#bad }" ;; esac; done <<< "$res"
+# What a run page says of an unsure tool call, and the status-tool choice (hub-tool-decide.ts).
+mkdir -p "$T/tool-decide/home"
+res="$(HOME="$T/tool-decide/home" bun "$ROOT/tests/min/fixtures/hub-tool-decide.ts" 2>&1)" || bad "tool-decide failed: $(tail -3 <<< "$res" | tr '\n' ' ')"
+while IFS= read -r l; do case "$l" in ok\ *) ok "tool decide: ${l#ok }" ;; bad\ *) bad "tool decide: ${l#bad }" ;; esac; done <<< "$res"
+# An unsure tool call in Needs you (tool-needs.ts), on the file store; the Postgres run is with the other drivers above.
+mkdir -p "$T/tool-needs/home"
+res="$(HOME="$T/tool-needs/home" bun "$ROOT/tests/min/fixtures/tool-needs.ts" "$ROOT" "$T/tool-needs" 2>&1)" || bad "tool-needs failed: $(tail -3 <<< "$res" | tr '\n' ' ')"
+while IFS= read -r l; do case "$l" in PASS\ *) ok "tool needs: ${l#PASS }" ;; FAIL\ *) bad "tool needs: ${l#FAIL }" ;; esac; done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "tool-needs driver printed no legs" ;; esac
+
+# ---- The system map screens: driver tests/min/fixtures/hub-system-map.ts, static markup and a throwaway store, nothing bound ----
+echo "TEST: the system map screens"
+mkdir -p "$T/system-map"
+res="$(env HOME="$T/system-map" TMPDIR="$T/system-map" bun "$ROOT/tests/min/fixtures/hub-system-map.ts" "$ROOT" 2>&1)" && ok "hub: the system map screens show each status and no hidden repository" || bad "hub: system map screens: $(head -3 <<< "$res" | tr '\n' ' ')"
 
 finish

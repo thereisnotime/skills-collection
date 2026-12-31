@@ -14,8 +14,15 @@
 // ready acts only on the commit the receipt sealed: the pull request head must be the receipt's head_sha, or this run's own Wall child of it (the
 // commit seal publishes after it computes head_sha, checked by the engine's own wallChild rule against the receipt's wall.files). A later push by
 // anyone else emits no receipt.sealed, so without this check the decisions would stay current and be applied to code the receipt never covered.
+// Challenges of a goal's outcome readings (same access as the goal's page: this machine, its owner):
+//   GET  /v1/goals/:id/challenges             the readings that can be challenged, each challenge with its state, and the proposals from misses
+//   POST /v1/goals/:id/challenges             { record, sha256, reason, resolver }: that reading is disputed until resolver settles it
+//   POST /v1/goals/:id/challenges/:n/resolve  { resolution: "upheld" | "rejected" | "withdrawn", reason }
+//   POST /v1/goals/:id/runbook-proposals/:miss/decide  { decision: "accept" | "decline", note? } (runbook_proposals.ts)
+// A challenge never alters a reading, its verdict or anything that reads them: it is a separate row beside it (actions table).
 // Storage: tables run_decisions and run_ready (migration 0015, declared in schema.ts too), read and written through the raw SQLite handle.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,22 +30,25 @@ import type { Database } from "bun:sqlite";
 import type { Context } from "hono";
 import { DISPLAY_READY, displayLabel } from "../../../../../loki-ts/src/engine10/hold_labels.ts";
 import { DEFAULT_PUSH_SH, runPrReady, runReceiptStatus } from "../../../../../loki-ts/src/engine10/stages/pr.ts";
+import { verifyReceipt } from "../../../../../loki-ts/src/engine10/verify_cmd.ts";
+import { signedLine } from "../../../../../loki-ts/src/engine10/pr_body.ts";
 import { headCovered, sealedHeadOf, type SealedHead } from "../../../../../loki-ts/src/util/sealed_head.ts";
 import { eventsRelPath, githubRepoFromUrl, readOriginUrl } from "../../../../../loki-ts/src/util/engine_origin.ts";
 import { findRun, keptRun, withMirrorLock } from "../../../../../loki-ts/src/util/repo_record.ts";
 import { safeGit } from "../../../../../loki-ts/src/util/safe_git.ts";
 import { policyGate, type PolicyGate } from "../../../../../loki-ts/src/util/run_outputs.ts";
+import { repeatedName } from "../../../../../loki-ts/src/util/receipt_signer.ts";
 import { stopOrderOf } from "../../../../../loki-ts/src/util/run_control.ts";
 import { actorLabel, currentActor } from "../actor.ts";
-import { audit } from "../audit.ts";
+import { audit, recordAction } from "../audit.ts";
 import type { Db } from "../../db/migrate.ts";
 import { isLoopbackHost, runInOrg } from "../auth.ts";
 import { defaultGh, managedWorktree, notLocalSentence, runBaseOf, runFileOf, runFolderOf, type GhRunner } from "../repos.ts";
-import { readRunJson } from "../diffstat.ts";
+import { readRunJson, runJsonState } from "../diffstat.ts";
 import { mergedNoOpen, noNewStart, resultLines } from "../result_lines.ts";
 import { stoppedFor } from "../stopper.ts";
 import { commandFailed } from "../error_words.ts";
-import { changeAt } from "../../../../../loki-ts/src/integrations/host_names.ts";
+import { changeAt, hostOf } from "../../../../../loki-ts/src/integrations/host_names.ts";
 import { otherHostFor } from "../../../../../loki-ts/src/integrations/other_hosts.ts";
 import { holdingItems, loadEvents, runDetail, type HoldingItem, displayFactsFor } from "../runs.ts";
 import { PUBLISH_ARGV, runCollect } from "../spawn.ts";
@@ -46,11 +56,34 @@ import type { RouteCtx } from "./index.ts";
 import { sameOrigin } from "./session_control.ts";
 import { runHold } from "./stations.ts";
 import { pieceFor } from "./work.ts";
+import { askStatus, goalCheckouts, goalOutcomeView, statusReader, type Answer } from "./programs.ts";
+import { decideProposal, missOf, noteMiss, proposalsOf } from "../runbook_proposals.ts";
 
 export { headCovered, sealedHeadOf };
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SHA256 = /^[0-9a-f]{64}$/, SHA1 = /^[0-9a-f]{40}$/;
 const PR_URL = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100})\/pull\/([1-9][0-9]{0,9})$/;
+const PUBLISH_OPERATION = "run.publish_operation";
+const PUBLISH_HELD = { error: "Publication is unconfirmed. Reopen the original sealed attempt on the Hub machine as its owner to check for the retained pull request.", code: "publish_outcome_unknown" };
+type PublishPin = { receipt: string; repo: string; head: string; branch: string; base: string; base_ref: string };
+type HostPull = { html_url?: unknown; number?: unknown; id?: unknown; created_at?: unknown; body?: unknown;
+  head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown } };
+  base?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown } } };
+
+/** A positive observation of this exact change. Empty, unreadable and moved
+ * host responses all leave publication held. */
+export function observedPublication(p: HostPull | null, pin: PublishPin, candidate: { url: string; number: string; run: string; reservedAt: string; recordedAt: string }): number | null {
+  const reservedAt = Date.parse(candidate.reservedAt);
+  const recordedAt = Date.parse(candidate.recordedAt);
+  const project = (value: unknown) => typeof value === "string" && value.toLowerCase() === pin.repo;
+  return p?.html_url === candidate.url && String(p.number) === candidate.number &&
+    typeof p.id === "number" && Number.isSafeInteger(p.id) && p.id > 0 &&
+    p.base?.ref === pin.base_ref && p.base.sha === pin.base && project(p.base.repo?.full_name) &&
+    p.head?.ref === pin.branch && p.head.sha === pin.head && project(p.head.repo?.full_name) &&
+    typeof p.created_at === "string" && Date.parse(p.created_at) >= reservedAt && Date.parse(p.created_at) <= recordedAt &&
+    typeof p.body === "string" && p.body.split(/\r?\n/).filter(line => line === signedLine(candidate.run, pin.receipt, true)).length === 1
+    ? p.id : null;
+}
 const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/;
 export const MAX_BODY = 8_000, MAX_ITEM = 300, MAX_NOTE = 1_000;
 export const DECISIONS = ["fair", "not_fair"] as const;
@@ -97,6 +130,8 @@ export interface DecisionDeps {
   /** The loki binary the publish route runs (default ctx.startBin, else "loki" on PATH). */
   bin?: string;
   now?: () => Date;
+  /** Reads a goal folder's status for the challenge routes (default: askStatus with ctx.startBin). */
+  goalStatus?: (dir: string) => Promise<Answer>;
   /** The publish route's runner: argv in the run's checkout, exit code and output back. Absent: runCollect (spawn.ts), which runs the real binary. */
   publish?: (argv: string[], cwd: string) => Promise<{ exit: number | null; stdout: string; stderr: string }>;
 }
@@ -108,19 +143,9 @@ export function prUrlIn(text: string): string | null {
   const last = all.length ? all[all.length - 1]! : null;
   return last && PR_URL.test(last) ? last : null;
 }
-/** Why the pull request was not opened, and what to do, in one plain sentence: by the class the push step gave its failure, never its own words. */
-export function publishFailedSay(printed: string, exit: number | null): string {
-  const cls = /\[class: ([a-z-]+)\]/.exec(printed)?.[1], not = "so the pull request was not opened";
-  if (exit === null) return `Loki did not finish, ${not}. Try again in a few minutes.`;
-  if (cls === "auth") return `The code host did not accept the sign-in of the computer that runs this Hub, ${not}. Sign in there, then press again.`;
-  if (cls === "network" || cls === "rate-limit") return `The code host did not answer, ${not}. Try again in a few minutes.`;
-  if (cls === "policy") return `A rule of the repository or its code host refused the change, ${not}. Ask the person who keeps that rule.`;
-  return "The pull request was not opened, and the work is still on its branch. Read what the command said, then press again.";
-}
 
 /** Caller text cleaned: control characters (newlines too) become one space, trimmed, capped. */
 export const clean = (s: string, max: number): string => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
-export type { HoldingItem };
 type RunView = { sealSeq?: number; resealed: boolean; source: string; run: string; label: string | null; receipt: string | null; ended: boolean; prUrl: string | null; prDraft: boolean | null; originRepo: string | null; items: HoldingItem[] };
 
 /** The run as this server records it: its display label, its CURRENT receipt sha (the last receipt.sealed), its pull request, and the items that
@@ -262,6 +287,41 @@ function keptSealedHead(db: Db, source: string, run: string, receiptSha: string)
   } catch { return { error: "the run's receipt.json cannot be read" }; } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
+export const RESOLUTIONS = ["upheld", "rejected", "withdrawn"] as const;
+export type Resolution = (typeof RESOLUTIONS)[number];
+const CHALLENGE = "goal.challenge", RESOLVED = "goal.challenge_resolved", DETAIL_MAX = 1_900; // the actions writer clips at 2,000
+/** One reading a person can dispute: the current window, the window that opened the miss, or the first window after a replacement. */
+export interface ReadingRef { record: string; sha256: string; which: "current" | "miss" | "first_after_replacement" }
+export function readingsOf(view: Record<string, unknown> | null): ReadingRef[] {
+  const obj = (v: unknown) => (v && typeof v === "object" ? v as Record<string, unknown> : null);
+  const m = obj(view?.measurement), incident = obj(m?.incident), first = obj(obj(view?.replacement)?.first_window);
+  const out: ReadingRef[] = [];
+  const add = (record: unknown, sha: unknown, which: ReadingRef["which"]) => {
+    if (typeof record === "string" && typeof sha === "string" && !out.some(r => r.record === record && r.sha256 === sha)) out.push({ record, sha256: sha, which });
+  };
+  add(m?.record, m?.sha256, "current");
+  add(incident?.miss, incident?.miss_sha256, "miss");
+  add(first?.record, first?.sha256, "first_after_replacement");
+  return out;
+}
+
+export interface Challenge {
+  id: number; record: string; sha256: string; reason: string; by: string; at: string; resolver: string;
+  state: "open" | Resolution; resolved_by: string | null; resolved_at: string | null; resolution_reason: string | null;
+}
+export function challengesOf(sql: Database, target: string): Challenge[] {
+  const read = (kind: string) => sql.query("select id, ts, result, detail from actions where kind = ? and target = ? order by id")
+    .all(kind, target) as { id: number; ts: string; result: string; detail: string | null }[];
+  const parse = (d: string | null): Record<string, string> => { try { return JSON.parse(d ?? "") as Record<string, string>; } catch { return {}; } };
+  const resolved = read(RESOLVED);
+  return read(CHALLENGE).map((r) => {
+    const c = parse(r.detail), done = resolved.find(x => x.result === String(r.id)), said = done ? parse(done.detail) : null;
+    const state = !done ? "open" as const : (RESOLUTIONS as readonly string[]).includes(said?.resolution ?? "") ? said!.resolution as Resolution : "open" as const;
+    return { id: Number(r.id), record: c.record ?? "", sha256: c.sha256 ?? "", reason: c.reason ?? "not known", by: c.by ?? "not known", at: r.ts, resolver: c.resolver ?? "not known",
+      state, resolved_by: said?.by ?? null, resolved_at: done?.ts ?? null, resolution_reason: said?.reason ?? null };
+  });
+}
+
 export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void {
   const { app, act, db } = ctx;
   const sql: Database = ctx.sqlite ?? (db as unknown as { $client: Database }).$client;
@@ -292,6 +352,101 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
     if (text.length > MAX_BODY) return c.json({ error: "body too large", code: "body_too_large" }, 413);
     try { const b = JSON.parse(text || "{}") as unknown; return b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : c.json({ error: "body must be a JSON object", code: "invalid_body" }, 400); } catch { return c.json({ error: "invalid JSON", code: "invalid_json" }, 400); }
   };
+
+  const publishOrg = (source: string, run: string): string | null =>
+    (sql.query("select coalesce(org_id, (select id from orgs where owner = 1)) as org from runs where source_id = ? and run_id = ?")
+      .get(source, run) as { org: string | null } | null)?.org ?? null;
+  const publishAction = (target: string) => sql.query("select id, ts, actor, org_id, result, detail from actions where kind = ? and target = ? order by id desc limit 1")
+    .get(PUBLISH_OPERATION, target) as { id: number; ts: string; actor: string; org_id: string | null; result: string; detail: string | null } | null;
+  const publicationPin = (v: RunView, checkout: string): PublishPin | null => {
+    const origin = readOriginUrl(checkout), repo = githubRepoFromUrl(origin)?.toLowerCase();
+    if (!v.receipt || !repo || hostOf(origin ?? "") !== "github.com" || repo !== v.originRepo?.toLowerCase()) return null;
+    const sealed = sealedHeadOf(checkout, v.run, v.receipt);
+    if ("error" in sealed || !sealed.target) return null;
+    const baseRef = sealed.target.branch.replace(/^(?:refs\/remotes\/origin\/|refs\/heads\/|origin\/)/, "");
+    if (!BRANCH.test(baseRef) || baseRef.includes("..")) return null;
+    return { receipt: v.receipt, repo, head: sealed.head, branch: `loki/${v.run}`, base: sealed.target.sha, base_ref: baseRef };
+  };
+  const reconciliationOwner = (c: Context) =>
+    ctx.peerIsLoopback(c) && isLoopbackHost(c.req.header("host")) && sameOrigin(c) && currentActor()?.kind === "owner";
+  const reconciliationCandidate = (v: RunView) => {
+    const target = `${v.source}/${v.run}`, action = publishAction(target);
+    if (busy.has(`publish:${target}`) || !v.ended || v.prUrl || action?.result !== "reserved" || action.actor !== actorLabel() ||
+        action.org_id !== publishOrg(v.source, v.run)) return null;
+    const checkout = runFolderOf(db, v.source, v.run), pin = checkout && publicationPin(v, checkout);
+    if (!checkout || !pin || action.detail !== JSON.stringify(pin)) return null;
+    const dir = join(checkout, ".loki", "runs", v.run), marker = readRunJson(dir, "published-pr.json");
+    const url = marker?.["url"], recordedAt = marker?.["at"];
+    const pr = typeof url === "string" ? PR_URL.exec(url) : null;
+    if (!pr || pr[1]?.toLowerCase() !== pin.repo || marker?.["run_id"] !== v.run || marker["existing"] !== false ||
+        typeof recordedAt !== "string" || !(Date.parse(recordedAt) >= Date.parse(action.ts) && Date.parse(recordedAt) <= Date.now())) return null;
+    return { action, checkout, dir, pin, url: pr[0], number: pr[2]!, recordedAt, marker };
+  };
+  const publishState = (v: RunView) => {
+    const target = `${v.source}/${v.run}`, org = publishOrg(v.source, v.run);
+    const last = publishAction(target);
+    const pin = { source_id: v.source, run_id: v.run, receipt_sha256: v.receipt };
+    if (!last) return { ...pin, state: "ready" as const };
+    if (last.org_id === org && last.result === "published" && v.receipt && last.detail) {
+      try {
+        const proof = JSON.parse(last.detail) as { receipt: string; url: string };
+        if (proof.receipt === v.receipt && typeof proof.url === "string") return { ...pin, state: "published" as const, pr_url: proof.url };
+      } catch { /* an unreadable completion cannot settle the operation */ }
+    }
+    return { ...pin, state: "unconfirmed" as const };
+  };
+  app.get("/v1/runs/:source/:run/publish", (c) => sql.transaction(() => {
+    c.header("Cache-Control", "no-store");
+    const k = ids(c);
+    if (!k) return c.json({ error: "invalid run id", code: "invalid_run_id" }, 400);
+    const denied = scopedRefusal(c, k.source, k.run, "runs:read");
+    if (denied) return denied;
+    const v = runView(db, k.source, k.run);
+    if (!v) return c.json({ error: "run not found", code: "run_not_found" }, 404);
+    const state = publishState(v);
+    const candidate = state.state === "unconfirmed" && reconciliationOwner(c) ? reconciliationCandidate(v) : null;
+    return c.json({ ...state, ...(candidate ? { can_reconcile: true } : {}) });
+  })());
+  // An explicit reconciliation can record an existing effect. It cannot dispatch
+  // publication or interpret an absent change as evidence of no effect.
+  act.post("/v1/runs/:source/:run/publish/reconcile", async (c) => {
+    c.header("Cache-Control", "no-store");
+    if (!ctx.local(c) || !reconciliationOwner(c))
+      return c.json({ error: "Open this Hub on its machine as the owner.", code: "publish_reconcile_denied" }, 403);
+    const k = ids(c), body = await readBody(c);
+    if (body instanceof Response) return body;
+    if (!k || Object.keys(body).length !== 1 || typeof body.receipt_sha256 !== "string" || !SHA256.test(body.receipt_sha256))
+      return c.json({ error: "Choose the exact sealed attempt to reconcile.", code: "publish_receipt_changed" }, 400);
+    const target = `${k.source}/${k.run}`;
+    const held = () => c.json(PUBLISH_HELD, 409);
+    try {
+      const before = sql.transaction(() => {
+        const v = runView(db, k.source, k.run);
+        return v && v.receipt === body.receipt_sha256 ? reconciliationCandidate(v) : null;
+      })();
+      if (!before) return held();
+      const { action, dir, pin, url, number, recordedAt } = before;
+      const receiptFile = join(dir, "receipt.json");
+      const signed = async () => {
+        const result = await verifyReceipt(receiptFile);
+        return result.verdict === "VERIFIED" && !result.inFlight && result.receiptSha256 === pin.receipt;
+      };
+      if (!await signed()) return held();
+      const r = await (deps.gh ?? defaultGh)(["api", "--hostname", "github.com", "--method", "GET", `repos/${pin.repo}/pulls/${number}`]);
+      if (r.code !== 0 || r.stdout.length > 1_000_000 || repeatedName(r.stdout) !== null) return held();
+      const providerId = observedPublication(JSON.parse(r.stdout) as HostPull | null, pin, { url, number, run: k.run, reservedAt: action.ts, recordedAt });
+      if (!providerId || !await signed()) return held();
+      const confirmed = sql.transaction(() => {
+        const v = runView(db, k.source, k.run);
+        const current = v && reconciliationOwner(c) ? reconciliationCandidate(v) : null;
+        if (!v || !current || JSON.stringify(current) !== JSON.stringify(before)) return null;
+        recordAction(sql, { kind: PUBLISH_OPERATION, target, org: action.org_id, result: "published",
+          detail: JSON.stringify({ ...pin, url, provider_id: providerId, reconciled: true }) });
+        return publishState(v);
+      }).immediate();
+      return confirmed ? c.json(confirmed) : held();
+    } catch { return held(); }
+  });
 
   app.get("/v1/runs/:source/:run/decisions", (c) => sql.transaction(() => {
     const k = ids(c);
@@ -367,9 +522,106 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
     }).immediate();
   });
 
+  // Challenges. A goal's readings come from its own folder on this machine, never from the caller.
+  const goals = statusReader(deps.goalStatus ?? ((dir) => askStatus(ctx.startBin ?? "loki", dir)));
+  /** The goal page's own access: this machine, this Hub's origin, the owner. */
+  const goalRefusal = (c: Context): Response | null => {
+    if (!ctx.peerIsLoopback(c)) return c.json({ error: "Goals are read from the folders on the machine that serves the Hub, so open the Hub there.", code: "loopback_only" }, 403);
+    if (!sameOrigin(c)) return c.json({ error: "origin not allowed", code: "origin_not_allowed" }, 403);
+    const a = currentActor();
+    return a && a.kind !== "owner" ? c.json({ error: "Only the owner of this machine may open a goal here.", code: "owner_only" }, 403) : null;
+  };
+  /** Where the goal is kept, and the key its rows are kept under. The folder is part of the key: two checkouts can hold the same goal text. */
+  const goalHome = (c: Context): { id: string; dir: string; target: string } | Response => {
+    const id = c.req.param("id") ?? "", repo = c.req.query("repo");
+    const hits = /^[0-9a-f]{16}$/.test(id) ? goalCheckouts(db, ctx.repoDir).filter(x => (!repo || x.name === repo || x.own === repo) && existsSync(join(x.dir, ".loki", "milestones", `${id}.json`))) : [];
+    if (!hits.length) return c.json({ error: "goal not found", code: "goal_not_found" }, 404);
+    if (hits.length > 1) return c.json({ error: "More than one repository holds this goal. Name one.", code: "repo_needed" }, 409);
+    return { id, dir: hits[0]!.dir, target: `goal:${id}:${createHash("sha256").update(hits[0]!.dir).digest("hex").slice(0, 16)}` };
+  };
+  /** The goal's outcome as its folder reports it now; null when it cannot be read. */
+  const goalReading = async (home: { id: string; dir: string }): Promise<Record<string, unknown> | null> => {
+    const a = await goals.read(home.dir);
+    if (!a || !("program" in a) || a.program?.program_id !== home.id) return null;
+    const p = a.program as { goal_sha256?: unknown; ledger?: { outcome?: unknown } };
+    return typeof p.goal_sha256 === "string" ? goalOutcomeView(p.ledger?.outcome, p.goal_sha256) : null;
+  };
+  const goalBody = (target: string, view: Record<string, unknown> | null) => {
+    const readings = view ? readingsOf(view) : [];
+    // reading_shown null: the goal could not be read, so whether that reading is still shown is not known
+    const challenges = challengesOf(sql, target).map(x => ({ ...x, reading_shown: view ? readings.some(r => r.record === x.record && r.sha256 === x.sha256) : null }));
+    return { outcome_read: view ? "read" : "not available", readings, disputed: challenges.some(x => x.state === "open"), challenges, proposals: proposalsOf(sql, target) };
+  };
+  act.get("/v1/goals/:id/challenges", async (c) => {
+    const no = goalRefusal(c); if (no) return no;
+    const home = goalHome(c); if (home instanceof Response) return home;
+    const view = await goalReading(home);
+    noteMiss(sql, home.target, missOf(view));
+    c.header("Cache-Control", "no-store");
+    return c.json(goalBody(home.target, view));
+  });
+  /** A write by a person on a goal: the page's access, the write guard, then the right to decide. */
+  const goalWrite = async (c: Context): Promise<{ home: { id: string; dir: string; target: string }; b: Record<string, unknown>; who: string } | Response> => {
+    const no = goalRefusal(c) ?? writeRefusal(c); if (no) return no;
+    const home = goalHome(c); if (home instanceof Response) return home;
+    const right = actRefusal(db, "approve", home.target); if (right) return c.json(right.body, right.status);
+    const b = await readBody(c); if (b instanceof Response) return b;
+    const caller = currentActor(), named = !caller || caller.kind === "owner" ? stopOrderOf(b) : null;
+    return { home, b, who: named ? `${named.by} (${named.from})` : actorLabel() };
+  };
+  const words = (v: unknown): string | null => (typeof v === "string" && v.length <= MAX_NOTE && clean(v, MAX_NOTE) ? clean(v, MAX_NOTE) : null);
+
+  act.post("/v1/goals/:id/challenges", async (c) => {
+    const w = await goalWrite(c); if (w instanceof Response) return w;
+    const { home, b, who } = w, reason = words(b.reason), resolver = words(b.resolver);
+    if (!reason || !resolver || typeof b.record !== "string" || typeof b.sha256 !== "string")
+      return c.json({ error: `record, sha256, reason and resolver are needed; reason and resolver are at most ${MAX_NOTE} characters`, code: "invalid_challenge" }, 400);
+    const view = await goalReading(home);
+    if (!view) return c.json({ error: "This goal's outcome cannot be read now, so nothing was recorded.", code: "reading_unavailable" }, 503);
+    noteMiss(sql, home.target, missOf(view));
+    if (!readingsOf(view).some(r => r.record === b.record && r.sha256 === b.sha256))
+      return c.json({ error: "That reading is not one this goal shows now. Refresh and challenge again.", code: "reading_changed" }, 409);
+    const detail = JSON.stringify({ record: b.record, sha256: b.sha256, reason, resolver, by: who });
+    if (detail.length > DETAIL_MAX) return c.json({ error: "The reason is too long to keep whole. Shorten it.", code: "body_too_large" }, 413);
+    return sql.transaction(() => {
+      const open = challengesOf(sql, home.target).find(x => x.state === "open" && x.record === b.record && x.sha256 === b.sha256);
+      if (open && !(open.by === who && open.reason === reason && open.resolver === resolver))
+        return c.json({ error: "That reading already has an open challenge.", code: "already_open", challenge: open.id }, 409);
+      if (!open) recordAction(sql, { kind: CHALLENGE, target: home.target, result: "open", detail });
+      return c.json({ ok: true, existing: !!open, ...goalBody(home.target, view) });
+    }).immediate();
+  });
+
+  act.post("/v1/goals/:id/challenges/:challenge/resolve", async (c) => {
+    const w = await goalWrite(c); if (w instanceof Response) return w;
+    const { home, b, who } = w, reason = words(b.reason), resolution = b.resolution;
+    if (!reason || typeof resolution !== "string" || !(RESOLUTIONS as readonly string[]).includes(resolution))
+      return c.json({ error: `resolution must be one of ${RESOLUTIONS.join(", ")}, with a reason of at most ${MAX_NOTE} characters`, code: "invalid_resolution" }, 400);
+    const detail = JSON.stringify({ resolution, reason, by: who });
+    if (detail.length > DETAIL_MAX) return c.json({ error: "The reason is too long to keep whole. Shorten it.", code: "body_too_large" }, 413);
+    return sql.transaction(() => {
+      const found = challengesOf(sql, home.target).find(x => String(x.id) === c.req.param("challenge"));
+      if (!found) return c.json({ error: "challenge not found", code: "challenge_not_found" }, 404);
+      if (found.state !== "open") return found.state === resolution ? c.json({ ok: true, existing: true, challenge: found }) : c.json({ error: "That challenge is already resolved.", code: "already_resolved", challenge: found }, 409);
+      recordAction(sql, { kind: RESOLVED, target: home.target, result: String(found.id), detail });
+      return c.json({ ok: true, existing: false, challenge: challengesOf(sql, home.target).find(x => x.id === found.id) });
+    }).immediate();
+  });
+
+  act.post("/v1/goals/:id/runbook-proposals/:miss/decide", async (c) => {
+    const w = await goalWrite(c); if (w instanceof Response) return w;
+    const { home, b, who } = w, decision = b.decision, note = b.note === undefined || b.note === null ? null : words(b.note);
+    if ((decision !== "accept" && decision !== "decline") || (b.note && !note) || JSON.stringify({ decision, note, by: who }).length > DETAIL_MAX)
+      return c.json({ error: `decision must be accept or decline; a note is at most ${MAX_NOTE} characters`, code: "invalid_decision" }, 400);
+    const r = decideProposal(sql, home.target, c.req.param("miss") ?? "", decision, note, who);
+    if (!r) return c.json({ error: "proposal not found", code: "proposal_not_found" }, 404);
+    if (r.conflict) return c.json({ error: "That proposal is already decided.", code: "already_decided", proposal: r.proposal }, 409);
+    return c.json({ ok: true, proposal: r.proposal, say: "Recorded. No file or system was changed." });
+  });
+
   // publish: a finished, sealed run whose pull request was not opened is published by the installed loki (PUBLISH_ARGV in spawn.ts, the one
-  // place its argv is spelled) in the run's own checkout. Same guards as ready: loopback only, same origin, a scoped token needs runs:write and an
-  // approver role, audited. Success is a pull request link for the run's own repository parsed from what the command printed, nothing less.
+  // place its argv is spelled) in the run's own checkout. The reservation survives lost replies and process restarts. After dispatch an ambiguous
+  // outcome stays held: an authorized read returns the retained result only for the exact current seal. A legacy local PR marker cannot settle it.
   act.post("/v1/runs/:source/:run/publish", async (c) => {
     const k = ids(c);
     const target = k ? `${k.source}/${k.run}` : "invalid";
@@ -386,10 +638,19 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
     if (!v) return done(404, "refused", { error: "run not found", code: "run_not_found" });
     if (!v.ended) return done(409, "refused", { error: "the run has not finished", code: "run_not_finished" });
     if (!v.receipt) return done(409, "refused", { error: "the run has no sealed receipt, so there is nothing to publish", code: "no_receipt" });
+    if (b.receipt_sha256 !== undefined && b.receipt_sha256 !== v.receipt)
+      return done(409, "refused", { error: "The sealed result has changed. Refresh this attempt.", code: "publish_receipt_changed" });
+    const retained = publishState(v);
+    if (retained.state === "unconfirmed") return done(409, "held", PUBLISH_HELD);
+    if (retained.state === "published") return done(200, "unchanged", { ok: true, existing: true, pr_url: retained.pr_url, command: PUBLISH_ARGV("loki", k.run).slice(1).join(" ") });
     if (v.prUrl) return done(409, "refused", { error: "this run already has a pull request", code: "pr_exists", pr_url: v.prUrl });
     // A pull request an earlier publish opened (published-pr.json; the signed log is never appended, so v.prUrl stays null) is answered as success.
     const already = runDetail(db, k.source, k.run)?.delivery.published?.url ?? null;
-    if (already) return done(200, "unchanged", { ok: true, existing: true, pr_url: already, command: PUBLISH_ARGV("loki", k.run).slice(1).join(" ") }, `already published ${already}`);
+    if (already) {
+      const checkout = runFolderOf(db, k.source, k.run);
+      if (!checkout || changeAt(readOriginUrl(checkout) ?? "", already) === null) return done(409, "held", PUBLISH_HELD);
+      return done(200, "unchanged", { ok: true, existing: true, pr_url: already, command: PUBLISH_ARGV("loki", k.run).slice(1).join(" ") }, `already published ${already}`);
+    }
     if (!PUBLISHABLE.includes(String(v.label ?? ""))) return done(409, "refused", { error: `only a run labelled VERIFIED, ${DISPLAY_READY} or NOT PROVEN is published; this one reads ${v.label?.replace(/_/g, " ") ?? "no label"}`, code: "not_publishable", display_label: v.label });
     // the page and this route ask the same answer (result_lines.ts): the work is merged already, or the run changed nothing, was refused, or never tried
     const piece = pieceFor(db, k.run, undefined), merged = piece?.pr?.state === "merged" && piece.runs.some((x) => x.source_id === k.source && x.run_id === k.run) ? piece.pr.url : null;
@@ -411,18 +672,45 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
       }
       if (managedWorktree(repo) && !hasRunFolder(repo, k.source, k.run)) return gone();
       const argv = PUBLISH_ARGV(deps.bin ?? ctx.startBin ?? "loki", k.run), shown = argv.slice(1).join(" ");
-      const r = await (deps.publish ?? ((a, cwd) => runCollect(a, cwd)))(argv, repo);
-      if (r.exit !== 0) return done(502, "error", { ...commandFailed(`${r.stdout}\n${r.stderr}`, publishFailedSay(`${r.stdout}\n${r.stderr}`, r.exit)), code: "publish_failed", exit: r.exit }, `exit ${r.exit}`);
+      const origin = readOriginUrl(repo) ?? "", org = publishOrg(k.source, k.run);
+      const runDir = join(repo, ".loki", "runs", k.run);
+      const localReceipt = () => readRunJson(runDir, "receipt.json")?.["receipt_sha256"];
+      if (!origin || localReceipt() !== v.receipt)
+        return done(409, "refused", { error: "The checkout does not hold this sealed result. Restore the matching checkout and refresh.", code: "publish_receipt_changed" });
+      if (runJsonState(runDir, "published-pr.json") !== null) return done(409, "held", PUBLISH_HELD);
+      const reserved = sql.transaction(() => {
+        const fresh = runView(db, k.source, k.run);
+        if (!fresh || fresh.receipt !== v.receipt || publishOrg(k.source, k.run) !== org || scopedRefusal(c, k.source, k.run, "runs:write") ||
+          stopCovers(sql, k.source, k.run) || publishState(fresh).state !== "ready") return false;
+        recordAction(sql, { kind: PUBLISH_OPERATION, target, org, result: "reserved",
+          detail: JSON.stringify(publicationPin(fresh, repo) ?? { receipt: v.receipt }) });
+        return true;
+      }).immediate();
+      if (!reserved) return done(409, "held", PUBLISH_HELD);
+      let r: Awaited<ReturnType<typeof runCollect>>;
+      try { r = await (deps.publish ?? ((a, cwd) => runCollect(a, cwd)))(argv, repo); }
+      catch { return done(502, "held", PUBLISH_HELD); }
+      if (r.exit !== 0) return done(502, "error", { ...commandFailed(`${r.stdout}\n${r.stderr}`, PUBLISH_HELD.error), code: "publish_failed", exit: r.exit }, `exit ${r.exit}`);
       // loki start --resume prints "published run <id>: PR <url>" (or "PR reused <url>") on a new pull request and "publish: run <id> already opened its
       // pull request: <url>" when one exists; both exit 0 and both are success. Read both streams: the line goes to stdout today.
-      const printed = otherHostFor(readOriginUrl(repo) ?? "") ? null : prUrlIn(`${r.stdout}\n${r.stderr}`);
+      const printed = otherHostFor(origin) ? null : prUrlIn(`${r.stdout}\n${r.stderr}`.split(/\r?\n/).filter(line =>
+        line.startsWith(`published run ${k.run}: PR `) || line.startsWith(`publish: run ${k.run} already opened its pull request: `)).join("\n"));
       const repoOf = printed ? PR_URL.exec(printed)![1]!.toLowerCase() : null;
       // Another code host: the printed words prove nothing. The record the command wrote for this run does, when its link lies under the checkout's origin.
       const url = printed ?? (() => {
-        const rec = readRunJson(join(repo, ".loki", "runs", k.run), "published-pr.json"), link = rec?.["url"];
-        return rec?.["run_id"] === k.run && typeof link === "string" && changeAt(readOriginUrl(repo) ?? "", link) !== null ? link : null;
+        const rec = readRunJson(runDir, "published-pr.json"), link = rec?.["url"];
+        return rec?.["run_id"] === k.run && typeof link === "string" && changeAt(origin, link) !== null ? link : null;
       })();
-      if (!url || (printed && v.originRepo && repoOf !== v.originRepo.toLowerCase())) return done(502, "error", { ...commandFailed(`${r.stdout}\n${r.stderr}`, `Loki finished, but named no pull request of ${v.originRepo ?? "this repository"}, so the Hub cannot confirm that one was opened. Look at the repository's pull requests before you press again.`), code: "publish_unconfirmed" });
+      if (!url || localReceipt() !== v.receipt || readOriginUrl(repo) !== origin ||
+        (printed && (!v.originRepo || repoOf !== v.originRepo.toLowerCase() || changeAt(origin, printed) === null)))
+        return done(502, "error", { ...commandFailed(`${r.stdout}\n${r.stderr}`, PUBLISH_HELD.error), code: "publish_unconfirmed" });
+      const confirmed = sql.transaction(() => {
+        const fresh = runView(db, k.source, k.run);
+        if (!fresh || fresh.receipt !== v.receipt || publishOrg(k.source, k.run) !== org) return false;
+        recordAction(sql, { kind: PUBLISH_OPERATION, target, org, result: "published", detail: JSON.stringify({ receipt: v.receipt, url }) });
+        return true;
+      }).immediate();
+      if (!confirmed) return done(409, "held", PUBLISH_HELD);
       return done(200, "ok", { ok: true, pr_url: url, command: shown }, `${shown} opened ${url}`);
     } finally { busy.delete(key); }
   });

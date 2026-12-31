@@ -4,6 +4,11 @@ Complete REST API documentation for Loki Mode.
 
 **#677:** the classic FastAPI server this page documents was removed. The Control Plane is the only API server (`/v1/*`, see docs/control-plane-migration.md). The `/api/*` and `/metrics` paths listed here are no longer answered. The list below is kept as a record of the removed server (audited against its source on 2026-04-26).
 
+## Control Plane changes
+
+- `POST /v1/needs/accept-group` must send `seen`, the items you were shown.
+- `PUT /v1/montrics/business` (`org:admin`) stores your business numbers for a goal.
+
 ---
 
 ## Overview
@@ -20,9 +25,7 @@ Loki Mode provides a unified HTTP API + Dashboard server for session management,
 
 Start the server:
 ```bash
-loki dashboard start
-# or directly:
-LOKI_DIR=.loki PYTHONPATH=/path/to/loki-mode python3 -m uvicorn dashboard.server:app --host 127.0.0.1 --port 57374
+loki dashboard start    # the Control Plane, on http://127.0.0.1:47821
 ```
 
 ### Configuration
@@ -63,7 +66,7 @@ Get detailed session status. Reads from `.loki/` flat files (dashboard-state.jso
 ```json
 {
   "status": "running",
-  "version": "13.119.0",
+  "version": "13.139.0",
   "uptime_seconds": 1234.5,
   "active_sessions": 1,
   "running_agents": 3,
@@ -488,7 +491,7 @@ curl -X POST http://localhost:57374/api/checkpoints \
 
 ### Completion Council Endpoints
 
-The completion council belonged to the removed legacy loop, and nothing writes `.loki/council/` any more. `GET /api/council/state`, `/verdicts`, `/convergence`, `/report`, `/transcripts` and `POST /api/council/force-review` answer `410 Gone`; the `/v1/council/*` routes were removed. A Loki 10 run reviews its own change before it seals.
+The completion council belonged to the removed legacy loop, and nothing writes `.loki/council/` any more. The `/api/council/*` paths are not answered, and the `/v1/council/*` routes were removed; `POST /v1/control/council-review` answers `410 Gone`. A Loki 10 run reviews its own change before it seals.
 
 ---
 
@@ -600,10 +603,10 @@ List all API tokens.
 Revoke or delete a token.
 
 #### `GET /api/enterprise/audit`
-Legacy path. The Control Plane's legacy route table maps it to `GET /v1/audit`, which returns the Hub's `actions` table (actions taken through the Control Plane); call `/v1/audit` directly. It is not the removed dashboard audit log, and `LOKI_ENTERPRISE_AUDIT` no longer exists. See [[Audit Logging]].
+Removed path, not answered. Call `GET /v1/audit`, which returns the Hub's `actions` table (actions taken through the Control Plane). It is not the removed dashboard audit log, and `LOKI_ENTERPRISE_AUDIT` no longer exists. See [[Audit Logging]].
 
 #### `GET /api/enterprise/audit/summary`
-Legacy path mapped to `GET /v1/audit/summary`: counts of run removals by action and actor over `days`.
+Removed path, not answered. `GET /v1/audit/summary` returns counts of run removals by action and actor over `days`.
 
 ---
 
@@ -968,23 +971,23 @@ print(f"Episodes: {memory['episodic']['count']}, Patterns: {memory['semantic']['
 
 ## Enterprise Authentication
 
-When enterprise authentication is enabled (`LOKI_ENTERPRISE_AUTH=true`), token management is available:
+Scoped tokens live in the Control Plane store. `LOKI_ENTERPRISE_AUTH` enables no login.
 
 ```bash
-# Generate a token
-loki enterprise token generate my-token --scopes "read,write" --expires 30
+# Create a token (give --user USER or --role ROLE)
+loki enterprise token create my-token --org <org> --role operator --expires 30
 
 # Use token in requests
-curl -H "Authorization: Bearer loki_xxx..." http://localhost:57374/api/status
+curl -H "Authorization: Bearer lkt_..." http://127.0.0.1:47821/v1/runs
 ```
 
 See [[Enterprise Features]] for details.
 
 ---
 
-## Recently Added Endpoints
+## More Removed Endpoints
 
-The following endpoints existed in the removed classic server but were not previously documented above. They are included here in summary form.
+These also belonged to the removed classic server.
 
 ### Discovery
 
@@ -1103,12 +1106,6 @@ other services (database, cache) are still running.
 - `GET /favicon.svg` -- favicon (excluded from OpenAPI schema).
 - `GET /` -- dashboard root (excluded from OpenAPI schema).
 - `GET /{full_path:path}` -- catch-all for SPA routing (excluded from OpenAPI schema).
-
-### Deprecated
-
-No endpoints documented in this page were found missing from the classic server as of the verification date. If a deprecation is needed in a future release, it will be marked here.
-
----
 
 ## See Also
 

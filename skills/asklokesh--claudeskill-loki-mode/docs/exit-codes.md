@@ -17,8 +17,7 @@ The [store example and program review](DEPLOYMENT.md#try-the-whole-flow-locally)
 
 A command that was removed (for example `loki council`, `loki init`, `loki ship`)
 exits 2 before any engine, provider check or model call, prints nothing on
-stdout and one line on stderr: `loki: 'loki NAME' was removed in Loki Mode 11.N.
-<replacement>.` The full list is the REMOVED class in `docs/CLI-INVENTORY.md`.
+stdout and one line on stderr: `loki: 'loki NAME' was removed. <replacement>.` The full list is the REMOVED class in `docs/CLI-INVENTORY.md`.
 
 ## `loki start`
 
@@ -79,9 +78,9 @@ A run or a queue item ends in one of five ways. The ending is decided by rule fr
 |---|---|---|---|
 | done | Done. | Completed. | No |
 | failed | It ran and the checks said no. | Failed; the queue does not retry it. | Yes |
-| not now | Not now. Loki will come back to it. | Handed back with a time to try again (the provider away, a usage limit, a code host that does not answer, a lost box). After 24 hours of not now in all it is held. | No |
-| held | Held. A person is needed. | Waits, never leased, until a person runs `loki queue unhold <item>`. Causes: access refused (401, 403, 404), an expired login, lost three times with no new checkpoint, 24 hours of not now. | No |
-| unknown | Loki cannot tell whether something it sent arrived. A person needs to look. | Held with the cause unknown act. | No |
+| not now | Not now. Loki will come back to it. | Handed back with a time to try again (the provider away, a usage limit, a code host that does not answer, a lost box, a company budget set aside for runs still going). After 24 hours of not now in all it is held. | No |
+| held | Held. A person is needed. | Waits, never leased, until a person runs `loki queue unhold <item>`. Causes: access refused (401, 403, 404), an expired login, lost three times with no new checkpoint, 24 hours of not now, the asker's permission or access withdrawn ([authorization.md](authorization.md#when-access-is-taken-away)), the repository removed from the organisation. A withdrawn request is not released with `unhold`: ask for it again. | No |
+| unknown | Loki cannot tell whether something it sent arrived. A person needs to look. | Held with the cause unknown act. This includes a lost runner when the Hub has received the record that its run started a push or a pull request, unless the item is a GitHub issue, whose next run reads the open pull request. | No |
 
 `loki queue work --once` returns 75 when it hands an item back for a later
 attempt and 77 when it holds one for a person. `loki start` keeps the engine
@@ -147,11 +146,15 @@ codes even with `LOKI_DURABLE_STATE=1`.
 | 0 | PASS. Files were scanned with no blocking finding. |
 | 1 | FAIL. At least one blocking finding. |
 | 2 | The scan root is missing or is not a directory. |
-| 3 | INCONCLUSIVE. No files were scanned. |
+| 3 | INCONCLUSIVE. No files were scanned, or one could not be read. |
 | 64 | Unsupported option or invalid arguments. |
 <!-- /generated:verify-exits -->
 
 ### Reading the result
+
+When the base holds commits the branch lacks, the build and tests also run on the
+merge of the two (the `merge_result` gate), and a merge that fails or cannot be
+checked is never VERIFIED.
 
 For a change, `--json` writes the evidence document to stdout and the human
 summary to stderr. Read `verdict` and `exit_code` together. An empty diff normally
@@ -194,6 +197,8 @@ verdict may leave stdout empty.
   intact unsigned receipt with a qualifying run outcome. It provides no proof of
   signature. With `--pubkey` an unsigned receipt still exits 3. An unsuccessful
   run still exits 4. Tampered or unchecked results never pass.
+- `--max-age DUR` (such as `7d`, or seconds) rejects a receipt signed longer
+  ago than that, or with no signing time: UNCHECKED, exit 2.
 - `--require-exogenous` or `LOKI_VERIFY_REQUIRE_EXOGENOUS=1` checks who supplied
   a passing check. An unrelated pre-existing test can satisfy it. A qualifying
   receipt with no such evidence exits 4.
@@ -247,11 +252,15 @@ is not a verify-pr result).
 
 ## `loki receipt verify <run-id>`
 
-`loki receipt verify` and `loki proof verify` require one run ID. They use
+`loki receipt verify` and `loki proof verify` take one run ID. They use
 the [receipt verification codes](#run-receipt-verification) after locating the receipt.
 These wrappers return 66 for a missing receipt and 64 for a missing or extra ID,
 `--help`, `-h` or the retired `--jwks` and `--human` options. To inspect a
 receipt file by path, use `loki verify path/to/receipt.json`.
+
+`loki receipt verify --pr <url> --pubkey FILE` checks the receipt comment on a pull request: 0 signed by that key for
+the current head with a verified label, 4 the same with another label, 1 it does not check, 2 it cannot be decided,
+64 usage.
 
 `loki receipt chain` and `loki receipt passport` were removed with the
 legacy proof pages; each prints one line and exits 2.
@@ -286,7 +295,7 @@ loki doctor || { echo "host is not ready"; exit 1; }
 An absent optional provider CLI is a warning, not a blocker, so this will not
 refuse to start over a tool you were never going to use.
 
-## Security scan
+## `loki review`
 
 | Code | Meaning |
 |---|---|
@@ -332,26 +341,17 @@ One provider pass, no loop.
 | 1 | Provider pass failed, or `--verify` failed (nothing is committed) |
 | 2 | Usage or setup error (no change text, not a git repo, claude or python3 missing, unsupported provider) |
 
-## `loki run` (deprecated alias of `loki start <issue-ref>`)
-
-Not changed. `loki run` with an unknown option exits 1 (it predates the 64 usage
-contract and keeps its code); with no issue reference it exits 2. New scripts
-should call `loki start` instead. `loki route` input errors (a missing PRD file,
-or `--engine engine10` combined with a flag engine10 cannot honor) exit 2.
-
 ## Contract cases
 
 These cases distinguish argument and setup failures from an engine outcome.
-An empty diff uses exit 3 on the change verifier. `loki quick`, `loki start`
-and `loki run` have no distinct empty-diff exit code.
+An empty diff uses exit 3 on the change verifier. `loki quick` and `loki start`
+have no distinct empty-diff exit code.
 
 | Case | Command and setup | Exit | Meaning |
 |---|---|---|---|
 | `verify-empty-diff` | `loki verify --base main` with no diff or other findings | 3 | Verifier error: nothing to check is never a pass |
 | `verify-not-git` | `loki verify` outside a git repository | 2 | Could not check |
 | `verify-unknown-flag` | `loki verify --no-such-flag` | 64 | Usage error |
-| `run-unknown-flag` | `loki run --no-such-flag` | 1 | Legacy alias keeps its pre-64 code |
-| `run-no-issue-ref` | `loki run` with no argument | 2 | Issue reference required |
 | `quick-unknown-flag` | `loki quick --no-such-flag` | 64 | Usage error (from 11.5.0) |
 | `quick-no-task` | `loki quick` with no argument | 64 | Usage error |
 | `quick-not-git` | `loki quick fix the bug now` outside a git repository | 2 | engine10 preflight, before spend |

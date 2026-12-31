@@ -3,7 +3,7 @@
 // makes no progress. A cost limit the user sets (--max-cost, LOKI_BUDGET_LIMIT, loki.yaml budgets.per_run) is enforced exactly as before, and an unusable one fails closed.
 // Enforced in the worker (worker.ts -> machine.ts overCap): once priced cost reaches the cap no further stage starts and the
 // run ends BUDGET_STOP (exit 3). Unpriced sessions add no invented dollars. A reserved workspace share needs complete reporting to continue.
-import { measuredDollars } from "../util/child_ledger.ts";
+import { measuredDollars } from "../util/child_ledger.ts"; import { recordDir, repoId } from "../util/repo_record.ts";
 import { hubHeaders, hubUrl } from "../util/credential_env.ts"; import { lokiYamlTexts, yamlKey } from "../util/yaml_key.ts"; import { ledgerSum, loadDefaultMaxCostUsd } from "../runner/budget.ts"; export { ledgerSum };
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"; import { join, resolve } from "node:path"; import { capability } from "../providers/provider_guard.ts";
 export const DEFAULT_MAX_COST_USD = loadDefaultMaxCostUsd(); // LM-002: default per-run cap lives in loki-ts/data/model-pricing.json, read by runner/budget.ts
@@ -18,22 +18,21 @@ export function parseCapUsd(raw: unknown): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 const isZeroCap = (raw: string): boolean => /^\$?(0+(\.0*)?|\.0+)$/.test(raw.trim()); // 0 stays a valid no-cap value, never an error
-/** budgets.per_run from loki.yaml text (a two-level read; no YAML dependency). */
 // Private child environments are populated by String(number), which uses exponents below 1e-6.
 // Keep the external CLI syntax unchanged and never discard a worker's reservation.
 const internalUsd = (raw: string | undefined) =>
   raw && /^\d(?:\.\d+)?e[+-]?\d+$/i.test(raw) ? parseCapUsd(Number(raw)) : parseCapUsd(raw);
-export function yamlPerRun(text: string): number | null { return parseCapUsd(yamlKey(text, "budgets", "per_run")); }
 /** usd 0 means no dollar cap (subscription run). */
 export function resolveCap(cli: string | null, repoDir: string, env: NodeJS.ProcessEnv = process.env): { usd: number; source: CapSource } | { error: string } {
   if (cli !== null) { const n = parseCapUsd(cli); return n === null ? { error: "--max-cost must be a positive number of US dollars" } : { usd: n, source: "--max-cost" }; }
   const envRaw = (env.LOKI_BUDGET_LIMIT ?? "").trim(), envCap = parseCapUsd(envRaw); if (envCap !== null) return { usd: envCap, source: "env" };
   if (envRaw !== "" && !isZeroCap(envRaw)) return { error: `LOKI_BUDGET_LIMIT must be a positive number of US dollars (got "${envRaw}")` }; // same variable the bash front end (autonomy/loki) sets for --budget; flag > env > loki.yaml > default
-  for (const text of lokiYamlTexts(repoDir)) {
-    const n = yamlPerRun(text);
+  // budgets.per_run (a two-level read; no YAML dependency). per_run_usd is the older name of the same cap, read only when neither file names per_run.
+  const texts = lokiYamlTexts(repoDir), key = texts.some((t) => yamlKey(t, "budgets", "per_run") !== null) ? "per_run" : "per_run_usd";
+  for (const text of texts) {
+    const raw = yamlKey(text, "budgets", key), n = parseCapUsd(raw);
     if (n !== null) return { usd: n, source: "loki.yaml" };
-    const raw = yamlKey(text, "budgets", "per_run");
-    if (raw !== null && !isZeroCap(raw)) return { error: `loki.yaml budgets.per_run must be a positive number of US dollars (got "${raw}")` };
+    if (raw !== null && !isZeroCap(raw)) return { error: `loki.yaml budgets.${key} must be a positive number of US dollars (got "${raw}")` };
   }
   return { usd: 0, source: hasApiKey(env) ? "default" : "subscription" }; // NO-DEFAULT-BUDGET: no default dollar cap (was $100 with an API key)
 }
@@ -43,6 +42,7 @@ export function capNote(usd: number, source: CapSource): string {
 /** Env for group/unit children: the resolved run cap becomes their LOKI_BUDGET_LIMIT, so a flag cap cannot be re-defaulted per unit.
  *  P12-22r: with repoDir, also exports ONE absolute LOKI_BUDGET_LEDGER (kept if already set) so parallel units in separate worktrees share a single cap. */
 export function groupEnv(env: NodeJS.ProcessEnv, capUsd: number, repoDir?: string): NodeJS.ProcessEnv {
+  env = { ...env, LOKI_BUDGET_GROUP: env.LOKI_BUDGET_GROUP || `group-${process.pid}-${Date.now()}` }; // one hold for all of them (holdSpend)
   if (!(capUsd > 0)) return env;
   const out: NodeJS.ProcessEnv = { ...env, LOKI_BUDGET_LIMIT: String(capUsd) };
   if (repoDir && !out.LOKI_BUDGET_LEDGER) { try { const d = join(resolve(repoDir), ".loki", "runs"); mkdirSync(d, { recursive: true }); out.LOKI_BUDGET_LEDGER = join(d, `group-${process.pid}-${Date.now()}.ledger`); } catch (e) { out.LOKI_BUDGET_LEDGER = join(resolve(repoDir), ".loki", "runs", "unusable", "group.ledger"); /* deliberately unreachable path, used only when mkdir fails */ process.stderr.write(`budget: cannot create the shared ledger dir (${e instanceof Error ? e.message : String(e)}); units will stop, failing closed\n`); } } // P12-22s: a path under a non-directory, so capMeter fails closed on it
@@ -135,11 +135,14 @@ export function writeBudgetStop(repoDir: string, runId: string, rec: Omit<Budget
 function readBudgetStop(file: string): BudgetStop | null {
   try { const b = JSON.parse(readFileSync(file, "utf8")) as BudgetStop; return b.outcome === "budget_stopped" && typeof b.spent_usd === "number" && typeof b.cap_usd === "number" ? b : null; } catch { return null; }
 }
-/** Most recent budget-stopped run (run ids sort by time) for this task, or null with no task filter match. Its spent_usd is already cumulative. */
+/** Most recent budget-stopped run (run ids sort by time) for this task, or null with no task filter match. Its spent_usd is already cumulative.
+ *  A run in a worktree of its own leaves its stop in the repository's record (<record>/runs), not in the folder the next start works in, so both are read. */
 export function lastBudgetStop(repoDir: string, task?: string): (BudgetStop & { runId: string }) | null {
-  const root = join(repoDir, ".loki", "runs");
-  let ids: string[] = []; try { ids = existsSync(root) ? readdirSync(root).sort().reverse() : []; } catch { return null; }
-  for (const id of ids) { const b = readBudgetStop(join(root, id, "budget.json")); if (b && (task === undefined || b.task === task.trim())) return { ...b, runId: id }; }
+  const roots = [join(repoDir, ".loki", "runs")];
+  try { roots.push(join(recordDir(repoId(repoDir)), "runs")); } catch { /* no record: this folder only */ }
+  const at = new Map<string, string[]>();
+  for (const root of roots) { let ids: string[] = []; try { ids = existsSync(root) ? readdirSync(root) : []; } catch { /* unreadable: the other place still counts */ } for (const id of ids) at.set(id, [...(at.get(id) ?? []), root]); }
+  for (const id of [...at.keys()].sort().reverse()) for (const root of at.get(id)!) { const b = readBudgetStop(join(root, id, "budget.json")); if (b && (task === undefined || b.task === task.trim())) return { ...b, runId: id }; }
   return null;
 }
 /** Dollars already spent on this exact task by budget-stopped runs; 0 when none. */
@@ -207,10 +210,59 @@ export async function budgetGate(repoDir: string, runId: string, env: NodeJS.Pro
 }
 /** Runs the budget check at the start of one run. Returns an exit code to stop with (3, the reason on stderr) or null to go on, having lowered
  *  cap to min(cap, dollar headroom) when a dollar budget applies. Nothing declared: null, and cap and the environment are untouched. */
-type StartOpts = Parameters<typeof budgetGate>[3] & { /** what the run builds with, so its endpoint can be checked */ provider?: string };
+type StartOpts = Parameters<typeof budgetGate>[3] & { /** what the run builds with, so its endpoint can be checked */ provider?: string; /** the run asking, so its own holds are not counted against it */ run?: string; /** a waiting run was told to stop */ cancelled?: () => boolean; /** it is about to spend: have the Hub set the grant aside; the run's own limit, 0 for none */ hold?: number; /** a planning hold's session is over and cost this */ spent?: number; sleep?: (ms: number) => Promise<void> };
 export async function budgetStart(repoDir: string, runId: string, cap: { usd: number; source: CapSource }, env: NodeJS.ProcessEnv = process.env, o: StartOpts = {}): Promise<number | null> {
   if (env.LOKI_E10_BUDGET_UNMETERED !== undefined) delete env.LOKI_E10_BUDGET_UNMETERED; // set only by this check, never inherited from a parent run
-  return await policyStart(repoDir, runId, cap, env, o) ?? await companyStart(repoDir, cap, env, o);
+  return await policyStart(repoDir, runId, cap, env, o) ?? await companyStart(repoDir, cap, env, { ...o, run: runId });
+}
+/** The goal whose parts share one hold: a program's parts carry it as their run owner, a group's children in the environment groupEnv gave them. */
+const holdGroup = (env: NodeJS.ProcessEnv): string | undefined => (env.LOKI_RUN_LOCK_OWNER?.startsWith("prog-") ? env.LOKI_RUN_LOCK_OWNER
+  : env.LOKI_UNIT_ID || env.LOKI_BUDGET_LEDGER ? env.LOKI_BUDGET_GROUP : undefined) || undefined; // runs that only started together are not one goal
+/** Asks what a run may spend (under a limit of its own the Hub sets it aside), by runSupervisor once nothing else can refuse the run: the one point every run that spends passes, and none that
+ *  only dispatches, checks or is refused. A part of a goal asks for its own share, and waits while only its goal's running parts stand in the way.
+ *  Returns why it may not spend, or null; a smaller grant than asked lowers the limit it came from in `env`. */
+export async function holdSpend(repoDir: string, runId: string, env: NodeJS.ProcessEnv, o: StartOpts = {}): Promise<string | null> {
+  // the meter counts earlier spend too (LOKI_E10_SPENT_USD); the Hub grants new spend only
+  const before = Math.max(0, Number(env.LOKI_E10_SPENT_USD) || 0), whole = parseCapUsd(env.LOKI_E10_MAX_COST_USD), left = whole === null ? null : Math.max(0.01, whole - before);
+  const share = parseCapUsd(env.LOKI_PROGRAM_PART_LIMIT), usd = share !== null && (left === null || share < left) ? share : left ?? 0;
+  const { githubRepoFromUrl, readOriginUrl } = await import("../util/engine_origin.ts");
+  const ask = (): Promise<HubSaid> => askHub(repoDir, githubRepoFromUrl(readOriginUrl(repoDir)) ?? "", env, { ...o, run: runId, hold: usd });
+  let hub = await ask();
+  if (hub.wait) process.stderr.write("loki: waiting for the other parts of this goal: they hold what the spend cap leaves. It goes on when one reports its cost; stop it as any run, or an admin can release the hold of one that will not report\n");
+  // once waiting, a Hub that does not answer is no grant: the wait goes on until it grants, refuses or the run is stopped
+  for (let waiting = hub.wait === true; waiting; waiting = hub.wait === true || !hub.answered) {
+    if (o.cancelled?.()) return "run not started: it was cancelled while it waited for the spend cap";
+    if (hub.ended) return "run not started: the Hub ended this run's login, so its work was cancelled or finished";
+    await (o.sleep ?? ((ms: number) => new Promise<void>((done) => { setTimeout(done, ms); })))(10_000);
+    hub = await ask();
+  }
+  if (hub.stop !== null) return `run not started: ${hub.stop}`;
+  if (!hub.answered && hub.named) process.stderr.write("loki: the Hub did not answer, so nothing was set aside for this run under an admin's spend cap\n");
+  if (hub.left !== null) {
+    const cap: { usd: number; source: CapSource } = { usd, source: "budget" };
+    lowerCap(cap, hub.left);
+    if (cap.usd !== usd) {
+      if (usd === share) env.LOKI_PROGRAM_PART_LIMIT = String(cap.usd);
+      else env.LOKI_E10_MAX_COST_USD = String(before + cap.usd);
+    }
+  }
+  return null;
+}
+/** A goal's planning spends outside any run: under a limit of its own the Hub sets the grant aside in the goal's group before the session, and `settle`
+ *  says what it cost. A cost nobody measured leaves what was set aside held, which with no limit is nothing. `left`: what the goal's own limit leaves; `limit`: what the session may spend, null for no limit. */
+export async function planHold(repoDir: string, goalKey: string, env: NodeJS.ProcessEnv, left: number, o: StartOpts = {}): Promise<{ stop: string } | { limit: number | null; settle: (usd: number | null) => Promise<void> }> {
+  const run = `plan-${goalKey}-${Date.now().toString(36)}`, held: NodeJS.ProcessEnv = { ...env, LOKI_RUN_LOCK_OWNER: `prog-${goalKey}` };
+  delete held.LOKI_PROGRAM_PART_LIMIT;
+  delete held.LOKI_E10_SPENT_USD;
+  if (Number.isFinite(left)) held.LOKI_E10_MAX_COST_USD = String(left); else delete held.LOKI_E10_MAX_COST_USD;
+  const stop = await holdSpend(repoDir, run, held, o);
+  if (stop !== null) return { stop };
+  const settle = async (usd: number | null): Promise<void> => {
+    if (usd === null) return;
+    const { githubRepoFromUrl, readOriginUrl } = await import("../util/engine_origin.ts");
+    await askHub(repoDir, githubRepoFromUrl(readOriginUrl(repoDir)) ?? "", held, { ...o, run, spent: usd });
+  };
+  return { limit: parseCapUsd(held.LOKI_E10_MAX_COST_USD), settle };
 }
 /** What an organisation's admin set in the Hub, asked once before anything is spent. #862: the cap for this person or this project and month (packages/
  *  control-plane db/caps.ts): a reached one stops the start with the Hub's own sentence, a near one is said, and the run may spend at most what is left.
@@ -219,9 +271,9 @@ export async function budgetStart(repoDir: string, runId: string, cap: { usd: nu
 async function companyStart(repoDir: string, cap: { usd: number; source: CapSource }, env: NodeJS.ProcessEnv, o: StartOpts = {}): Promise<number | null> {
   const { hub, refused } = await holdToEndpoints(repoDir, env, o);
   if (refused !== null) { process.stderr.write(`loki: run not started: ${refused}\n`); return 3; }
-  if (hub.stop !== null) { process.stderr.write(`loki: run not started: ${hub.stop}\n`); return 3; }
+  if (hub.stop !== null && !hub.wait) { process.stderr.write(`loki: run not started: ${hub.stop}\n`); return 3; }
   for (const w of hub.warnings) process.stderr.write(`loki: ${w}\n`);
-  if (hub.left !== null) lowerCap(cap, hub.left);
+  if (hub.left !== null && !hub.wait) lowerCap(cap, hub.left);
   return null;
 }
 /** Asks the Hub which model endpoints this repository's organisation sends code to, keeps the answer, and holds this process and all it starts to it. `refused`
@@ -247,31 +299,35 @@ export async function holdToEndpoints(repoDir: string, env: NodeJS.ProcessEnv = 
 /** Whether a Hub said what it knows. 404: an older one has no such route, so there is no list. Any refusal (a token that ended, or one with no right to ask) says
  *  nothing about the list, and must not open what an admin closed. */
 const told = (r: Response | null): boolean => r !== null && (r.ok || r.status === 404);
-interface HubSaid { /** a Hub was reached and said what it knows, an older one included */ answered: boolean; /** the person named it, or one that was found refused this run's token */ named: boolean; policy: import("../util/company_endpoints.ts").CompanyPolicy | null; stop: string | null; warnings: string[]; left: number | null }
+interface HubSaid { /** a Hub was reached and said what it knows, an older one included */ answered: boolean; /** the person named it, or one that was found refused this run's token */ named: boolean; policy: import("../util/company_endpoints.ts").CompanyPolicy | null; stop: string | null; wait?: boolean; /** the token was refused as expired or ended */ ended?: boolean; warnings: string[]; left: number | null }
 async function askHub(repoDir: string, repo: string, env: NodeJS.ProcessEnv, o: StartOpts): Promise<HubSaid> {
   const said: HubSaid = { answered: false, named: !!env.LOKI_CONTROL_URL, policy: null, stop: null, warnings: [], left: null };
   try {
     const url = await (await import("../../../packages/control-plane/src/shipper/discover.ts")).discoverControlUrl(env);
     if (!url) return said;
     const { actorOf } = await import("../util/run_identity.ts"), { readPolicy } = await import("../util/company_endpoints.ts");
-    const get = (path: string): Promise<Response | null> => (o.fetchImpl ?? fetch)(`${url.replace(/\/+$/, "")}${path}`, { headers: hubHeaders(env, url), signal: AbortSignal.timeout(5000) }).catch(() => null);
-    const r = await get(`/v1/caps/check?${new URLSearchParams({ person: actorOf(repoDir, null, env).who ?? "", repo })}`);
+    const get = (path: string, body?: object): Promise<Response | null> => (o.fetchImpl ?? fetch)(`${url.replace(/\/+$/, "")}${path}`, { ...(body ? { method: "POST", body: JSON.stringify(body) } : {}), headers: { ...hubHeaders(env, url), ...(body ? { "content-type": "application/json" } : {}) }, signal: AbortSignal.timeout(5000) }).catch(() => null);
+    const goal = holdGroup(env), asked: Record<string, string> = { person: actorOf(repoDir, null, env).who ?? "", repo, ...(o.run ? { run: o.run } : {}), ...(goal ? { goal } : {}) };
+    const r = o.spent !== undefined ? await get("/v1/caps/hold", { ...asked, spent: o.spent })
+      : o.hold === undefined ? await get(`/v1/caps/check?${new URLSearchParams(asked)}`) : await get("/v1/caps/hold", { ...asked, ...(o.hold > 0 ? { usd: o.hold } : {}) });
     if (r?.status === 403) { // a person's own token reads the list of their organisation, not what others spent
+      said.named = true;
       const e = await get("/v1/org/endpoints");
       if (e?.ok) said.policy = readPolicy(((await e.json()) as { policy?: unknown }).policy);
       said.answered = told(e);
-      said.named ||= e !== null;
       return said;
     }
     if (!r?.ok) {
+      said.ended = r?.status === 401;
       said.answered = told(r);
       said.named ||= r !== null;
       return said;
     }
-    const c = (await r.json()) as { left_usd?: unknown; stop?: unknown; warnings?: unknown; policy?: unknown };
+    const c = (await r.json()) as { left_usd?: unknown; stop?: unknown; wait?: unknown; warnings?: unknown; policy?: unknown };
     said.answered = true;
     said.policy = readPolicy(c.policy);
     said.stop = typeof c.stop === "string" ? c.stop : null;
+    said.wait = c.wait === true;
     said.warnings = Array.isArray(c.warnings) ? c.warnings.map(String) : [];
     said.left = typeof c.left_usd === "number" ? c.left_usd : null;
   } catch { /* what could not be read is not known, which companyStart says */ }

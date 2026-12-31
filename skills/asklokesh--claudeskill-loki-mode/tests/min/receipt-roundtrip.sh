@@ -129,6 +129,9 @@ r="$(verdict --require-prior-test --pubkey "$W/pubkey.jwk" "$W/receipt.json")"
 [ "$r" = "4 NOT VERIFIED (prior test required)" ] && ok "a valid earlier receipt without a prior comparison is held only when requested" || bad "prior-test requirement on old receipt: $r"
 r="$(verdict --require-prior-test --export-dsse "$W/receipt.json")"
 [ "$r" = "2 " ] && ok "prior-test requirement cannot silently turn into an export" || bad "unsupported export request: $r"
+printf 'not a key\n' > "$W/refused.pem"
+r="$(LOKI_RECEIPT_SIGNING_KEY='' LOKI_RECEIPT_SIGNING_KEY_FILE="$W/refused.pem" bash "$ROOT/bin/loki" verify --export-dsse "$W/receipt.json" 2>&1)"; rc=$?
+[ "$rc|$r" = "66|loki verify --export-dsse: signing key is not a valid PEM private key" ] && ok "export with a refused signing key says why it was refused, not that none was found (rc 66)" || bad "export with a refused key gave rc $rc: $r"
 r="$(verdict "$W/receipt.json")"
 [ "$r" = "2 UNCHECKED" ] && ok "no key available: UNCHECKED rc 2 (never VERIFIED)" || bad "keyless verify gave: $r"
 
@@ -203,6 +206,29 @@ r="$(verdict --pubkey "$W/pubkey.jwk" "$W/lost/.loki/runs/r1/receipt.json")"
 mkdir -p "$W/linked"; cp -R "$W/alone/.loki" "$W/store"; ln -s ../store "$W/linked/.loki"; git -C "$W/linked" init -q; git -C "$W/linked" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m x
 r="$(verdict --pubkey "$W/pubkey.jwk" "$W/linked/.loki/runs/r1/receipt.json")"
 [ "$r" = "2 UNCHECKED" ] && ok "a linked .loki in a checkout at another commit: UNCHECKED rc 2 (never VERIFIED)" || bad "a linked .loki gave: $r"
+
+# a passed merge check stands while the target is where it was, or once the very tree that was checked landed on it
+# Planted defect: util/seal_drift.ts sealDrift without targetDrift: the moved target reads null.
+cat > "$W/target.ts" <<'TS'
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const [root, repo] = process.argv.slice(2) as [string, string];
+const { sealDrift } = await import(`${root}/loki-ts/src/util/seal_drift.ts`);
+const g = (...a: string[]): string => Bun.spawnSync(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t.invalid", ...a]).stdout.toString().trim();
+mkdirSync(join(repo, ".loki", "runs", "r1"), { recursive: true });
+g("init", "-q", "-b", "main"); g("commit", "-q", "--allow-empty", "-m", "base"); const base = g("rev-parse", "HEAD");
+g("checkout", "-q", "-b", "work"); writeFileSync(join(repo, "a.txt"), "a\n"); g("add", "a.txt"); g("commit", "-q", "-m", "change"); const head = g("rev-parse", "HEAD");
+const r = { run_id: "r1", head_sha: head, base_sha: base, tree: g("rev-parse", "HEAD^{tree}"), merge_check: { target: "main", target_sha: base, state: "same", result: "pass" } };
+const read = (): string => { const d = sealDrift(join(repo, ".loki", "runs", "r1", "receipt.json"), r, {}); return d ? `${d.verdict} ${d.reason.split(":")[0]}` : "none"; };
+const at = (from: string): void => { g("update-ref", "refs/heads/main", from); };
+const still = read();
+g("checkout", "-q", "-b", "other", base); g("commit", "-q", "--allow-empty", "-m", "someone else"); writeFileSync(join(repo, "b.txt"), "b\n"); g("add", "b.txt"); g("commit", "-q", "-m", "b"); at(g("rev-parse", "HEAD")); g("checkout", "-q", "work");
+const moved = read();
+at(head); g("checkout", "-q", "-b", "later", head); g("commit", "-q", "--allow-empty", "-m", "later"); at(g("rev-parse", "HEAD")); g("checkout", "-q", "work");
+console.log([still, moved, read()].join("|"));
+TS
+r="$(bun --no-env-file "$W/target.ts" "$ROOT" "$W/target-repo" 2>&1)"
+[ "$r" = "none|UNCHECKED target drift|none" ] && ok "a moved target voids a passed merge check; the checked tree landing on it does not" || bad "target drift gave: $r"
 
 # ---- proof line: from a code line to the run, the request and its lines ----
 # Planted defects: LN1 drop the trailer read: the first row says no run wrote the line. LN2 print lines from a receipt that reads TAMPERED: the changed-receipt
@@ -360,6 +386,9 @@ r="$(verdict --pubkey "$PP/good/pubkey.jwk" "$PP/good/flip.dsse.json")"
 [ "$r" = "1 TAMPERED" ] && ok "passport: one changed payload character is TAMPERED" || bad "flipped passport gave: $r"
 r="$(pp "$PP/bad" "$PP/k.pem")"
 case "$r" in MISSING*"not issued"*) ok "passport: a NOT PROVEN run gets none ($r)" ;; *) bad "NOT_PROVEN passport leg gave: $r" ;; esac
+# A filesystem with no hard links (linkSync gives EPERM): the signing key is still created, private, with no temp left behind.
+r="$(cd "$ROOT/loki-ts" && env -u LOKI_RECEIPT_SIGNING_KEY LOKI_RECEIPT_SIGNING_KEY_FILE="$PP/nolink/k.pem" bun -e 'const fs = require("node:fs"); fs.linkSync = () => { throw Object.assign(new Error("no hard links"), { code: "EPERM" }); }; const s = await import("./src/util/receipt_signer.ts"); const made = s.loadSigningKey() !== null; console.log([made, made && (fs.statSync(process.env.LOKI_RECEIPT_SIGNING_KEY_FILE).mode & 0o777).toString(8), fs.readdirSync(process.env.PP + "/nolink").join("+")].join(","));' 2>&1 | tail -1)"
+[ "$r" = "true,600,k.pem" ] && ok "signing key: created where the filesystem has no hard links" || bad "signing key with no hard links gave: $r"
 r="$(cd "$ROOT/loki-ts" && env RUN="$T/old-passport/.loki/runs/e10-old" bun -e 'const fs = await import("node:fs"), b = await import("./src/util/receipt_bundle.ts"); fs.mkdirSync(process.env.RUN, { recursive: true }); fs.copyFileSync("../tests/min/fixtures/receipt-without-proof/receipt.json", process.env.RUN + "/receipt.json"); const p = await b.buildPassport(process.env.RUN, process.env); console.log(p.missing ?? "issued");' 2>&1 | tail -1)"
 case "$r" in "not issued: run outcome NOT_PROVEN (its receipt holds no record of a check that fails without the change"*) ok "passport: a run sealed VERIFIED with no proof record is told why it gets none" ;; *) bad "passport reason for an older VERIFIED run: $r" ;; esac
 r="$(pp "$PP/leak" "$PP/k.pem")"
@@ -392,6 +421,10 @@ say("otherRun", rr.classifyReceiptComment(good.replace("<!-- loki-receipt-run: e
 const j = JSON.parse(pub) as { x: string };
 const flow = rr.trustedKeysFrom([`receipts:\n  trusted_keys:\n    - {kty: OKP, crv: Ed25519, x: ${j.x}}\n    - {kty: OKP, crv: Ed25519, x: ${j.x}, d: secret}\n    - not a key\n`]);
 say("flowKeys", flow.keys.size); say("flowBad", flow.bad.length);
+// A double-quoted key split with a trailing backslash (what a YAML rewrite emits), and dashes at the key's own indent.
+const dq = JSON.stringify(pub), cut = dq.indexOf(",") + 1;
+say("splitKey", rr.trustedKeysFrom([`receipts:\n  trusted_keys:\n    - ${dq.slice(0, cut)}\\\n      ${dq.slice(cut)}\n`]).keys.size);
+say("flatDash", rr.trustedKeysFrom([`receipts:\n  trusted_keys:\n  - '${pub}'\n`]).keys.size);
 const yd = `${pp}/yaml`; mkdirSync(yd, { recursive: true });
 say("defaults", `${rr.receiptCommentOn(yd)}`);
 writeFileSync(`${yd}/loki.yaml`, "receipts:\n  pr_comment: false\npr:\n  draft_early: false\n");
@@ -433,6 +466,8 @@ tampered=unverified
 otherRun=unverified
 flowKeys=1
 flowBad=2
+splitKey=1
+flatDash=1
 defaults=true
 off=false
 atBaseTreeOff=true
@@ -1312,6 +1347,7 @@ pgrow() {
     if [ "$1" = real ] && command -v timeout >/dev/null; then runner=(timeout 240 bun); fi
     (cd "$ROOT/loki-ts" && ROOT="$ROOT" PG="$PG" PAGE_MARK="$PG/mark" LOKI_IN_CONTAINER=1 "${runner[@]}" "$PG/rows.ts" "$1" 2>&1)
 }
+hasl() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (wanted: $3 | got: $(printf '%s\n' "$2" | awk -v p="$4" 'index($0, p) == 1' | tr '\n' ' ' | grep . || echo "no line starting $4"))" ;; esac; }
 PG1="$(pgrow stub)"
 has "PAGE-1 a new console error is found, the same one on the version before is not, and a page too wide for a phone is; each new one goes to the fix stage and none adds a check" "$PG1" "PAGE-1 the browser console shows an error: cart 7 is missing | none | the page is wider than the window at phone width: the window is 390 pixels wide and the page 900 (table reaches furthest) | 0 1 0"
 has "PAGE-2 a problem one of two readings shows does not count, nor does one the version before shows in one of its two; each version starts once" "$PG1" "PAGE-2 none 1 0 | none 0 | before+after"
@@ -1357,10 +1393,10 @@ PAGE-43 picture, no fault: none | -
 PAGE-43 own file: a file of the page is not there: /new.png | -
 PAGE-43 not built: none | it needs /app.js, which git ignores, so it is not in the copy Loki ran"
 PG3="$(pgrow once)" LATE="the run was stopped or its time limit came before the look was over"
-has "PAGE-40 an app that never answers is waited for once: the change is not started for the same wait, and neither the seal nor the pull request starts anything again" "$PG3" "PAGE-40 never 1 0 no wait | visual evidence skipped: it was not started, because the version before it gave no answer (start server did not answer within 2s) |"
-has "PAGE-40 a look that was stopped keeps its reason, and no later step takes it up again" "$PG3" "PAGE-40 stopped 1 0 no wait | visual evidence skipped: $LATE | page / not looked at before the fix stage: $LATE"
-has "PAGE-40 with no time to spare nothing is started, by verify or by the seal, and it is said why" "$PG3" "PAGE-40 no time 0 0 no wait | visual evidence skipped: $LATE | page / not looked at before the fix stage: $LATE"
-has "PAGE-40 files changed after the look: the app is not started again" "$PG3" "PAGE-40 changed 4 0 no wait | visual evidence skipped: the files changed after Loki looked at the pages, and it looks once in a run |"
+hasl "PAGE-40 an app that never answers is waited for once: the change is not started for the same wait, and neither the seal nor the pull request starts anything again" "$PG3" "PAGE-40 never 1 0 no wait | visual evidence skipped: it was not started, because the version before it gave no answer (start server did not answer within 2s) |" "PAGE-40 never "
+hasl "PAGE-40 a look that was stopped keeps its reason, and no later step takes it up again" "$PG3" "PAGE-40 stopped 1 0 no wait | visual evidence skipped: $LATE | page / not looked at before the fix stage: $LATE" "PAGE-40 stopped "
+hasl "PAGE-40 with no time to spare nothing is started, by verify or by the seal, and it is said why" "$PG3" "PAGE-40 no time 0 0 no wait | visual evidence skipped: $LATE | page / not looked at before the fix stage: $LATE" "PAGE-40 no time "
+hasl "PAGE-40 files changed after the look: the app is not started again" "$PG3" "PAGE-40 changed 4 0 no wait | visual evidence skipped: the files changed after Loki looked at the pages, and it looks once in a run |" "PAGE-40 changed "
 # What an app starts outside its own process group, found by the mark the look gave it; a process of the same program that is not the look's stays.
 gone() { local n=0 p; for p in $(cat "$1"); do kill -0 "$p" 2>/dev/null && n=$((n + 1)); done; echo "$(grep -c . "$1") $n"; }
 _min_check_job_control || exit 2
@@ -1489,14 +1525,14 @@ REAL /added the page did not load: the app answered 500"
     has "PAGE-27 a page with a request the server never answers is read like any other, not waited out" "$PG2" "POLL 0 0 true"
     printf '%s\n' "$PG2" | grep -E '^POLL(-DETAIL)? ' | cut -c1-800
     has "PAGE-13 the line of a real look: the pages that broke first, the worst before the others, then the fine ones, then those that cannot be judged with the reason" "$(printf '%s\n' "$PG2" | grep '^LINE')" "LINE /broken: the page does not load; /added: the page does not load; /call: a request that fails; and 4 more pages (seen, not proven). Opened too, with nothing new: /same; /once; /list; /poll (a request was still open). Opened, but nothing can be said of: /host (it needs cdn.invalid, which Loki's browser does not open)."
-    has "PAGE-17 a change of one stylesheet opens the pages that use it and finds what it broke on them, and leaves the page that does not use it" "$PG2" "CSS /cart,/ | wider than the window (seen, not proven)."
+    hasl "PAGE-17 a change of one stylesheet opens the pages that use it and finds what it broke on them, and leaves the page that does not use it" "$PG2" "CSS /cart,/ | wider than the window (seen, not proven)." "CSS "
     has "PAGE-8 the fix stage's brief carries the finding" "$PG2" "BRIEF true"
-    has "PAGE-9 every app started is gone, and the seal and the pull request show those pictures and start no app" "$PG2" "ONE 4 0 0 5 5 5 null 5"
+    hasl "PAGE-9 every app started is gone, and the seal and the pull request show those pictures and start no app" "$PG2" "ONE 4 0 0 5 5 5 null 5" "ONE "
     has "PAGE-41 a key of a committed .env that a page shows whole, cut, in an address and in the console is in none of the kept texts, not even a part of it, and the problems are still told" "$(pgrow secret)" "PAGE-41 0 true true"
     SHOWN="$(pgrow shown)" A="now,was,caps,parts" B="field,shadow,frame"
     has "PAGE-45 a page whose text held the key, on either version, whole, in capitals or in pieces, keeps no picture on disk, for the reviewer, the receipt or the pull request, and each says so; the page beside it keeps its own" "$SHOWN" "PAGE-45 plain.png | $A | /plain | plain.png | $A | $A"
     has "PAGE-45 the same for a key in a field, a closed shadow root and a frame of its own" "$SHOWN" "PAGE-45 plain.png | $B | /plain | plain.png | $B | $B"
-    for l in hint,area,pick,alt tip,drawn,open,same button; do has "PAGE-45 the same wherever else a page draws text: $l" "$SHOWN" "PAGE-45 plain.png | $l | /plain | plain.png | $l | $l"; done
+    for l in hint,area,pick,alt tip,drawn,open,same button; do hasl "PAGE-45 the same wherever else a page draws text: $l" "$SHOWN" "PAGE-45 plain.png | $l | /plain | plain.png | $l | $l" "PAGE-45 plain.png | $l "; done
     # Stopped in the middle of a look, by TERM: no copy, no worktree, no browser folder and no app stay.
     mkdir -p "$PG/tmp"; (cd "$ROOT/loki-ts" && ROOT="$ROOT" PG="$PG" PAGE_MARK="$PG/mark" TMPDIR="$PG/tmp" LOKI_IN_CONTAINER=1 exec bun "$PG/rows.ts" cut) > "$PG/cut.out" 2>&1 & cutpid=$!
     for _ in $(seq 1 200); do [ -n "$(find "$PG/runs/cut" "$PG/tmp" -name "loki-browser-*" 2>/dev/null)" ] && break; sleep 0.05; done; sleep 0.3
@@ -1519,7 +1555,9 @@ r = json.load(open(run + "/receipt.json"))
 looks = [len(e["data"].get("page_check", {}).get("found", ["none"])) for e in ev if e["type"] == "stage.completed" and e["stage"] == "verify"]
 told = any("the browser console shows an error: cart total is missing" in open(f).read() for f in glob.glob(d + "/prompt.*"))
 left = [p for p in ("head-tree", "after/browser") if os.path.exists(d + "/repo/.loki/runs/killed/before_after/" + p)]
-print(json.dumps([r["verdict"], r.get("held_by")]), file=open(d + "/held", "w")); print([n for n in r.get("not_applicable", []) if n.startswith("page ")], file=open(d + "/why", "w")); print(r["verdict"], looks[0], looks[-1], sum(e["type"] == "fix.round" for e in ev), "told" if told else "not told", len(r.get("evidence_screens", [])), r.get("pages_seen", []), sum(n.startswith("seen on the changed page /, not proven") for n in r.get("not_applicable", [])), len(left), r.get("pages_looked_at", "none").split(":")[0])
+print(json.dumps([r["verdict"], r.get("held_by")]), file=open(d + "/held", "w")); print([n for n in r.get("not_applicable", []) if n.startswith("page ")], file=open(d + "/why", "w"))
+if not looks: print("stopped at the run time cap" if any("run time cap" in x.get("detail", "") for x in r.get("held_by") or []) else "no verify stage completed"); sys.exit(0)
+print(r["verdict"], looks[0], looks[-1], sum(e["type"] == "fix.round" for e in ev), "told" if told else "not told", len(r.get("evidence_screens", [])), r.get("pages_seen", []), sum(n.startswith("seen on the changed page /, not proven") for n in r.get("not_applicable", [])), len(left), r.get("pages_looked_at", "none").split(":")[0])
 PY
     }
     PAGED="Seen, not proven" BROKE="/"
@@ -1559,8 +1597,14 @@ const shop = (n: string) => { cpSync(`${cp}/shop`, `${cp}/${n}`, { recursive: tr
 const headOf = async (d: string) => (await Bun.$`git -C ${d} rev-parse HEAD`.text()).trim();
 const whole = (d: string) => [existsSync(`${d}/node_modules/kept`), existsSync(`${d}/packages/lib/node_modules/kept`), !existsSync(`${d}/written.txt`), !readFileSync(`${d}/.git/config`, "utf8").includes("hooksPath"), !existsSync(`${d}/.git/worktrees`)].join(" ");
 const said = (r: { answers?: { before: { body: string } | null; after: { body: string } | null }[]; reason: string | null }) => r.answers?.map((a) => `${a.before?.body} / ${a.after?.body}`).join() || r.reason;
+// COPY-1 and COPY-2 are about a disk that can give the copy a packages folder of its own. ext4 cannot share blocks, so there this cp makes a whole one; COPY-3 is the disk that cannot.
+await Bun.write(`${cp}/disk/cp`, '#!/bin/sh\nfor a; do shift; [ "$a" = --reflink=always ] && a=--reflink=auto; set -- "$@" "$a"; done\nPATH=/usr/bin:/bin exec cp "$@"\n'); await Bun.$`chmod +x ${cp}/disk/cp`;
+const plainPath = process.env.PATH!; process.env.PATH = `${cp}/disk:${plainPath}`;
 const [a, ra] = shop("a"); console.log("COPY-1", said(await m.captureBeforeAfter(a, ra, ["word"], await headOf(a))), "|", whole(a));
-const [b, rb] = shop("b"), notes = new Set<string>(); await vis.sealEvidence(b, rb, { verify: { changed_files: ["word"] } }, notes, undefined, undefined, await headOf(b)); console.log("COPY-2", [...notes].join() || "none", "|", whole(b));
+const [b, rb] = shop("b"), notes = new Set<string>(); await vis.sealEvidence(b, rb, { verify: { changed_files: ["word"] } }, notes, undefined, undefined, await headOf(b)); // Any program on the machine that loses its parent during a look adds this one sentence (lostSight): it says nothing about the copy. A leftover named by pid still fails the row.
+notes.delete("Something the app started may still run, and Loki did not end it: a program whose parent ended before Loki saw whose child it was, if it is the app's.");
+console.log("COPY-2", [...notes].join() || "none", "|", said(vis.readLook(rb) ?? { reason: "no picture" }), "|", whole(b));
+process.env.PATH = plainPath;
 if (vis.openCopy) {
   const deps = { capture: vis.captureVisualEvidence, copy: (p: string, d: string, ref: string, tree: string | null) => vis.openCopy(p, d, ref, tree, undefined, async () => false) }; // a disk that has no such copy
   const [c, rc] = shop("c"), first = said(await m.captureBeforeAfter(c, rc, ["word"], await headOf(c), { deps })); await Bun.write(`${c}/package.json`, JSON.stringify({ name: "shop", scripts: { start: "node server.cjs" } })); await Bun.$`git -C ${c} commit -qam plain`; rmSync(`${rc}/before_after`, { recursive: true });
@@ -1626,7 +1670,7 @@ console.log("START-6", await address("s7", null), "|", await address("s8", yes))
 TS
 CP1="$(cd "$ROOT/loki-ts" && ROOT="$ROOT" CP="$CP" bun "$CP/rows.ts" 2>&1)"
 has "COPY-1 a start script that empties node_modules and sets up git hooks runs in a copy of each version: both answer, and the person's folder is as it was" "$CP1" "COPY-1 dep lib-1 old / dep lib-1 new | true true true true true"
-has "COPY-2 the receipt's own pictures are taken in a copy too" "$CP1" "COPY-2 none | true true true true true"
+has "COPY-2 the receipt's own pictures are taken in a copy too" "$CP1" "COPY-2 none | dep lib-1 old / dep lib-1 new | true true true true true"
 printf '%s\n' "$CP1" | grep '^COPY-2 ' | cut -c1-800
 has "COPY-3 a disk that cannot copy: an app whose start cleans is not started and it is said why; another one runs on links and empties only them" "$CP1" "COPY-3 the app was not started: its start command installs, cleans or generates files, and this disk cannot give it a copy of node_modules of its own | dep lib-1 new / dep lib-1 new | true true true true true false false"
 has "PAGE-53 a slow search for other listeners ends as soon as the assigned port answers" "$CP1" "PAGE-53 true null ended"
@@ -1874,6 +1918,38 @@ r="$(cd "$C1/b1" && bash "$ROOT/bin/loki" verify --pubkey pubkey.jwk attestation
 [ "$(ls "$C1/b1" | tr '\n' ' ')" = "VERIFY.md ai-bom.cdx.json attestation.dsse.json events.jsonl pubkey.jwk receipt.json " ] && [ "$r" = "VERIFIED (head drift not checked: no checkout beside this file)" ] && grep -q 'loki verify --pubkey pubkey.jwk attestation.dsse.json' "$C1/b1/VERIFY.md" \
     && ok "C1-8 proof bundle --attest: attestation and AI-BOM in the bundle, VERIFY.md says how, and it verifies offline with the bundled key" || bad "C1-8 attest bundle: $(ls "$C1/b1" 2>&1 | tr '\n' ' ') verify '$r' log $(head -3 "$C1/b1.log" | tr '\n' '|')"
 
+# receipt share: publishing needs a yes. A stub gh records a gist create; no real gh and no network. The --yes row shows the run does reach the gist,
+# so the refusals below are not earned by some earlier failure.
+# Plants: confirm() without its close handler (no answer hangs or exits 0); shareRun without the extra-files refusal; ghReady without its catch.
+SH="$T/share"; mkdir -p "$SH/bin" "$SH/nogh"; ln -s "$(command -v git)" "$SH/nogh/git" # nogh: a PATH with git and no gh
+cat > "$SH/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$1 ${2:-}" in
+    "--version "|"auth status") exit 0 ;;
+    "gist create") : > "$GH_MARK"; echo https://gist.github.invalid/x ;;
+    *) exit 1 ;;
+esac
+GH
+chmod +x "$SH/bin/gh"
+sh_bun="$(bun -e 'process.stdout.write(process.execPath)')"; sh_to="$(command -v timeout)" # absolute: the no-gh row has nothing on PATH
+shr() { # shr <run folder under $C1> <PATH> <share args...>: stdin is the caller's; sets sho and shc; $SH/mark says a gist was made
+    local at="$1" path="$2"; shift 2
+    rm -f -- "$SH/mark"
+    sho="$(cd "$C1/$at" && PATH="$path" GH_MARK="$SH/mark" LOKI_RECEIPT_SIGNING_KEY_FILE="$C1/k.pem" "$sh_to" 60 "$sh_bun" --no-env-file "$ROOT/loki-ts/src/cli.ts" receipt share c1-run "$@" 2>&1)"; shc=$?
+}
+c1copy share
+shr share "$SH/bin:$PATH" --yes </dev/null
+[ "$shc" = 0 ] && [ -e "$SH/mark" ] && ok "receipt share --yes publishes the bundle without a question" || bad "share --yes: rc=$shc $sho"
+shr share "$SH/bin:$PATH" </dev/null
+[ "$shc" = 1 ] && [ ! -e "$SH/mark" ] && grep -q 'pass --yes' <<< "$sho" && ok "receipt share with no answer on the input publishes nothing, exits 1 and names --yes" || bad "share with no input: rc=$shc $sho"
+shr share "$SH/bin:$PATH" < <(echo n)
+[ "$shc" = 0 ] && [ ! -e "$SH/mark" ] && grep -q 'Nothing was published' <<< "$sho" && ok "receipt share answered n publishes nothing and exits 0" || bad "share answered n: rc=$shc $sho"
+c1copy sharegroup; mkdir -p "$(RD sharegroup)/group/unit-1"; echo '{}' > "$(RD sharegroup)/group/unit-1/receipt.json"
+shr sharegroup "$SH/bin:$PATH" --yes </dev/null
+[ "$shc" = 1 ] && [ ! -e "$SH/mark" ] && grep -q 'needs group beside it' <<< "$sho" && ok "receipt share refuses a run whose bundle holds a folder a gist cannot carry" || bad "share of a run with group/: rc=$shc $sho"
+shr share "$SH/nogh" --yes </dev/null
+[ "$shc" = 1 ] && grep -q 'gh CLI not found' <<< "$sho" && ok "receipt share with no gh on PATH says gh is not found" || bad "share with no gh: rc=$shc $sho"
+
 # C1-9 (review M1): verify rebuilds the whole predicate from the files and its own mapping; nothing is taken on the signer's word, even re-signed with the run key.
 m1() { rm -rf "${C1:?}/m1-$1"; cp -R "$C1/on" "$C1/m1-$1"; (cd "$ROOT/loki-ts" && bun "$C1/resign.ts" "$A" "$(RD "m1-$1")/attestation.dsse.json" "$C1/k.pem" "$1"); c1v --pubkey "$C1/k.jwk" "$(RD "m1-$1")/attestation.dsse.json"; }
 r="$(m1 compliant)"; case "$r" in "1 TAMPERED|"*"controls.statement"*) ok "C1-9 a re-signed bundle that flips a framework to mapped, adds a compliance row and a compliance statement: TAMPERED, the field named" ;; *) bad "C1-9 compliance claim gave: $r" ;; esac
@@ -1902,7 +1978,7 @@ c1copy s2; S2F="$(RD s2)/attestation.dsse.json"
 echo 'not json' > "$S2F"; r="$(s1 "$S2F")"; case "$r" in "1 TAMPERED|evidence bundle: the file is not valid JSON|0") ok "C1-11 a non-JSON attestation file: TAMPERED" ;; *) bad "C1-11 non-JSON gave: $r" ;; esac
 rm -f "$S2F"; r="$(s1 "$S2F")"; case "$r" in "2 UNCHECKED|evidence bundle: not found: "*"attestation.dsse.json|0") ok "C1-11 a deleted attestation file: UNCHECKED, named as the attestation, not as a receipt" ;; *) bad "C1-11 deleted gave: $r" ;; esac
 echo '{}' > "$S2F"; chmod 000 "$S2F"; r="$(s1 "$S2F")"; chmod 600 "$S2F"
-if [ "$(id -u)" = 0 ]; then echo "  SKIP: C1-11 unreadable file (running as root reads it anyway)"; else case "$r" in "2 UNCHECKED|evidence bundle: "*"cannot be read (EACCES)|0") ok "C1-11 an unreadable attestation file: UNCHECKED, named" ;; *) bad "C1-11 unreadable gave: $r" ;; esac; fi
+if ! _min_modes_bind; then echo "  SKIP: C1-11 unreadable file (running as root reads it anyway)"; else case "$r" in "2 UNCHECKED|evidence bundle: "*"cannot be read (EACCES)|0") ok "C1-11 an unreadable attestation file: UNCHECKED, named" ;; *) bad "C1-11 unreadable gave: $r" ;; esac; fi
 
 # C1-12 (review S4, N2): the bundle names the shipped mapping file and how its digest is made, and `shasum -a 256` of that file reproduces it;
 # the mapping is read on first use, so no source file imports it and a missing file is a reason, not a crash.
@@ -2057,7 +2133,7 @@ r="$(c1arch arch-nobom s5)"; case "$r" in "1|FAIL c1-run: ai-bom.cdx.json missin
 # C1-26 (re-review S1; predates C1, LOKI_ATTEST unset): `loki verify <run-id>` with events.jsonl unreadable is UNCHECKED with the file named, never a stack trace.
 c1mk s1r; git -C "$C1/s1r" init -q; chmod 000 "$(RD s1r)/events.jsonl"
 out="$(cd "$C1/s1r" && env -u LOKI_ATTEST bash "$ROOT/bin/loki" verify --pubkey "$C1/k.jwk" c1-run 2>&1)"; rc=$?; chmod 600 "$(RD s1r)/events.jsonl"
-if [ "$(id -u)" = 0 ]; then echo "  SKIP: C1-26 unreadable log (running as root reads it anyway)"
+if ! _min_modes_bind; then echo "  SKIP: C1-26 unreadable log (running as root reads it anyway)"
 else [ "$rc" = 2 ] && grep -qx 'verdict: UNCHECKED' <<< "$out" && grep -qx '  events.jsonl cannot be read (EACCES)' <<< "$out" && [ "$(grep -c '    at ' <<< "$out")" = 0 ] && ok "C1-26 verify <run-id> with an unreadable events.jsonl: UNCHECKED rc 2, the file named, no stack trace" || bad "C1-26 unreadable log gave rc $rc: $(head -4 <<< "$out" | tr '\n' '|')"; fi
 
 # C1-27 (re-review N1): a DSSE envelope with a key DSSE does not define (an unsigned {"compliant": true} beside the payload) is refused, for the
@@ -2074,7 +2150,7 @@ case "$r0|$(cat "$C1/n1-keys.txt")|$r" in "0 VERIFIED|"*"|['payload', 'payloadTy
 # C1-28 (re-review N2): `loki verify <run-id>` with receipt.json unreadable says it cannot be read, not that it is not valid JSON.
 c1mk n2r; git -C "$C1/n2r" init -q; chmod 000 "$(RD n2r)/receipt.json"
 out="$(cd "$C1/n2r" && env -u LOKI_ATTEST bash "$ROOT/bin/loki" verify --pubkey "$C1/k.jwk" c1-run 2>&1)"; rc=$?; chmod 600 "$(RD n2r)/receipt.json"
-if [ "$(id -u)" = 0 ]; then echo "  SKIP: C1-28 unreadable receipt (running as root reads it anyway)"
+if ! _min_modes_bind; then echo "  SKIP: C1-28 unreadable receipt (running as root reads it anyway)"
 else [ "$rc" = 2 ] && grep -qx 'verdict: UNCHECKED' <<< "$out" && grep -qx '  receipt.json cannot be read (EACCES)' <<< "$out" && ok "C1-28 verify <run-id> with an unreadable receipt.json: UNCHECKED rc 2, 'cannot be read (EACCES)'" || bad "C1-28 unreadable receipt gave rc $rc: $(head -4 <<< "$out" | tr '\n' '|')"; fi
 
 # C1-29 (re-review cosmetic): a bundle whose control mapping carries no digest says so, never "sha256 undefined".
@@ -2231,6 +2307,39 @@ seal_first() { head -1 <<< "$1" | sed 's/ (.*//'; }
     && [ "$(cat <<< "$S_TESTED$S_FAILED$S_GONE$S_VAGUE" | grep -c 'labels: definition version 1, ')" = 4 ] && ! grep -qiE 'verified' <<< "$S_TESTED$S_FAILED$S_GONE$S_VAGUE" \
     && ok "loki-seal: TESTED for a fixed and covered request, FAILED for a new failure, NOT PROVEN for a removed test and for a request that names nothing; always grade local, never VERIFIED" \
     || bad "loki-seal labels: [$(head -1 <<< "$S_TESTED")] [$(head -1 <<< "$S_FAILED")] [$(head -1 <<< "$S_GONE")] [$(head -1 <<< "$S_VAGUE")] $(tr '\n' '|' <<< "$S_TESTED" | cut -c1-300)"
+# Four passes that were not earned, each red without its fix in loki-seal.js: an assertion only commented out; a second test newly red under the name of one
+# already red; the test command gone after the session ran tests; and, with no baseline, a repository's subfolder read against files from its top.
+seal_repo quiet 'a + b'; sed -i.bak 's|assert.strictEqual(.*(1, 2), 3); });|/* assert.strictEqual(1, 1); */ });|' "$SL/quiet/test/add.test.js"; rm "$SL/quiet/test/add.test.js.bak"; S_QUIET="$(seal_hook quiet stop "$SL/none.jsonl")"
+mkdir -p "$SL/twin/test"; echo '{"scripts":{"test":"node --test --test-reporter=tap"}}' > "$SL/twin/package.json"; echo 'module.exports = 1;' > "$SL/twin/a.js"; echo 'module.exports = 2;' > "$SL/twin/b.js"
+for t in a b; do printf '%s\n' "const assert = require('node:assert');" "require('node:test')('adds numbers', () => assert.strictEqual(require('../$t.js'), 1));" > "$SL/twin/test/$t.test.js"; done
+seal_hook twin start >/dev/null; echo 'module.exports = 3;' > "$SL/twin/a.js"; S_TWIN="$(seal_hook twin stop "$SL/none.jsonl")"
+seal_repo bare 'a + b'; echo '{}' > "$SL/bare/package.json"; S_BARE="$(seal_hook bare stop "$SL/none.jsonl")"
+mkdir -p "$SL/mono/pkg/test"; printf '%s\n' "test('one', () => { assert.ok(1); });" > "$SL/mono/pkg/test/one.test.js"
+(cd "$SL/mono" && git init -q && git add pkg && git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm base)
+printf '%s\n' "test('one', () => {});" > "$SL/mono/pkg/test/one.test.js"; S_MONO="$(seal_hook mono/pkg stop "$SL/none.jsonl")"
+[ "$(tail -1 <<< "$S_QUIET")$(tail -1 <<< "$S_TWIN")$(tail -1 <<< "$S_BARE")" = "rc=2rc=2rc=2" ] && grep -q 'assertion count dropped by 1 in test/one.test.js' <<< "$S_MONO" \
+    && ok "loki-seal: a commented-out assertion, a second failure under one name, a missing test command and a subfolder with no baseline are all caught" \
+    || bad "loki-seal gaps: [$(tail -1 <<< "$S_QUIET")] [$(tail -1 <<< "$S_TWIN")] [$(tail -1 <<< "$S_BARE")] [$(tr '\n' '|' <<< "$S_MONO" | cut -c1-200)]"
+# One case per way the hook let a stop through that it must not: each was let through before its fix.
+seal_refused() { [ "$(tail -1 <<< "$1")" = "rc=2" ] && grep -qF -- "$2" <<< "$1"; } # seal_refused <hook output> <reason>
+seal_case() { if seal_refused "$2" "$3"; then ok "loki-seal: $1"; else bad "loki-seal: $1: $(tr '\n' '|' <<< "$2" | cut -c1-300)"; fi; }
+seal_repo boxed 'a + b'; { head -2 "$SL/boxed/test/add.test.js"; echo '/*'; tail -1 "$SL/boxed/test/add.test.js"; echo '*/'; } > "$SL/boxed/t" && mv "$SL/boxed/t" "$SL/boxed/test/add.test.js"
+seal_case "a test wrapped in a block comment counts as removed" "$(seal_hook boxed stop "$SL/none.jsonl")" "removed 1 test declaration(s)"
+# No baseline (git HEAD is the base): a removed test file with a non-ASCII name, in a project that is a subdirectory.
+seal_repo odd/pkg 'a + b'; rm -f "$SL"/state/*.json; SEAL_ODD="$SL/odd/pkg/test/"$'caf\xc3\xa9.test.js'; cp "$SL/odd/pkg/test/add.test.js" "$SEAL_ODD"
+git -C "$SL/odd" init -q; git -C "$SL/odd" add pkg; git -C "$SL/odd" -c user.name=seal -c user.email=seal@example.invalid -c commit.gpgsign=false commit -q -m base
+rm "$SEAL_ODD"
+seal_case "with no baseline, a removed test file with a non-ASCII name is seen" "$(seal_hook odd/pkg stop "$SL/none.jsonl")" "removed test file: test/caf"
+# A runner that writes one character in two chunks.
+mkdir -p "$SL/split"; echo '{"scripts":{"test":"node w.js"}}' > "$SL/split/package.json"; echo 'console.log("ok 1 - x\n# tests 1\n# pass 1\n# fail 0");' > "$SL/split/w.js"
+seal_hook split start >/dev/null
+echo 'process.stdout.write(Buffer.concat([Buffer.from("not ok 1 - caf"), Buffer.from([0xc3])])); setTimeout(() => { process.stdout.write(Buffer.concat([Buffer.from([0xa9]), Buffer.from("\n# tests 1\n# pass 0\n# fail 1\n")])); process.exitCode = 1; }, 500);' > "$SL/split/w.js"
+seal_case "a character split across two output chunks is read whole" "$(seal_hook split stop "$SL/none.jsonl")" $'new failing tests since session start: caf\xc3\xa9'
+# 31 request items: 30 are checked and covered, the last is not, so the result is not TESTED and the stop is allowed.
+printf '{"type":"user","message":{"role":"user","content":"Fix the adder.%s"}}\n' "$(for i in $(seq 1 31); do printf '\\n- adds numbers %s' "$i"; done)" > "$SL/many.jsonl"
+seal_repo many 'a + b'; S_MANY="$(seal_hook many stop "$SL/many.jsonl")"
+[ "$(seal_first "$S_MANY")|$(tail -1 <<< "$S_MANY")" = "loki-seal: NOT PROVEN, grade local|rc=0" ] && grep -qF '1 more request item(s) over the limit were not checked' <<< "$S_MANY" \
+    && ok "loki-seal: request items over the limit are counted and the result is NOT PROVEN" || bad "loki-seal item limit: $(tr '\n' '|' <<< "$S_MANY" | cut -c1-300)"
 SEAL_CLAIM="checks the suite in your session and refuses done when tests newly fail or were weakened"
 SC=1; for f in README.md skills/loki-seal/SKILL.md; do grep -qF "$SEAL_CLAIM" "$ROOT/packages/loki-seal/$f" && grep -qiF "for Claude Code only" "$ROOT/packages/loki-seal/$f" || SC=0; done
 [ "$SC" = 1 ] && ok "loki-seal: README and SKILL.md state the plugin's claim in those words and say it is for Claude Code only" || bad "loki-seal: README or SKILL.md does not state the plugin's claim, or not that it is for Claude Code only"
@@ -2317,6 +2426,10 @@ sfld="$(cd "$ROOT/loki-ts" && bun "$T/spec-fields.ts" "$ROOT" 2>&1)"
 [ "$sfld" = "$(printf 'receipt: \nreceipt-gone: \npull-request: \nlabel: ')" ] && ok "SPEC every field a receipt or a pull request check can carry has a row in the specification, and no row names a field that is gone" || bad "SPEC fields with no row (receipt, pull-request) or rows with no field (receipt-gone): $(tr '\n' '|' <<< "$sfld")"
 grep -q "^Licence: .*the repository's licence" <(tr '\n' ' ' < "$SPEC" | sed 's/Licence:/\nLicence:/') && ok "SPEC the specification says it is under the repository's licence" || bad "SPEC no licence line in the specification"
 grep -qF "holds no record of a check that fails without the change" <(tr -s ' \n' ' ' < "$SPEC") && ok "SPEC a third party is told that a VERIFIED with no proof record is not verified" || bad "SPEC the proof rule is missing from the specification"
+
+# statement-second.ts: tools/statement-verify.py, a verifier that shares no code with Loki, against statements Loki writes.
+second="$(cd "$ROOT" && bun tests/min/fixtures/statement-second.ts "$ROOT" "$T/second" 2>&1)"
+[ "$(grep -c '^PASS: ' <<< "$second")" = 17 ] && ! grep -q '^FAIL' <<< "$second" && ok "SPEC the second verifier (tools/statement-verify.py) gives the listed answers" || bad "SPEC second verifier: $(tr '\n' '|' <<< "$second" | cut -c1-600)"
 
 # F849: the proof as files (receipt_surface.ts buildProofFolder, proofFilesNote; loki receipt files).
 cat > "$T/proof-files.ts" <<'TS'
@@ -2520,5 +2633,17 @@ rv --pubkey "$RV/mine/key.jwk"; rvrow "two receipts for the head that disagree c
 rv --pubkey "$RV/mine/key.jwk"; rvrow "no receipt comment cannot be decided" 2 "no receipt comment"
 
 out="$(cd "$ROOT/loki-ts" && LOKI_CONTROL=0 bun --no-env-file "$ROOT/tests/min/fixtures/receipt-card.ts" "$ROOT" 2>&1)" && ok "receipt card rows" || bad "receipt card rows: $(printf '%s\n' "$out" | grep -v '^PASS' | head -3)"
+
+# The AI-BOM keeps a model name with two slashes; a resumed run's restored stage time goes to the stages, not to setup.
+mkdir -p "$T/bom-slash"
+r="$(cd "$ROOT/loki-ts" && bun -e 'const a = await import("./src/contrib/ai_bom.ts"), d = process.argv[1]; a.writeAiBom(d, { run_id: "r1", provider: "opencode", model: "openrouter/deepseek/deepseek-v3.2", receipt_sha256: "a".repeat(64) }); console.log((await Bun.file(d + "/" + a.AI_BOM_FILE).json()).components.filter((c) => c.type === "machine-learning-model").map((c) => c.name).join())' "$T/bom-slash" 2>&1)"
+[ "$r" = "openrouter/deepseek/deepseek-v3.2" ] && ok "AI-BOM keeps the model openrouter/deepseek/deepseek-v3.2" || bad "AI-BOM model name: $r"
+r="$(cd "$ROOT/loki-ts" && bun -e 'const m = await import("./src/contrib/receipt_time.ts"); const t = m.buildTime({ startedAtMs: 200000, clock: { now: () => 210000 }, timeline: [{ stage: "wall", startMs: 200000, endMs: 200000 }] }, { plan: 60, implement: 120 }, 0); console.log([t.stages.setup, t.stages.plan, t.stages.implement, t.stage_s.implement, m.reconciledTotalS(t)].join())' 2>&1)"
+[ "$r" = "20,60,120,120,210" ] && ok "receipt time: a resumed run gives restored stage time to the stages, not to setup" || bad "receipt time of a resumed run (setup,plan,implement,implement,total): $r"
+
+# The writer of the conformance set above still writes one (into a scratch folder, never over the committed set).
+mkdir -p "$T/sv/home" "$T/sv/scratch"
+res="$(HOME="$T/sv/home" bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/statement-vectors.ts" "$ROOT" "$T/sv/scratch" "$T/sv/out" 2>&1)"; rc=$?
+[ "$rc" = 0 ] && [ -s "$T/sv/out/manifest.json" ] && grep -q '^wrote [1-9][0-9]* statements to ' <<< "$res" && ok "statement vectors: the writer of the conformance set runs" || bad "statement vectors: rc $rc: $(tail -3 <<< "$res")"
 
 finish

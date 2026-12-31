@@ -33,7 +33,8 @@ ARGUMENTS:
 OPTIONS:
     --base <ref>       Same as the argument.
     --out <dir>        Where the evidence goes. Default: .loki/verify
-    --block-on <list>  Severities that block, with commas. Default: critical,high
+    --block-on <list>  Severities that block, with commas: critical, high, medium,
+                       low or none. Default: critical,high
     --no-llm           Do not ask a model to read the diff. The verdict and the exit
                        code are the same either way.
     --json             Print the evidence document on stdout
@@ -82,7 +83,9 @@ OPTIONS:
 GATES:
     build              npm, go or cargo, when the project has a build command
     tests              the project's npm test (vitest, jest, mocha), pytest or
-                       unittest, go test, cargo test, node --test
+                       unittest, go test, cargo test, node --test, and the Maven,
+                       Gradle, .NET or javac suite. A correct fix under Java, .NET,
+                       mocha, ava or a custom npm script reads CONCERNS today
     static_analysis    syntax of the changed files (node, tsc or bun, python, bash -n)
     nomock             a list or table whose rows are made up in the source
     secret_scan        gitleaks when it is installed, else Loki's own key patterns

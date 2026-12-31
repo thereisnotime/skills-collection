@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Fixture for the 13.3.0 watch lane (loki-ts/src/util/drift_watch.ts). Prints "ok ..." or "bad ..." lines, exits 1 on any bad.
 // New file: no fixture owns the drift watch. No model, no network: the model call is the deps.ask stub. Runs under a throwaway HOME made here.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -105,6 +106,22 @@ const paused = (seat: ReturnType<typeof mkSeat>): boolean => { const f = join(se
   const ev = await run(seat, async () => "tell");
   delete process.env["LOKI_WATCH_PAUSE_AT"];
   check(ev.some((e) => e.t === "watch.paused" && JSON.stringify(e).includes("outside the plan's files")), "a single run counts edits outside its plan's files");
+}
+// 4c. a planned file with a non-ASCII name is not counted as outside the plan
+{
+  const seat = mkSeat("utf");
+  const git = (...args: string[]): string => Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: seat.cwd }).stdout.toString().trim();
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "base");
+  writeFileSync(join(seat.runDir, "plan-scope.json"), JSON.stringify({ files: ["src"] }));
+  writeFileSync(join(seat.runDir, "events.jsonl"), `${JSON.stringify({ v: 1, seq: 0, ts: "2026-01-01T00:00:00Z", run: seat.runId, type: "stage.completed", stage: "intake", data: { base_sha: git("rev-parse", "HEAD") } })}\n`);
+  mkdirSync(join(seat.cwd, "src"), { recursive: true });
+  writeFileSync(join(seat.cwd, "src/caf\u00e9.ts"), "x");
+  process.env["LOKI_WATCH_PAUSE_AT"] = "far_edits=1";
+  plant(seat, "evil.example.net", 1);
+  await run(seat, async () => "tell");
+  delete process.env["LOKI_WATCH_PAUSE_AT"];
+  check(!paused(seat), "a planned file with a non-ASCII name is inside the plan");
 }
 // 5. pure helpers
 {

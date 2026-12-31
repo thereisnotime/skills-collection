@@ -102,12 +102,13 @@ FG="$(mktemp -d "$T/fakegh.XXXXXX")"
 cat > "$FG/gh" <<'GH'
 #!/usr/bin/env bash
 if [ "$1 $2" = "workflow view" ]; then [ "$3" = "PR fast tier" ]; exit $?; fi
+if [ "$1 $2" = "workflow list" ]; then [ -z "${FAKE_LIST_FAIL:-}" ] || exit 1; echo "PR fast tier"; [ -z "${FAKE_EXTRA:-}" ] || echo "$FAKE_EXTRA"; exit 0; fi
 d="$(dirname "$0")"
 if [ "$1 $2" = "run view" ]; then echo "$3" >> "$d/viewed"; [ "$4 $5" = "--json jobs" ] && cat "$d/jobs.$3.json" 2>/dev/null; exit $?; fi
 [ "$1 $2" = "run list" ] || exit 2
 if [ "$3 $4" = "--workflow Release" ]; then cat "$d/runs.json" 2>/dev/null; exit $?; fi
 wf="" sha=""; while [ $# -gt 0 ]; do case "$1" in --workflow) wf="$2"; shift ;; --commit) sha="$2"; shift ;; esac; shift; done
-[ "$wf" = "PR fast tier" ] || exit 1
+if [ "$wf" != "PR fast tier" ]; then [ "$wf" = "${FAKE_EXTRA:-}" ] || exit 1; exit "${FAKE_EXTRA_RC:-0}"; fi
 if [ "$sha" = "$(git rev-parse HEAD)" ]; then r="$FAKE_HEAD"; else r="$FAKE_PARENT"; fi
 case "$r" in none) exit 0 ;; hang) sleep 20; exit 0 ;; error) exit 1 ;; *) printf '%s\t4242\n' "$r" ;; esac
 GH
@@ -117,6 +118,8 @@ r0="$(cd "$ROOT" && env -u LOKI_RELEASE_CI_WORKFLOWS PATH="$FG:$PATH" FAKE_HEAD=
 [ "$r0" = 0 ] && ok "release CI-green: with no workflow listed (the default) no CI run is required, even when gh fails" || bad "release CI-green default: exit $r0 with no workflow listed (want 0)"
 r="$(ci success failure) $(ci failure success) $(ci none success) $(ci none failure) $(ci none none) $(ci error success) $(ci hang success 1) $(ci cancelled success)"
 [ "$r" = "0 6 0 6 6 6 6 6" ] && ok "release CI-green: success on HEAD ships; red on HEAD, a red parent when HEAD has no run, no run at all, a gh error, a gh timeout and a cancelled run each refuse with exit 6 ($r)" || bad "release CI-green exit codes: $r (want 0 6 0 6 6 6 6 6)"
+r="$(FAKE_EXTRA=required-ci ci success success) $(FAKE_EXTRA=required-ci ci none success) $(FAKE_EXTRA=required-ci FAKE_EXTRA_RC=1 ci success success) $(FAKE_LIST_FAIL=1 ci success success)"
+[ "$r" = "6 6 6 6" ] && ok "release CI-green: a second listed workflow with no run (on HEAD or the parent) or an unreadable run list, and a failed workflow list, each refuse" || bad "release CI-green partial runs: $r (want 6 6 6 6)"
 awk '/^run_ship\(\)/{f=1} f && /ship_require_ci_green/{c=NR} f && /ship_prepare_exception/{b=NR; exit} END{exit !(c && b && c < b)}' "$ROOT/scripts/release.sh" && ok "release CI-green: --ship runs the CI check before its first write (the version bump)" || bad "release CI-green: --ship does not run ship_require_ci_green before the bump"
 
 # RELEASE RUN IN FLIGHT (scripts/release.sh ship_release_idle, polled by --ship before the push): a run holds until its job publishing-done has
@@ -616,6 +619,20 @@ if (
 ); then ok "release evidence EV5g: only owned fixture jobs can be stopped and waits are bounded"
 else bad "release evidence EV5g: unsafe fixture ownership or wait"; fi
 
+# The scheduler's rounds (--failed, shards, --jobs), driven on a throwaway repository with stub suites.
+bun "$ROOT/tests/min/fixtures/local-ci-runner.ts" "$ROOT" "$T/ci-runner" >"$T/ci-runner.out" 2>&1
+ci_rc=$?
+ci_rows=0
+while IFS= read -r line; do
+    case "$line" in
+        'PASS '*) ok "local-ci runner: ${line#PASS }"; ci_rows=$((ci_rows + 1)) ;;
+        'FAIL '*) bad "local-ci runner: ${line#FAIL }"; ci_rows=$((ci_rows + 1)) ;;
+    esac
+done <"$T/ci-runner.out"
+if [ "$ci_rows" -eq 0 ] || { [ "$ci_rc" != 0 ] && ! grep -q '^FAIL ' "$T/ci-runner.out"; }; then
+    bad "local-ci runner: exit $ci_rc after $ci_rows rows: $(tail -3 "$T/ci-runner.out" | tr '\n' ' ')"
+fi
+
 # Interrupt only this new scheduler after it has recorded its own test worker.
 mkdir -p "$T/ci-stop"
 printf '%s\n' 'ps() { return 1; }' > "$T/ci-stop/no-ps"
@@ -727,13 +744,15 @@ truth = home / ".loki-dev/truth"
 scores, custody = truth / "scores", truth / "custody"
 scores.mkdir(parents=True, mode=0o700)
 custody.mkdir(mode=0o700)
+for folder in (home, home/".loki-dev", truth, scores, custody):
+    folder.chmod(0o700)  # custody refuses a folder its group can write, which a umask of 002 would make
 env = dict(os.environ, HOME=str(home), LOKI_RELEASE_EVIDENCE_DIR=str(base), LOKI_RELEASE_EVIDENCE_REPO=repo,
            LOKI_TRUTH_DIR=str(scores), LOKI_LEVER_DB=str(base), LOKI_RELEASE_REAL_RUNS_MIN="5",
            GIT_AUTHOR_DATE="2026-12-01T00:00:00Z", GIT_COMMITTER_DATE="2026-12-01T00:00:00Z")
 for sub in ("suite", "false-verified"):
     (base / sub).mkdir()
 suites = subprocess.check_output(["bash", "scripts/local-ci.sh", "--list"], cwd=root, text=True).split()
-manifest = {"name":"x", "version":"9.9.9", "bin":{"x":"bin/x"}, "files":["VERSION","bin/","loki-ts/dist/","packages/control-plane/dist/","packages/control-plane/ui/dist/"]}
+manifest = {"name":"loki-mode", "version":"9.9.9", "bin":{"x":"bin/x"}, "files":["VERSION","bin/","loki-ts/dist/","packages/control-plane/dist/","packages/control-plane/ui/dist/"]}
 payload = {"package.json":json.dumps(manifest).encode(), "VERSION":b"9.9.9\n", "bin/x":b"demo",
            "loki-ts/dist/loki.js": b'const version="9.9.9";', "loki-ts/dist/chunk.js":b"second file",
            "packages/control-plane/dist/server.js": b"server", "packages/control-plane/dist/pg-worker.js":b"worker",
@@ -742,8 +761,14 @@ for name, data in payload.items():
     target = source / name
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
-# Intentionally excluded by loki-ts/.npmignore.
+(source/"bin/x").chmod(0o755)
+# Keep build-only bytes invisible to Git, as in the real release checkout.
+(source/".gitignore").write_text("/loki-ts/dist/chunk.js.map\n/packages/github-app/dist/\n")
 (source/"loki-ts/dist/chunk.js.map").write_text("{}")
+app_files = {"packages/github-app/src/server.ts":"export {};", "packages/github-app/package.json":"{}", "packages/github-app/bun.lock":"{}"}
+for name, contents in app_files.items():
+    (source/name).parent.mkdir(parents=True, exist_ok=True)
+    (source/name).write_text(contents)
 policy = Path("benchmarks/sets/PREDICTIONS.json")
 gate = json.loads((source/policy).read_text())["gates"][0]
 second = dict(gate, set="second", gate="C2", label_version=2,
@@ -758,15 +783,17 @@ sha = lambda raw: hashlib.sha256(raw).hexdigest()
 (source/scorer).write_text("# synthetic scorer only")
 inventory = policy.with_name("MANIFEST.json")
 (source/inventory).write_text(json.dumps({"sets":{g["set"]:{"heldout":{"plain_sha256":sha(("toy-"+g["set"]).encode())}} for g in (gate, second)}}))
-git("add", "--", *payload, "loki-ts/dist/chunk.js.map", str(policy), scorer, str(inventory))
+git("add", "--", *payload, ".gitignore", *app_files, str(policy), scorer, str(inventory))
 git("commit", "-q", "-m", "prepared candidate")
 head = git("rev-parse", "HEAD")
-def pack(entries=None):
+def pack(entries=None, modes=None):
     with tarfile.open(pkg, "w:gz") as a:
         for name, data in (payload.items() if entries is None else entries):
             entry = tarfile.TarInfo("package/" + name)
             if name == "bin/x":
                 entry.mode = 0o755
+            if modes and name in modes:
+                entry.mode = modes[name]
             if data is None:
                 entry.type, entry.linkname = tarfile.SYMTYPE, "VERSION"
                 a.addfile(entry)
@@ -781,7 +808,10 @@ del score["tag"]
 score["engine"].update(sha=head, package_sha256=digest)
 # The scorer partitions the same correct cases. Individually in-range counts can still be impossible.
 import runpy
-assess = runpy.run_path(str(Path(root)/"scripts/release_evidence.py"))["assess"]
+release_reader = runpy.run_path(str(Path(root)/"scripts/release_evidence.py"))
+assess, package_identity = release_reader["assess"], release_reader["package_identity"]
+enterprise = runpy.run_path(str(Path(root)/"deploy/helm/enterprise-verdict.py"))
+package_match, distribution_match = enterprise["package_match"], enterprise["distribution_match"]
 subset = deepcopy(score)
 subset["counts"].update(correct_verified=5, wrong_holds=1)
 subset["totals"]["wrong_holds"] = 6
@@ -944,6 +974,212 @@ for before, after in [("run 1"," run  0 "), (",1.00,",",,"), (head,"0"*40), (dig
 ledger_file.write_text(runs)
 stamped = dict(payload)
 stamped["package.json"] = json.dumps(dict(manifest, gitHead=head)).encode()
+package = pkg.resolve()
+def identity(strict=False):
+    return package_identity(package, "9.9.9", manifest, source, head, require_head=strict)
+assert identity() == (digest, None), "ordinary candidate accepts a package without gitHead"
+assert identity(True) == (digest, "packed manifest or gitHead mismatch")
+assert not package_match(source, head, package, head, digest), "exact unstamped bytes cannot qualify for strict binding"
+stamped_sha = pack(stamped.items())
+assert identity() == identity(True) == (stamped_sha, None)
+assert package_match(source, head, package, head, stamped_sha)
+assert not package_match(source, "a"*40, package, "a"*40, stamped_sha), "supplied revisions must be anchored to actual HEAD"
+git("update-index", "--assume-unchanged", "VERSION")
+try:
+    assert not package_match(source, head, package, head, stamped_sha), "assume-unchanged hides candidate changes"
+finally:
+    git("update-index", "--no-assume-unchanged", "VERSION")
+git("update-index", "--skip-worktree", "VERSION")
+try:
+    assert not package_match(source, head, package, head, stamped_sha), "skip-worktree hides candidate changes"
+finally:
+    git("update-index", "--no-skip-worktree", "VERSION")
+assert not package_match(source, head, package, head, digest), "archive digest from the unstamped artifact cannot authorize a stamped one"
+assert not package_match(source, head, package, "0"*40, stamped_sha), "the expected source commit must match the checkout"
+# No registry calls. The release reader sees the captured archive and
+# three separate responses, and the assessor reopens the retained bytes.
+import base64
+capture = Path(t).resolve()/"npm-observation"
+capture.mkdir(mode=0o700)
+actual = capture/"loki-mode-9.9.9.tgz"
+actual.write_bytes(package.read_bytes())
+custodian = capture/"npm-live.json"
+sri = "sha512-" + base64.b64encode(hashlib.sha512(actual.read_bytes()).digest()).decode("ascii")
+dist = dict(tarball="https://registry.npmjs.org/loki-mode/-/loki-mode-9.9.9.tgz",integrity=sri)
+metadata = dict(name="loki-mode",version="9.9.9",gitHead=head,dist=dist)
+for label in ("version","latest","next"):
+    private(capture/(label+".json"), metadata)
+retain = release_reader["retain_distribution"]
+def refuse_capture(expected):
+    try:
+        retain(source, head, expected, actual, capture)
+    except (ValueError, OSError):
+        return
+    raise AssertionError("unexpected distribution receipt")
+refuse_capture(stamped_sha)  # no original publisher record
+publisher = dict(schema="loki.npm-publisher/1",package="loki-mode",version="9.9.9",revision=head,
+                 sha256=stamped_sha,run_id="123456",pack_attempt="1",publish_attempt="2",result="published")
+for edit in (dict(result="preexisting"),dict(pack_attempt="3"),dict(publish_attempt=False),dict(run_id="0"),
+             dict(version="9.9.8"),dict(sha256=digest),dict(revision="1"*40)):
+    private(capture/"publisher.json",dict(publisher,**edit))
+    refuse_capture(stamped_sha)
+    assert not custodian.exists()
+private(capture/"publisher.json", publisher)
+refuse_capture(digest)
+private(capture/"latest.json",dict(metadata,version="9.9.8"))
+refuse_capture(stamped_sha)
+assert not custodian.exists()
+private(capture/"latest.json", metadata)
+handoff = retain(source, head, stamped_sha, actual, capture)
+receipt_row = json.loads(custodian.read_bytes())
+custodian_sha = sha(custodian.read_bytes())
+assert receipt_row["files"] == len(release_reader["inventory"](source,manifest["files"]))
+assert receipt_row["integrity"] == sri and handoff["distribution_receipt_sha256"] == custodian_sha
+assert handoff["publication_confirmed"] is False
+refuse_capture(stamped_sha)
+assert sha(custodian.read_bytes()) == custodian_sha, "an issued receipt cannot be overwritten"
+def distributed(package_sha=stamped_sha, receipt_file=custodian, receipt_sha=custodian_sha, commit=head, archive=actual):
+    return distribution_match(source, head, [archive, commit, package_sha,
+        "--distribution-receipt", str(receipt_file), "--distribution-receipt-sha256", receipt_sha])
+assert distributed(), "matching stamped package and independently pinned receipt"
+# The launcher enters the file directly. Importing it with runpy first can
+# mask a CLI dispatch that executes before its receipt helpers are defined.
+def compare_cli():
+    return subprocess.run([sys.executable, "-IB", str(Path(root).resolve()/"deploy/helm/enterprise-verdict.py"),
+        "--compare-package", head, str(actual), head, stamped_sha,
+        "--distribution-receipt", str(custodian), "--distribution-receipt-sha256", custodian_sha],
+        cwd=source, env=env, capture_output=True, text=True)
+direct = compare_cli()
+assert direct.returncode == 0, direct.stderr
+# Reopen the same snapshot as the collector does immediately before cleanup.
+# No build or dependency lookup. Executable stand-ins are hashed, never run.
+def check_reopen():
+    from unittest.mock import patch
+    scratch = (base/"collector").resolve()
+    scratch.mkdir(mode=0o700)
+    primary, detached = scratch/"primary", scratch/"rebuild"
+    git("-c","core.hooksPath=/dev/null","clone","-q","--local","--no-hardlinks","--",str(source.resolve()),str(detached))
+    git("-C",str(detached),"-c","core.hooksPath=/dev/null","checkout","-q","--detach",head)
+    source_map = Path("loki-ts/dist/chunk.js.map")
+    (detached/source_map).write_bytes((source/source_map).read_bytes())
+    app_bundle = Path("packages/github-app/dist/server.js")
+    for folder in (primary,detached):
+        (folder/app_bundle).parent.mkdir(parents=True)
+        (folder/app_bundle).write_bytes(b"synthetic App bundle")
+    tools = {}
+    for tool in ("BUN","NODE"):
+        binary = scratch/tool
+        binary.write_text("synthetic "+tool)
+        binary.chmod(0o700)
+        tools["LOKI_EXERCISE_"+tool+"_EXE"] = str(binary)
+        tools["LOKI_EXERCISE_"+tool+"_VERSION"] = "1.2.3"
+    with patch.dict(os.environ, tools):
+        empty = sha(b"")
+        snapshot = [head,empty+"  -",*enterprise["build_identity"](source,primary),empty]
+        def matches():
+            return enterprise["candidate_build"](source,scratch,snapshot)
+        assert matches() and package_match(detached,head,actual,head,stamped_sha)
+        for path in (primary/app_bundle,detached/app_bundle,source/source_map,detached/source_map,binary):
+            exact = path.read_bytes()
+            if path.name == "server.js":
+                path.unlink()
+                assert not matches(), "missing App bundle"
+            path.write_bytes(exact + b"changed")
+            assert not matches(), path.name
+            path.write_bytes(exact)
+            assert matches(), "restored exact bytes"
+        git("-C",str(detached),"-c","core.hooksPath=/dev/null","checkout","-q","-b","attached",head)
+        assert not matches(), "an attached build at the right commit is not the detached candidate"
+check_reopen()
+assert handoff["publisher"] == receipt_row["publisher"] == dict(run_id="123456",pack_attempt="1",publish_attempt="2",
+    record_sha256=sha((capture/"publisher.json").read_bytes()))
+publisher_bytes = (capture/"publisher.json").read_bytes()
+private(capture/"publisher.json",dict(publisher,publish_attempt="3"))
+assert not distributed(), "repacked version must not reuse the original custody pin"
+(capture/"publisher.json").write_bytes(publisher_bytes)
+assert distributed()
+archived = actual.read_bytes()
+actual.unlink()
+assert not distributed(), "the public payload itself must be present"
+actual.write_bytes(original)
+assert not distributed(), "a local pack cannot replace the retained publication"
+direct = compare_cli()
+assert direct.returncode == 1 and direct.stderr.strip() == (
+    "The distribution receipt, stamped archive, revision, digest or executable files differ."
+), "the launcher must refuse the substituted archive through its custody check"
+actual.unlink()
+actual.symlink_to(package)
+assert not distributed(), "an archive link cannot replace the observed bytes"
+actual.unlink()
+actual.write_bytes(archived)
+assert distributed(), "restoring the retained payload reopens the original receipt"
+for label in ("version","latest","next"):
+    observed = capture/(label+".json")
+    old = observed.read_bytes()
+    observed.unlink()
+    assert not distributed(), "each captured response is mandatory"
+    for override in (dict(gitHead="0"*40),dict(name="other"),dict(version="9.9.8"),
+                     dict(dist=dict(dist,integrity=sri[:-1]+"X")),dict(dist=dict(dist,tarball="https://example.test/other.tgz"))):
+        private(observed,dict(metadata,**override))
+        pins = {**receipt_row["metadata_sha256"],label:sha(observed.read_bytes())}
+        private(custodian,dict(receipt_row,metadata_sha256=pins))
+        assert not distributed(receipt_sha=sha(custodian.read_bytes())), "a repinned conflict cannot establish publication"
+    observed.write_bytes(old)
+    custodian.write_bytes(enterprise["encoded"](receipt_row)+b"\n")
+assert distributed()
+assert not distributed(receipt_sha="a"*64), "receipt bytes require the independent digest"
+assert not distributed(package_sha=digest), "receipt and package digest cannot disagree"
+assert not distributed(commit="0"*40), "receipt scope must match the source revision"
+assert not distributed(receipt_file=Path(custodian.name)), "relative receipt paths are refused"
+alias = custodian.with_name("receipt-alias.json")
+alias.symlink_to(custodian)
+assert not distributed(receipt_file=alias), "receipt symlinks are refused even if their bytes match"
+for override in (dict(version="8.8.8"), dict(revision="0"*40), dict(sha256="a"*64),
+                 dict(tags=["latest"]), dict(files=True), dict(files=receipt_row["files"] + 1),
+                 dict(mode_changes=["bin/x"]), dict(stale_cached_aliases={"beta":"old"}),
+                 dict(unrecognized="unexpected")):
+    private(custodian, dict(receipt_row, **override))
+    assert not distributed(receipt_sha=sha(custodian.read_bytes())), override
+private(custodian, receipt_row)
+def repin_all_claims(payload_sha):
+    # The same incorrect archive can be repeated in every submitted record.
+    # Candidate comparison still needs to reject it on its own merits.
+    sri_value = "sha512-" + base64.b64encode(hashlib.sha512(package.read_bytes()).digest()).decode("ascii")
+    private(capture/"publisher.json",dict(publisher,sha256=payload_sha))
+    publisher_pin = sha((capture/"publisher.json").read_bytes())
+    pins = {}
+    for label in ("version","latest","next"):
+        observed = capture/(label+".json")
+        private(observed,dict(metadata,dist=dict(dist,integrity=sri_value)))
+        pins[label] = sha(observed.read_bytes())
+    private(custodian,dict(receipt_row,sha256=payload_sha,integrity=sri_value,metadata_sha256=pins,
+                           publisher=dict(receipt_row["publisher"],record_sha256=publisher_pin)))
+    return distributed(package_sha=payload_sha,receipt_sha=sha(custodian.read_bytes()),archive=package)
+for name,mode in (("loki-ts/dist/chunk.js",0o755),("loki-ts/dist/chunk.js",0o4644),
+                  ("loki-ts/dist/chunk.js",0o666),("loki-ts/dist/chunk.js",0o004),
+                  ("bin/x",0o001),("bin/x",0o777)):
+    changed_mode = pack(stamped.items(), {name: mode})
+    assert identity(True) == (changed_mode, "packed file mode differs from the candidate")
+    assert not repin_all_claims(changed_mode), "a fresh supplied pin cannot authorize changed executable mode"
+private(custodian, receipt_row)
+replaced_stamp = dict(stamped, **{"package.json": json.dumps(dict(manifest, gitHead="0"*40)).encode()})
+replacement_sha = pack(replaced_stamp.items())
+assert identity(True) == (replacement_sha, "packed manifest or gitHead mismatch")
+assert not package_match(source, head, package, head, replacement_sha)
+assert not repin_all_claims(replacement_sha), "matching inputs cannot authorize a substituted gitHead"
+(capture/"publisher.json").write_bytes(publisher_bytes)
+for label in ("version","latest","next"):
+    private(capture/(label+".json"),metadata)
+forged_head = "a"*40 if head != "a"*40 else "b"*40
+forged = dict(stamped, **{"package.json": json.dumps(dict(manifest, gitHead=forged_head)).encode()})
+forged_sha = pack(forged.items())
+assert not package_match(source, forged_head, package, forged_head, forged_sha), "a matching substituted stamp and revision do not replace HEAD"
+custodian.write_bytes(enterprise["encoded"](receipt_row)+b"\n")
+assert distributed(), "restoring all original observations recovers the original handoff"
+changed_payload = dict(stamped, **{"loki-ts/dist/chunk.js": b"replaced lazy executable"})
+replacement_sha = pack(changed_payload.items())
+assert identity(True) == (replacement_sha, "packed file differs from the candidate")
+assert not package_match(source, head, package, head, replacement_sha)
 pack(stamped.items())
 check("score","real-run")
 assert guard()==4

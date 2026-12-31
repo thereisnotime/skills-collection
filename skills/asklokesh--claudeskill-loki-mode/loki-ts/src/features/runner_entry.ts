@@ -212,7 +212,12 @@ export class Entry {
     const [, target, environment, commit] = m, via = `${this.o.from === "chat" ? "slack" : "linear"}:${person}`;
     const r = await this.call("POST", "/v1/ship/yes", { repo, target, environment: environment!.toLowerCase(), ...(commit ? { commit } : {}), by: name, via });
     if (r?.status !== 200) { await say(`It was not recorded: ${plain(String(r?.body["error"] ?? "the Hub did not answer"))}`); return "failed"; }
-    await say(`Recorded: ${name} says yes to ${target} in ${environment!.toLowerCase()}.`);
+    // Without a build the yes covers the target only, and a production deploy stays refused: say so, as `loki deploy yes` does.
+    const short = !commit && environment!.toLowerCase() === "production" ? ` This covers the target only (for example its database), not a build. A production deploy also needs: approve deploy ${target} production <commit>` : "";
+    // the Hub's answer is the command's own: a yes from someone the target does not list opens nothing, and that is what is said
+    const told = String(r.body["say"] ?? "");
+    if (/opens nothing/.test(told)) { await say(plain(told)); return "noted"; }
+    await say(`Recorded: ${name} says yes to ${target} in ${environment!.toLowerCase()}.${short}`);
     return "approved-deploy";
   }
   private async approve(t: Talk, person: string, text: string): Promise<string> {
@@ -275,8 +280,9 @@ export class Entry {
       await say([`Loki needs a decision: ${plain(d.question.summary)}`, ...d.question.choices.map((c, i) => `${i + 1}. ${plain(c)}`), `Reply here with ${d.question.choices.length ? "a number or " : ""}your own words${d.question.decidable ? ", or say decide and Loki picks the safest" : ""}.`, this.waiting()].join("\n"));
       return;
     }
-    const held = await this.call("GET", `/v1/runs/${t.source}/${t.run}/decisions`), items = held?.status === 200 && held.body["decidable"] === true ? (held.body["items"] as { id: string; plain: string; decision: string | null }[]).filter((i) => i.decision !== "fair").map((i) => ({ id: i.id, plain: plain(i.plain) })) : [];
-    if (!this.current(t)) return;
+    const held = await this.call("GET", `/v1/runs/${t.source}/${t.run}/decisions`);
+    if (held?.status !== 200 || !this.current(t)) return; // not read is not "nothing waits": told and over stay unset, so the next look asks again
+    const items = held.body["decidable"] === true ? (held.body["items"] as { id: string; plain: string; decision: string | null }[]).filter((i) => i.decision !== "fair").map((i) => ({ id: i.id, plain: plain(i.plain) })) : [];
     t.told = d.ended_at;
     t.waiting = items.length ? { for: "approval", items } : null;
     t.over = items.length === 0;

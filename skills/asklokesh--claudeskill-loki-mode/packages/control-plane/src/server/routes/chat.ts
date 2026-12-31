@@ -22,7 +22,8 @@ import { activeCount, addTurn, createThread, getMessage } from "../../ask/store.
 import { fromChat } from "../../ask/prompt.ts";
 import { runAskJob } from "../../ask/worker.ts";
 import { policyFor } from "../../db/endpoints.ts";
-import { isRole, ownerOrg, ROLE_SCOPES, standingNow, tenantOf, type ScopedActor } from "../../db/tenancy.ts";
+import { rowTie } from "../../db/pg.ts";
+import { isRole, ownerOrg, ROLE_SCOPES, standingNow, tenantOf, inOrg, type ScopedActor } from "../../db/tenancy.ts";
 import { actorLabel, actorStore, type Actor } from "../actor.ts";
 import { badAnswer, defaultAnswerDir } from "../answer.ts";
 import { answerStands, askedOf, giveAnswer, unnamedAnswer } from "../answers.ts";
@@ -56,6 +57,8 @@ const SYNC_MS = 5000, RETRY_MS = 60_000;
 interface Door { adapter: string; mode: "socket" | "signed"; signing_ref: string | null; token_ref: string | null; app_token_ref: string | null; bot_name: string | null; bot_id: string | null; last_test: string | null; real_at: string | null; by: string; at: string }
 const RULE = "Loki answers only in public channels and only a matched person, and starts work only when that person may start work here and then replies yes in the thread. It merges only a change that is VERIFIED with every line shown, for the commit it checked, when that person replies yes. It takes an answer to its own question in a thread only from a matched person who may answer on this Hub.";
 const CLIP = 4000;
+/** Said at the end of an answer that does not fit, so a part is never read as the whole. */
+const CUT = " ... (cut here: the answer is longer than can be shown)";
 export const MERGE = /^merge\s+([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)\s*$/i;
 const KEPT_MERGE = /^merge (\S+)#(\d+) @([0-9a-f]{40}) ([0-9a-f]{64})$/;
 const NO_PULL = "The Hub knows no pull request of this change in this repository.";
@@ -81,7 +84,7 @@ export const startRepos = (sqlite: Database, db: RouteCtx["db"], org: string): s
   for (const r of sqlite.query("select distinct repo from project_repos where org_id = ?").all(org) as { repo: string }[]) out.set(r.repo.toLowerCase(), r.repo);
   for (const f of listedRepos(db)) {
     const slug = originSlug(f.realpath);
-    if (slug && !out.has(slug) && START.test(`start ${slug}`) && tenantOf(db, slug) === org) out.set(slug, slug);
+    if (slug && !out.has(slug) && START.test(`start ${slug}`) && inOrg(db, slug, org)) out.set(slug, slug);
   }
   return [...out].filter(([key]) => !only || only.includes(key)).map(([, repo]) => repo).sort();
 };
@@ -143,7 +146,10 @@ const askLoki = async (hub: MentionHub, m: { id: string; trace: string; text: st
   });
   await (hub.from === "chat" ? fromChat.run(true, job) : job());
   const done = getMessage(db, assistantId);
-  if (done?.status === "done" && done.text?.trim()) { hub.unanswered(null); await say(done.text, "answer"); return; }
+  if (done?.status === "done" && done.text?.trim()) {
+    const full = redactSecrets(done.text);
+    hub.unanswered(null); await say(full.length > CLIP ? `${full.slice(0, CLIP - CUT.length)}${CUT}` : full, "answer"); return;
+  }
   // the channel gets a plain sentence; the reason is read on the Hub
   const why = redactSecrets(done?.error ?? "the model gave no text").replace(/\s+/g, " ").slice(0, 300);
   hub.unanswered(why);
@@ -216,10 +222,20 @@ export function mount(ctx: RouteCtx): void {
       .run(l.id, org(), l.adapter, l.channel, l.thread, l.chat_user, l.person, l.kind, redactSecrets(l.text).slice(0, CLIP), l.trace_id, l.at).changes > 0;
   const say = async (a: ChatAdapter, m: Pick<ChatMention, "channel" | "thread">, from: string, text: string, kind: "say" | "answer" | "refused" = "say"): Promise<boolean> => {
     const clipped = redactSecrets(text).slice(0, CLIP), trace = traceOfAct(null, from);
+    const id = `${from}:${kind}`, claim = `post:${id}`, scope = org();
+    const sent = sql().query("select text from chat_lines where org_id = ? and adapter = ? and id = ? and channel = ? and thread = ? and chat_user = 'loki'")
+      .get(scope, a.name, id, m.channel, m.thread) as { text: string } | null;
+    if (sent) return sent.text === clipped;
+    // Persist the claim before the remote call. A crash or a lost receipt cannot justify a second post.
+    if (!fresh(a.name, claim)) return false;
     const r = await a.post({ channel: m.channel, thread: m.thread }, clipped, doorEnv(a));
-    act("post", from, r.ok ? "posted" : "failed", trace);
-    if (!r.ok) return false;
-    keep({ id: `${from}:${kind}`, adapter: a.name, channel: m.channel, thread: m.thread, chat_user: "loki", person: null, kind, text: clipped, trace_id: trace, at: new Date().toISOString() });
+    if (org() !== scope) return false;
+    act("post", from, r.ok ? "posted" : r.unsure ? "unconfirmed" : "failed", trace);
+    if (!r.ok) {
+      if (!r.unsure) sql().query("delete from chat_seen where org_id = ? and adapter = ? and event_id = ?").run(scope, a.name, claim);
+      return false;
+    }
+    keep({ id, adapter: a.name, channel: m.channel, thread: m.thread, chat_user: "loki", person: null, kind, text: clipped, trace_id: trace, at: new Date().toISOString() });
     return true;
   };
 
@@ -263,7 +279,7 @@ export function mount(ctx: RouteCtx): void {
   /** The newest line of this chat user in the thread, written no later than this one, that is not itself a yes. A yes acts on it or on nothing: a yes that arrives late says
    *  nothing about a line written after it. */
   const newestOf = (a: ChatAdapter, m: ChatMention): Line | null =>
-    sql().query("select * from chat_lines where org_id = ? and adapter = ? and channel = ? and thread = ? and chat_user = ? and lower(rtrim(text, '.!')) != 'yes' and at <= ? order by at desc, rowid desc limit 1")
+    sql().query(`select * from chat_lines where org_id = ? and adapter = ? and channel = ? and thread = ? and chat_user = ? and lower(rtrim(text, '.!')) != 'yes' and at <= ? order by at desc, ${rowTie(sql())} desc limit 1`)
       .get(org(), a.name, m.channel, m.thread, m.chatUser, m.at) as Line | null;
   /** The piece of work behind a pull request number of this repository, of the owner organisation; null when the Hub knows none. */
   const changeOf = (repo: string, number: string): string | null => {
@@ -381,7 +397,7 @@ export function mount(ctx: RouteCtx): void {
     tries.set(key, { n: n + 1, next: Date.now() + 30_000 * 2 ** n });
   };
   const askKey = (asks: NonNullable<WorkEnd["asks"]>): string => `:ask:${createHash("sha256").update(`${asks.source}/${asks.run}\n${asks.question}`).digest("hex").slice(0, 12)}`;
-  /** A question the work is stopped on is said once in its thread; the line stays open, so the true end is told later. The key is taken before the post and given back only when the post failed. */
+  /** A question waiting on a person is said in its thread. The separate post claim keeps uncertain sends from repeating. */
   const tellAsk = async (a: ChatAdapter, l: Line, asks: NonNullable<WorkEnd["asks"]>): Promise<void> => {
     const key = `${l.id}${askKey(asks)}`;
     if (!on() || !due(key) || !fresh(a.name, key)) return;
@@ -405,7 +421,21 @@ export function mount(ctx: RouteCtx): void {
       // an end that was itself the merge is not told a second time; an end said long ago has no merge left to tell
       const unmerged = sql().query("select l.* from chat_lines l join chat_lines e on e.org_id = l.org_id and e.id = l.id || ':end:say' where l.org_id = ? and l.adapter = ? and l.kind = 'start' and l.work is not null and l.item_id is not null and e.at >= ? and e.text not like 'The work ended: merged.%' and not exists (select 1 from chat_lines g where g.org_id = l.org_id and g.id = l.id || ':merged:say')")
         .all(org(), a.name, new Date(Date.now() - MERGE_NEWS_MS).toISOString()) as Line[];
-      if (unmerged.length || open.some((l) => !l.item_id!.startsWith("here-"))) syncWork(db);
+      // a question said in a thread is closed there once the work stops waiting on it, however it was answered
+      const asked = sql().query("select l.*, e.id ask_id from chat_lines e join chat_lines l on l.org_id = e.org_id and e.id like l.id || ':ask:%:say' where l.org_id = ? and l.adapter = ? and l.kind = 'start' and l.work is not null and e.id not like '%:closed:say' and e.at >= ? and not exists (select 1 from chat_lines c where c.org_id = e.org_id and c.id = substr(e.id, 1, length(e.id) - 4) || ':closed:say') and not exists (select 1 from chat_seen s where s.org_id = e.org_id and s.adapter = e.adapter and s.event_id = 'post:' || substr(e.id, 1, length(e.id) - 4) || ':closed:say')")
+        .all(org(), a.name, followSince(a.name)) as (Line & { ask_id: string })[];
+      // a merge a yes armed here says in its thread that it went in; a thread whose start says that already is not told twice
+      const armed = sql().query("select l.* from chat_lines l where l.org_id = ? and l.adapter = ? and l.kind = 'merge' and l.work is not null and l.at >= ? and exists (select 1 from actions x where x.org_id = l.org_id and x.kind = 'chat.merge' and x.target = l.id and x.result = 'armed') and not exists (select 1 from chat_lines g where g.org_id = l.org_id and g.id = l.id || ':merged:say') and not exists (select 1 from chat_lines s where s.org_id = l.org_id and s.adapter = l.adapter and s.channel = l.channel and s.thread = l.thread and s.kind = 'start' and s.work = l.work)")
+        .all(org(), a.name, followSince(a.name)) as Line[];
+      if (asked.length || armed.length || unmerged.length || open.some((l) => !l.item_id!.startsWith("here-"))) syncWork(db);
+      for (const l of asked) {
+        const key = l.ask_id.slice(0, -":say".length);
+        const now = workEndSay(sql(), org(), l.work!)?.asks;
+        if ((now && key.endsWith(askKey(now)) && !answerStands(db, now.source, now.run)) || !due(key)) continue;
+        if (await say(a, l, `${key}:closed`, "Loki is no longer waiting on the question above, so no answer is needed here.")) { tries.delete(key); tie(a, l, l.id, l.work!, l.item_id!); continue; }
+        const n = tries.get(key)?.n ?? 0;
+        tries.set(key, { n: n + 1, next: Date.now() + 30_000 * 2 ** n });
+      }
       for (const l of open) {
         const key = `${l.id}:end`;
         let how: string | null = null;
@@ -424,7 +454,7 @@ export function mount(ctx: RouteCtx): void {
         if (!due(key)) continue;
         if (how !== null) await tell(a, l, key, `${how} ${pageOf(l.work!)}`);
       }
-      for (const l of unmerged) {
+      for (const l of [...unmerged, ...armed]) {
         const key = `${l.id}:merged`;
         if (!due(key)) continue;
         const end = workEndSay(sql(), org(), l.work!);
@@ -466,7 +496,7 @@ export function mount(ctx: RouteCtx): void {
     if (queueSettings(sql()).halted) return refuse("halted", HALTED);
     if (stoppedFor(sql(), { org: org(), run })) return refuse("stopped", "This work is stopped, so nothing was answered. Answer again after a person lifts the stop.");
     // the run may have gone on and stopped on another question since the person read this thread: an answer counts only for a question said here
-    const said = sql().query("select 1 from chat_lines where org_id = ? and adapter = ? and channel = ? and thread = ? and kind = 'say' and id like ? limit 1").get(org(), a.name, m.channel, m.thread, `%${askKey(asks)}:say`);
+    const said = sql().query("select id from chat_lines where org_id = ? and adapter = ? and channel = ? and thread = ? and kind = 'say' and id like ? limit 1").get(org(), a.name, m.channel, m.thread, `%${askKey(asks)}:say`) as { id: string } | null;
     if (!said) return refuse("not_asked_here", `The question Loki waits on now was not asked in this thread, so nothing was answered. Read it and answer on the Hub: ${linkTo(source, run)}`);
     const bad = badAnswer(source, run, words, false);
     if (bad) return refuse("bad_answer", `Your answer was not kept: ${bad.body.error}.`);
@@ -488,6 +518,8 @@ export function mount(ctx: RouteCtx): void {
         : status !== 200 ? `Your answer was not kept: ${String(body.error)}.`
           : body.resumed === true || body.queued ? "Thank you. Loki goes on with that answer."
             : `Your answer is kept, but the run did not go on: ${typeof stopped === "string" ? stopped : "this Hub cannot start it here. Resume it where it runs"}`;
+    // the person who answered here has heard what became of it, so the question is not closed a second time
+    if (status === 200) fresh(a.name, `post:${said.id.slice(0, -":say".length)}:closed:say`);
     await say(a, m, id, heard);
     return true;
   };
@@ -520,8 +552,16 @@ export function mount(ctx: RouteCtx): void {
     await takeMention(hub, { id, trace, text: m.text }, who, (text, kind) => say(a, m, id, text, kind), { yes: () => startPlanned(a, m, id), plan: (match) => planFor(a, m, id, match), merge: (match) => offerMerge(a, m, id, match), yesMerges: () => newestOf(a, m)?.kind === "merge", where: (words) => planWhere(a, m, id, words), answer: (words) => answerHere(a, m, id, who.userId!, words) });
   };
   /** Records an event before anything is done with it; false for one already seen, however it came in. */
-  const fresh = (adapter: string, eventId: string): boolean =>
+  const claim = (adapter: string, eventId: string): boolean =>
     sql().query("insert into chat_seen(org_id, adapter, event_id, at) values(?,?,?,?) on conflict do nothing").run(org(), adapter, eventId, new Date().toISOString()).changes > 0;
+  // the first event or post of an adapter leaves a mark: a question or a merge from before it gets no later word, so an upgrade posts nothing old into a channel
+  const fresh = (adapter: string, eventId: string): boolean => { claim(adapter, "followups-since"); return claim(adapter, eventId); };
+  const followSince = (adapter: string): string => {
+    claim(adapter, "followups-since");
+    const marked = (sql().query("select at from chat_seen where org_id = ? and adapter = ? and event_id = 'followups-since'").get(org(), adapter) as { at: string }).at;
+    const cutoff = new Date(Date.now() - MERGE_NEWS_MS).toISOString();
+    return marked > cutoff ? marked : cutoff;
+  };
   const eventIdOf = (raw: string): string => {
     try { const id = (JSON.parse(raw) as { event_id?: unknown } | null)?.event_id; if (typeof id === "string" && id) return id.slice(0, 200); } catch { /* not JSON: named by its bytes */ }
     return createHash("sha256").update(raw).digest("hex");
@@ -650,7 +690,9 @@ export function mount(ctx: RouteCtx): void {
       if (badUser) return c.json({ error: badUser, code: "bad_chat_user" }, 400);
       if (method === "put" && name === null) return c.json({ error: "No one person of this organisation has that id, email or name.", code: "no_person" }, 400);
       if (method === "put") sql().query("insert into chat_people(org_id, adapter, chat_user, person, by, at) values(?,?,?,?,?,?) on conflict(org_id, adapter, chat_user) do update set person = excluded.person, by = excluded.by, at = excluded.at").run(org(), adapter, user, name, actorLabel(), new Date().toISOString());
-      else sql().query("delete from chat_people where org_id = ? and adapter = ? and chat_user = ?").run(org(), adapter, user);
+      // a removal that removed nothing is said as such: a mistyped id must not read as a person who lost their access
+      else if (sql().query("delete from chat_people where org_id = ? and adapter = ? and chat_user = ?").run(org(), adapter, user).changes === 0)
+        return c.json({ error: "No person is matched to that chat user, so nothing was removed.", code: "not_matched" }, 404);
       act(method === "put" ? "match" : "unmatch", user, "ok", traceOfAct(null, `chat-people:${adapter}:${user}`));
       return peopleAnswer(c);
     });

@@ -5,8 +5,10 @@
 // its own, so the page asks again until it ended. What a card says of today is what the places hold today, not what the move left there.
 import { ROLLBACK_LIMITS } from "../../../../../loki-ts/src/cli/registry";
 import { useEffect, useRef, useState } from "react";
-import { askMove, getCustomerReview, type CustomerReview, HttpError, moveProgram, type ProgramAnswer, type ProgramMove, type ProgramRow, type RecordedProbe, type ShipEnvironment, type ShipProgram } from "../api";
+import { askMove, authToken, base, getCustomerReview, type CustomerReview, HttpError, moveProgram, type ProgramAnswer, type ProgramMove, type ProgramRow, type RecordedProbe, type SchemaWrite, type ShipEnvironment, type ShipProgram } from "../api";
 import { ago, dot, goalTitle } from "../lib/model";
+import { actionFailure } from "../lib/data";
+import { href, withQuery } from "../lib/router";
 import { useLive } from "../lib/touch";
 import { Field, Button, Select, TextField, vars } from "./Controls";
 import { StateWord, type Weight } from "./LabelWord";
@@ -26,7 +28,7 @@ export const stamp = (iso: string): string => {
 /** What a step's end means, in words, and how heavy the word is. */
 export const END: Record<string, [word: string, weight?: Weight]> = {
   accepted: ["Live"], held: ["On hold, waiting for a yes", "look"], failed: ["Failed", "look"],
-  "rolled back": ["Taken back", "quiet"], refused: ["Refused", "look"], "not reached": ["Not reached", "quiet"], unconfirmed: ["Unconfirmed", "look"],
+  "rolled back": ["Taken back", "quiet"], refused: ["Refused", "look"], "may be there": ["Not accepted, its new build may be there", "look"], "not reached": ["Not reached", "quiet"], unconfirmed: ["Unconfirmed", "look"],
   "not there": ["Nothing to take back", "quiet"],
   "not passed": ["Did not pass, and its new build is not there", "look"], // held, with the build before it back in place: nothing waits for a yes
 };
@@ -48,8 +50,10 @@ export function stepsOf(p: ShipProgram): StepEnd[] {
   const d = p.data, row = (rows: readonly ProgramRow[], step: string): ProgramRow | undefined => rows.find((r) => r.step === step);
   const missing = d.end === "started" ? "unconfirmed" : "not reached";
   return d.order.map((step) => {
-    if (d.reverse) return { step, name: nameOf(p, step), end: row(d.rolled_back, step)?.end ?? missing, then: null, since: null };
-    const ended = row(d.moved, step)?.end ?? missing, fwd = ended === "held" && d.waits !== step ? "not passed" : ended, back = row(d.rolled_back, step)?.end ?? null;
+    // a failed step the move waits on: the record says its new build is, or may be, there
+    const mayBe = (end: string): string => (end === "failed" && d.waits === step ? "may be there" : end);
+    if (d.reverse) return { step, name: nameOf(p, step), end: mayBe(row(d.rolled_back, step)?.end ?? missing), then: null, since: null };
+    const ended = row(d.moved, step)?.end ?? missing, fwd = ended === "held" && d.waits !== step ? "not passed" : mayBe(ended), back = row(d.rolled_back, step)?.end ?? null;
     const then = fwd === "accepted" && back ? back : null, now = d.rehearsal ? undefined : p.now?.[step], left = fwd === "accepted" ? "live" : fwd === "held" ? "held" : null;
     return { step, name: nameOf(p, step), end: fwd, then, since: then === null && left !== null && now !== undefined && now !== left ? now : null };
   });
@@ -93,6 +97,8 @@ export function stoppedAt(p: ShipProgram): string | null {
   return `It stopped at ${where}: ${endOf(x.end)[0].toLowerCase()}. ${back ? `The ${back === 1 ? "step" : `${back} steps`} before it ${back === 1 ? "was" : "were"} taken back. ` : ""}${stuck.length ? `${stuck.map((y) => y.name).join(", ")} could not be taken back. Check the current builds.` : ""}`.trim();
 }
 
+const hasCurrentSteps = (p: ShipProgram): boolean => !!p.now && p.data.order.length > 0 && p.data.order.every((step) => p.now?.[step] !== undefined);
+
 export type Standing = "unknown" | "rehearsal" | "live" | "changed" | "waiting" | "moving" | "cut off" | "taken back" | "stopped" | "take-back stopped";
 /** What the newest line, and what its places hold today, say about one place. */
 export const standingOf = (p: ShipProgram): Standing => {
@@ -111,7 +117,8 @@ export function wentThrough(p: ShipProgram, today: boolean): string {
     : "The rehearsal finished on this computer. It does not confirm a deployment.";
   if (p.data.reverse) return `Each eligible build was restored. ${ROLLBACK_LIMITS}`;
   const off = stepsOf(p).filter((x) => x.since);
-  if (!today || !p.now || p.data.order.some((x) => !(x in p.now!))) return "Every step was live when it ended.";
+  if (!today) return "Every step was accepted when the move ended.";
+  if (!hasCurrentSteps(p)) return "Every step was accepted when the move ended. Current evidence is missing for one or more steps.";
   return off.length ? `Every step was live when it ended. Today ${off.map((x) => `${x.name} is ${SINCE[x.since!]?.[0] ?? x.since}`).join(", ")}.` : "Every step is live.";
 }
 const STAND: Record<Standing, [string, Weight?]> = { unknown: ["Unknown", "look"], rehearsal: ["Rehearsal", "quiet"], changed: ["Not all live", "look"], waiting: ["Waiting", "look"], moving: ["Moving"], "cut off": ["Interrupted", "look"], live: ["Live"], "taken back": ["Taken back", "quiet"], stopped: ["Stopped", "look"], "take-back stopped": ["Take-back stopped", "look"] };
@@ -174,6 +181,7 @@ export function moveResult(p: ShipProgram, history = false): [string, Weight?] {
     return [d.reverse ? "Rollback rehearsal" : "Rehearsal", "quiet"];
   }
   if (history && d.ok) return d.reverse ? ["Rolled back", "quiet"] : ["Completed"];
+  if (d.ok && !d.reverse && !hasCurrentSteps(p)) return ["Current evidence pending", "look"];
   return STAND[standingOf(p)];
 }
 export function StandWord({ p }: { p: ShipProgram }) {
@@ -184,13 +192,24 @@ export function StandWord({ p }: { p: ShipProgram }) {
 function Steps({ steps, rehearsal, history }: { steps: readonly StepEnd[]; rehearsal: boolean; history?: boolean }) {
   return (
     <div role="list" className="lk-sect" aria-label="Steps of the change">
-      {steps.map((x, i) => { const [w, weight] = history && !rehearsal && x.end === "accepted" ? ["Accepted"] as const : endOf(x.end, rehearsal); return <div role="listitem" key={`${x.step}-${i}`} className="lk-line"><span className="lk-f3">{i + 1}</span><b className="lk-name lk-cut">{x.name}</b><StateWord word={w} weight={weight} />{x.then ? <><span className="lk-f3">then</span><StateWord word={endOf(x.then, rehearsal)[0]} weight={endOf(x.then, rehearsal)[1]} /></> : null}{x.since ? <StateWord word={SINCE[x.since]?.[0] ?? x.since} weight={SINCE[x.since]?.[1]} /> : null}</div>; })}
+      {steps.map((x, i) => { const [w, weight] = history && !rehearsal && x.end === "accepted" ? ["Accepted"] as const : endOf(x.end, rehearsal); return <div role="listitem" key={`${x.step}-${i}`} className="lk-line"><span className="lk-f3">{i + 1}</span><b className="lk-name lk-long">{x.name}</b><StateWord word={w} weight={weight} />{x.then ? <><span className="lk-f3">then</span><StateWord word={endOf(x.then, rehearsal)[0]} weight={endOf(x.then, rehearsal)[1]} /></> : null}{x.since ? <StateWord word={SINCE[x.since]?.[0] ?? x.since} weight={SINCE[x.since]?.[1]} /> : null}</div>; })}
     </div>
   );
 }
 
+/** A schema write with no recorded result. It is closed from a terminal only, so there is no button here. */
+export function SchemaWrites({ rows }: { rows: readonly SchemaWrite[] | undefined }) {
+  return <>{(rows ?? []).map((w) => <section key={w.intent} className="lk-field" aria-label="Unrecorded schema write">
+    <Note tone="warn">Held. A {w.direction} schema write started on {stamp(w.started_at)} and recorded no result. The database may be unchanged, partly changed or complete. No migration runs while this is held; only a reviewed close as unchanged lets a later deployment run it again.</Note>
+    {w.migrations.length ? <p className="lk-long">Migrations: {w.migrations.join(", ")}</p> : null}
+    <p className="lk-long">Snapshot <code>{w.snapshot}</code></p>
+    <p>Run this from the checkout. It changes nothing and prints the command that closes the hold.</p>
+    <pre className="lk-code">{w.command}</pre>
+  </section>)}</>;
+}
+
 /** History describes this one signed event. No current-state labels or actions from a newer move belong here. */
-export function RecordedMove({ p }: { p: ShipProgram }) {
+export function RecordedMove({ p, repo }: { p: ShipProgram; repo?: string }) {
   if (!p.trusted) return <Note tone="warn">This record could not be verified. Its steps and results are unavailable.</Note>;
   const d = p.data, then = { ...p, now: undefined }, steps = stepsOf(then), [word, weight] = moveResult(then, true);
   const summary = d.rehearsal || d.ok ? stoppedAt(then) ?? wentThrough(then, false)
@@ -203,7 +222,7 @@ export function RecordedMove({ p }: { p: ShipProgram }) {
     <p className="lk-sect">{summary}</p>
     <Steps steps={steps} rehearsal={d.rehearsal} history />
     {d.rehearsal && p.phase_health?.length ? <ServiceChecks checks={p.phase_health} /> : null}
-    {p.effects_required ? <Note>The service record does not confirm customer outcomes. Check the latest application report in Now.</Note> : null}
+    {p.effects_required ? <Note>This record covers service checks. {repo ? <a href={withQuery(href.hub("deploys"), { repo, open: `change:${d.program}` })}>Open the current change</a> : "Check Now"} to look for newer customer evidence.</Note> : null}
     <p className="lk-sm lk-f2">These results describe the recorded steps. Check Now for the current state.</p>
     <details className="lk-sect lk-long"><summary className="lk-tap">Signed record</summary>
       <p>Move <code>{p.id}</code></p>
@@ -224,35 +243,60 @@ export function Answer({ a, titles }: { a: ProgramAnswer; titles?: Record<string
     <div ref={me} tabIndex={-1} className="lk-sect">
       <Note tone={a.ok ? "ok" : "bad"}>{a.ok ? (a.move.rehearsal ? "The rehearsal passed. It does not confirm a deployment." : a.move.rolled_back.length && !a.move.moved.length ? `Rollback complete. ${ROLLBACK_LIMITS}` : "It went through.") : a.error}</Note>
       {rows.length ? <div role="list" className="lk-sect">{rows.map((r, i) => <div role="listitem" key={`${r.step}-${i}`}><b className="lk-name">{titles?.[r.step] ?? r.step}</b>: {endOf(r.end === "held" && !move?.rolled_back.includes(r) && move?.waits !== r.step ? "not passed" : r.end, move?.rehearsal)[0].toLowerCase()}{r.say.length ? `. ${r.say.slice(0, 2).map((t) => dot(cap(t))).join(" ")}` : ""}</div>)}</div> : null}
-      {!a.ok && a.command ? <p className="lk-f2 lk-sm">In a terminal: <Say text={`\`${a.command}\``} /></p> : null}
+      {!a.ok && a.command ? <p className="lk-f2 lk-sm">Run this command: <Say text={`\`${a.command}\``} /></p> : null}
     </div>
   );
 }
 
 /** The plan, the questions and the button of one move. The environment is chosen here; a take-back asks why, and production asks for its name. */
+type Kept = { open?: "live" | "back" | null; at?: string; reason?: string; answer?: ProgramAnswer | null; bad?: string | null };
+/** Every answer and every return to the tab reads Live again, which draws this afresh: the open form, its words and the Hub's answer are kept. Memory only, per sign-in and Hub. */
+// kept across a re-read only: going anywhere else drops them, as before
+globalThis.addEventListener?.("hashchange", () => drafts.clear());
+const drafts = new Map<string, Kept>();
+const draftKey = (repo: string, c: Change): string => JSON.stringify([base(), authToken(), repo, c.program, c.latest.data.composite_sha256 ?? c.latest.id]);
+const keep = (key: string, value: Kept): void => { drafts.set(key, { ...drafts.get(key), ...value }); };
+/** Sends the Hub has not answered, and the form to tell when it does. Going elsewhere does not end a send, so these are not cleared with the drafts. */
+const onTheWay = new Set<string>(), hearing = new Map<string, () => void>();
+
 function MoveForm({ repo, c, kind, onDone, onClose }: { repo: string; c: Change; kind: "live" | "back"; onDone: () => void; onClose: () => void }) {
-  const spots = placesFor(c, kind), [at, setAt] = useState<string>(placeKey(firstPlace(c, kind))), { target, environment: env } = spots.find((x) => placeKey(x) === at) ?? spots[0]!, [reason, setReason] = useState(""), [typed, setTyped] = useState("");
-  const [busy, setBusy] = useState(false), [answer, setAnswer] = useState<ProgramAnswer | null>(null), [bad, setBad] = useState<string | null>(null);
+  const draft = draftKey(repo, c), [kept] = useState((): Kept => drafts.get(draft) ?? {});
+  const spots = placesFor(c, kind), [at, setAt] = useState<string>(kept.at ?? placeKey(firstPlace(c, kind))), { target, environment: env } = spots.find((x) => placeKey(x) === at) ?? spots[0]!, [reason, setReason] = useState(kept.reason ?? ""), [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(() => onTheWay.has(draft)), [answer, setAnswer] = useState<ProgramAnswer | null>(kept.answer ?? null), [bad, setBad] = useState<string | null>(kept.bad ?? null);
+  useEffect(() => { keep(draft, { at, reason }); }, [draft, at, reason]);
+  useEffect(() => { // the send may have been made by a form that is gone: draw what the Hub said to it
+    const hear = (): void => {
+      const d = drafts.get(draft);
+      setBusy(onTheWay.has(draft)); setAnswer(d?.answer ?? null); setBad(d?.bad ?? null);
+      if (d?.answer?.ok && !d.answer.moving) { setReason(""); setTyped(""); }
+    };
+    hearing.set(draft, hear);
+    return () => { if (hearing.get(draft) === hear) hearing.delete(draft); };
+  }, [draft]);
   const moving = answer?.ok && answer.moving ? answer.id : null;
   const back = kind === "back", prod = env === "production", why = reason.trim();
   const reviewed = back ? c.at.get(placeKey({ target, environment: env })) ?? c.latest : c.latest;
   const proof = reviewed.data.composite_sha256;
-  const dash = why.startsWith("-"), ready = reviewed.trusted && !reviewed.data.rehearsal && (!proof || /^[0-9a-f]{64}$/.test(proof)) && !busy && moving === null && (!back || (why.length > 0 && why.length <= 300 && !dash)) && (!prod || typed === "production");
+  const dash = why.startsWith("-"), ready = reviewed.trusted && !reviewed.data.rehearsal && (!proof || /^[0-9a-f]{64}$/.test(proof)) && !busy && !answer?.ok && (!back || (why.length > 0 && why.length <= 300 && !dash)) && (!prod || typed === "production");
   useEffect(() => { // the move runs on its own: ask until it ended
     if (moving === null) return;
     let live = true, timer: ReturnType<typeof setTimeout> | undefined;
-    const ask = (): void => void askMove(moving).then((a) => { if (!live) return; if (a.ok && a.moving) timer = setTimeout(ask, ASK_MS); else { setAnswer(a); onDone(); if (a.ok) { setReason(""); setTyped(""); } } })
-      .catch((e: unknown) => { if (!live) return; if (e instanceof HttpError && e.status === 404) { setAnswer(null); setBad(e.message); onDone(); } else timer = setTimeout(ask, ASK_MS); }); // the Hub did not answer for a moment: the move goes on
+    const ask = (): void => void askMove(moving).then((a) => { if (!live) return; if (a.ok && a.moving) timer = setTimeout(ask, ASK_MS); else { keep(draft, { answer: a, ...(a.ok ? { reason: "" } : {}) }); setAnswer(a); onDone(); if (a.ok) { setReason(""); setTyped(""); } } })
+      .catch((e: unknown) => { if (!live) return; if (e instanceof HttpError && e.status === 404) { keep(draft, { answer: null, bad: e.message }); setAnswer(null); setBad(e.message); onDone(); } else timer = setTimeout(ask, ASK_MS); }); // the Hub did not answer for a moment: the move goes on
     timer = setTimeout(ask, ASK_MS);
     return () => { live = false; clearTimeout(timer); };
   }, [moving]);
   const forward = reviewed.data.reverse ? [...reviewed.data.order].reverse() : reviewed.data.order, steps = back ? [...forward].reverse() : forward;
   const send = (): void => {
-    if (!ready) return;
+    if (!ready || onTheWay.has(draft)) return;
     setBusy(true); setBad(null); setAnswer(null);
+    // a form drawn while it is on its way opens busy, so it cannot be sent again
+    onTheWay.add(draft);
+    keep(draft, { open: kind, at, reason, answer: null, bad: null });
     moveProgram({ repo, program: c.program, composite_sha256: proof, target, environment: env, ...(back ? { rollback: true as const, reason: why } : {}), ...(prod ? { confirm: "production" } : {}) })
-      .then((a) => { setAnswer(a); onDone(); if (a.ok && !a.moving) { setReason(""); setTyped(""); } })
-      .catch((e: unknown) => setBad((e as Error).message)).finally(() => setBusy(false));
+      .then((a) => { keep(draft, { open: kind, at, answer: a, reason: a.ok && !a.moving ? "" : reason }); onDone(); })
+      .catch((e: unknown) => { keep(draft, { open: kind, at, bad: actionFailure(e), reason }); })
+      .finally(() => { onTheWay.delete(draft); hearing.get(draft)?.(); });
   };
   return (
     <form className="lk-sect" aria-label={back ? "Take this change back" : "Put this change live"} onSubmit={(e) => { e.preventDefault(); send(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
@@ -339,10 +383,15 @@ function CustomerOutcomes({ repo, p, owner }: { repo: string; p: ShipProgram; ow
     };
   }, [repo, p.id, p.target, p.environment, owner, request]);
   if (!owner) return <Note>The local owner can refresh the application report to check current customer outcomes.</Note>;
-  return <CustomerOutcomeResult result={view} onRefresh={() => { set("reading"); refresh(n => n + 1); }} />;
+  const program = p.data.program, digest = p.data.composite_sha256;
+  const reviewCommand = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(program) && /^[a-z0-9][a-z0-9-]{0,39}$/.test(p.target) &&
+    (p.environment === "preview" || p.environment === "staging") && digest && /^[a-f0-9]{64}$/.test(digest)
+    ? `loki deploy program ${program} --plan --target ${p.target} --environment ${p.environment} --sha256 ${digest} --require-workspace-digest --json`
+    : undefined;
+  return <CustomerOutcomeResult result={view} reviewCommand={reviewCommand} onRefresh={() => { set("reading"); refresh(n => n + 1); }} />;
 }
 
-export function CustomerOutcomeResult({ result, onRefresh }: { result: OutcomeView; onRefresh: () => void }) {
+export function CustomerOutcomeResult({ result, onRefresh, reviewCommand }: { result: OutcomeView; onRefresh: () => void; reviewCommand?: string }) {
   const view = typeof result === "object" && !validReview(result) ? "unknown" : result;
   const paired = typeof view === "object" && view.matched_operations === true;
   const pinned = paired && view.outcome_pinned;
@@ -353,6 +402,8 @@ export function CustomerOutcomeResult({ result, onRefresh }: { result: OutcomeVi
     : "Loki compares operation IDs in the sender and receiver reports.";
   const report = typeof view === "object" && view.state !== "waiting" ? view : null;
   const n = report?.totals;
+  const planHeld = report?.state === "observed_clear" && !report.plan_passed;
+  const reports = pinned ? "signed sender and receiver reports" : paired ? "sender and receiver reports" : "application report";
   const title = view === "reading" ? "Checking the application report" : view === "expired" ? "The report expired" :
     view === "unknown" ? "Outcome unconfirmed" : !n ? (paired ? "Waiting for current sender and receiver reports" : "Waiting for a current report") :
     report?.state === "outstanding" ? `${n.expected - n.settled} unresolved` :
@@ -371,10 +422,18 @@ export function CustomerOutcomeResult({ result, onRefresh }: { result: OutcomeVi
         {n.expected > n.settled ? <p>{n.pending} pending, {n.failed} failed, {n.duplicate} duplicate, {n.unknown} unknown.</p> : null}
         <p className="lk-sm lk-f2">{paired ? "Earlier report" : "Application report"} from {stamp(report.observed_at)}. {report.plan_passed ? "No deployment authorized." : "The local plan is on hold."}</p>
       </> : null}
-      {view !== "reading" && !report?.plan_passed ?
-        <p>Compare the application and receiver records. Check for missing or repeated requests before retrying.</p> : null}
+      {view === "unknown" ? <p>Check again to reread the local evidence. If it remains unconfirmed, verify that this move is still the latest rehearsal for its target and environment.</p> : null}
+      {view === "expired" ? <p>Check again for newer evidence. If the report is still expired, verify that the local operator has newer reports for this rehearsal.</p> : null}
+      {typeof view === "object" && view.state === "waiting" ? <p>Verify that the local operator has the current {reports} for this rehearsal, then check again.</p> : null}
+      {report?.state === "outstanding" ? <p>Reconcile the operations counted above against the {reports}{paired && view.intake_pinned ? " and the expected operation list" : ""} before retrying any request.</p> : null}
+      {planHeld ? <p>Review the refusal reasons in the read-only local program plan before retrying the move.</p> : null}
     </div>
     <Button busy={view === "reading"} onClick={onRefresh}>Check again</Button>
+    {planHeld && reviewCommand ? <details className="lk-sect">
+      <summary className="lk-tap">Read the local plan</summary>
+      <p>From the goal's repository on the computer that runs this Hub, run this command and read the <code>refused</code> entries.</p>
+      <pre className="lk-code lk-long">{reviewCommand}</pre>
+    </details> : null}
     <p className="lk-f2 lk-sm">{pinned ? comparison : paired ? `${comparison} The local operator controls both reports.` : "Reads the local report only."} No requests are retried.</p>
   </section>;
 }
@@ -448,13 +507,14 @@ function RecordedHealth({ p }: { p: ShipProgram }) {
 
 /** One change, read in a panel: what it is, where it stands in each environment, how its newest move ended step by step, and the buttons. */
 export function ChangeView({ repo, c, canDecide, onDone }: { repo: string; c: Change; canDecide: boolean; onDone: () => void }) {
-  const [open, setOpen] = useState<"live" | "back" | null>(null), opener = useRef<HTMLDivElement>(null);
+  const draft = draftKey(repo, c);
+  const [open, setOpen] = useState<"live" | "back" | null>(() => drafts.get(draft)?.open ?? null), opener = useRef<HTMLDivElement>(null);
   const p = c.latest, d = p.data, steps = stepsOf(p), stopped = stoppedAt(p), { lead, other, label } = changeLabels(c), earlier = c.lines.slice(0, -1).reverse();
   const moving = standingOf(p) === "moving";
   // somebody's move, or this page's own after a reload: read the record again while it goes on
   useLive(onDone, READ_MS, moving);
-  const toggle = (k: "live" | "back"): void => setOpen(open === k ? null : k);
-  const close = (): void => { setOpen(null); opener.current?.querySelector("button")?.focus(); };
+  const toggle = (k: "live" | "back"): void => { const next = open === k ? null : k; drafts.set(draft, { open: next }); setOpen(next); };
+  const close = (): void => { drafts.delete(draft); setOpen(null); opener.current?.querySelector("button")?.focus(); };
   const kind = (k: "live" | "back"): "main" | "harm" | "quiet" => (k === "back" ? "harm" : k === lead ? "main" : "quiet");
   return (
     <div className="lk-pad" data-testid="change-view">
@@ -463,8 +523,13 @@ export function ChangeView({ repo, c, canDecide, onDone }: { repo: string; c: Ch
         <p className="lk-f2 lk-sm">{d.rehearsal ? "Rehearsal" : d.reverse ? "Rollback" : "Move"}{p.by ? ` by ${p.by}` : ""}, <span title={p.at}>{ago(p.at)}</span></p>
         <p>{stopped ?? wentThrough(p, true)}</p>
       </div>
-      {c.at.size > 1 ? <p className="lk-f2 lk-sm">{spotsOf(c).filter((x) => c.at.has(placeKey(x))).map((x) => `${cap(placeKey(x))}: ${STAND[standingOf(c.at.get(placeKey(x))!)][0].toLowerCase()}`).join(". ")}.</p> : null}
-      {p.trusted ? <Steps steps={steps} rehearsal={d.rehearsal} /> : null}
+      {c.at.size > 1 ? <p className="lk-f2 lk-sm">{spotsOf(c).filter((x) => c.at.has(placeKey(x))).map((x) => `${cap(placeKey(x))}: ${moveResult(c.at.get(placeKey(x))!)[0].toLowerCase()}`).join(". ")}.</p> : null}
+      {p.trusted ? <>
+        <Steps steps={steps} rehearsal={d.rehearsal} />
+        <details><summary className="lk-tap">Change record identity</summary>
+          <p className="lk-f2 lk-sm lk-long">Repository <a className="lk-link" href={href.repo(repo)}>{repo}</a>. Change <code>{c.program}</code>. Record <code>{p.id}</code>. Recorded <time dateTime={p.at}>{stamp(p.at)}</time>.</p>
+        </details>
+      </> : null}
       <RecordedHealth p={p} />
       {p.trusted && p.effects_required && d.rehearsal && d.end !== "started" ?
         <CustomerOutcomes key={JSON.stringify([repo, p.target, p.environment, p.id, p.at, canDecide])} p={p} repo={repo} owner={canDecide} /> : null}

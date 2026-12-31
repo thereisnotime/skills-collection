@@ -68,6 +68,16 @@ const gitlab: RestDialect = {
     const j = obj(await r.json().catch(() => null));
     return r.status === 200 ? typeof j["version"] === "string" && typeof j["revision"] === "string" : r.status === 401 && j["message"] === "401 Unauthorized";
   },
+  headRef: (n) => `refs/merge-requests/${n}/head`,
+  async pull(w, id) {
+    const r = await w.get(`/merge_requests/${id}`); if (!r.ok) return r;
+    const j = obj(r.json), s = j["state"], head = j["sha"], target = j["target_branch"];
+    if ((s !== "opened" && s !== "merged" && s !== "closed" && s !== "locked") || typeof head !== "string" || typeof target !== "string" || !target) return unreadable("GitLab");
+    const b = await w.get(`/repository/branches/${encodeURIComponent(target)}`); if (!b.ok) return b;
+    const tip = obj(obj(b.json)["commit"])["id"]; if (typeof tip !== "string") return unreadable("GitLab");
+    const project = await w.get(""), main = project.ok ? obj(project.json)["default_branch"] : null;
+    return { ok: true, value: { state: s === "merged" ? "merged" : s === "closed" ? "closed" : "open", headSha: head, targetBranch: target, targetSha: tip, defaultBranch: typeof main === "string" && main ? main : null, author: hostText(obj(j["author"])["username"], 100) || null } };
+  },
   async defaultBranch(w) { const r = await w.get(""); if (!r.ok) return r; const b = obj(r.json)["default_branch"]; return typeof b === "string" && b ? { ok: true, value: b } : unreadable("GitLab"); },
   async find(w, branch) {
     const r = await w.get(`/merge_requests?state=opened&source_branch=${encodeURIComponent(branch)}`); if (!r.ok) return r;
@@ -92,11 +102,28 @@ const gitlab: RestDialect = {
     const r = await w.send("POST", `/statuses/${sha}`, { state: state === "success" ? "success" : "failed", name: "loki/receipt", description });
     return r.ok ? { ok: true, value: undefined } : r;
   },
-  async checks(w, id) {
+  async checks(w, id, ignore) {
     const r = await w.get(`/merge_requests/${id}`); if (!r.ok) return r;
-    const p = obj(obj(r.json)["head_pipeline"]), s = p["status"];
+    const change = obj(r.json), p = obj(change["head_pipeline"]), s = p["status"];
     if (typeof s !== "string") return { ok: true, value: { state: "none" } };
-    return { ok: true, value: { state: s === "success" ? "green" : s === "failed" || s === "canceled" ? "red" : "pending" } };
+    // A pipeline returned for an earlier head cannot describe this revision.
+    const head = change["sha"], piped = p["sha"];
+    if (typeof head === "string" && typeof piped === "string" && head !== piped) return { ok: true, value: { state: "pending" } };
+    const whole = { ok: true as const, value: { state: s === "success" ? "green" as const : s === "failed" || s === "canceled" ? "red" as const : "pending" as const } };
+    const at = typeof piped === "string" ? piped : head;
+    if (!ignore?.length || typeof at !== "string" || !/^[0-9a-f]{40}$/.test(at)) return whole;
+    const all = await pages(w, `/repository/commits/${at}/statuses`); if (!all.ok) return all;
+    const own = all.value.filter((x) => ignore.includes(String(x["name"])));
+    if (!own.length) return whole;
+    // Trigger jobs are not commit statuses: without them a failed one would be taken for Loki's own.
+    const bridges = typeof p["id"] === "number" ? await pages(w, `/pipelines/${p["id"]}/bridges`) : null; if (bridges && !bridges.ok) return bridges;
+    const rest = [...all.value.filter((x) => !ignore.includes(String(x["name"]))), ...(bridges?.value ?? [])]
+      .filter((x) => x["status"] !== "skipped" && !(x["allow_failure"] === true && (x["status"] === "failed" || x["status"] === "canceled" || x["status"] === "manual")));
+    const red = (x: unknown): boolean => x === "failed" || x === "canceled";
+    // A red or unfinished pipeline stays so unless one of the ignored statuses is what makes it that.
+    if (rest.some((x) => red(x["status"])) || (red(s) && !own.some((x) => red(x["status"])))) return { ok: true, value: { state: "red" } };
+    const running = rest.some((x) => x["status"] !== "success") || (whole.value.state === "pending" && !own.some((x) => x["status"] !== "success" && !red(x["status"])));
+    return { ok: true, value: { state: running ? "pending" : rest.length ? "green" : "none" } };
   },
   async reviews(w, id) {
     const ap = await w.get(`/merge_requests/${id}/approvals`); if (!ap.ok) return ap;

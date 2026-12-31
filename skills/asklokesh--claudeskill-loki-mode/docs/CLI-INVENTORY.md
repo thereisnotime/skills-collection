@@ -7,11 +7,11 @@ Classes: KEEP (the core commands in `loki help all` and completions), HIDE (keep
 ## Counts
 
 - KEEP: 13
-- HIDE: 54
-- FOLD: 42
-- REMOVED: 51
-- Total rows: 160
-- Registry paths (commands and nested subcommands): 385
+- HIDE: 60
+- FOLD: 27
+- REMOVED: 61
+- Total rows: 161
+- Registry paths (commands and nested subcommands): 389
 
 ## Commands
 
@@ -36,7 +36,7 @@ Evidence (#777): real run, test suite (a passing leg in a finished log of Loki's
 | proof | bun route, bash fallthrough | KEEP | code only | Alias of receipt |  |
 | wiki | bun route, bash fallthrough | FOLD | code only | Bun-native knowledge feature | loki chat |
 | control | loki-ts/src/cli.ts | KEEP | test suite | D56 control plane, on by default |  |
-| runs | loki-ts/src/cli.ts | FOLD | code only | R100-008: one list over the loki projects registry | loki status |
+| runs | loki-ts/src/cli.ts | HIDE | code only | R100-008: one list over the loki projects registry |  |
 | intent | loki-ts/src/cli.ts | FOLD | code only | Read-only intent view | loki status <run> |
 | kpis | autonomy/loki | REMOVED |  | It read council and iteration files nothing writes; one of the four reports the scorecard replaces | Use: loki report scorecard |
 | improve | loki-ts/src/cli.ts | HIDE | test suite | New: no command owns cross-run failure causes; stats --outcomes owns numbers per run, lessons owns PR lessons |  |
@@ -51,11 +51,12 @@ Evidence (#777): real run, test suite (a passing leg in a finished log of Loki's
 | issues | loki-ts/src/cli.ts | FOLD | test suite | Mass issue pickup on the T7 queue | loki start owner/repo --label L --limit N --parallel K |
 | claim | loki-ts/src/cli.ts | HIDE | code only | ADR-0007 branch claim and fence |  |
 | undo | loki-ts/src/cli.ts | KEEP | code only | UNDO-1/2: --plan is read-only, apply behind LOKI_UNDO=1 |  |
-| verify-pr | loki-ts/src/cli.ts | FOLD | real run | VPR-2: fail-to-pass check (VERIFIED from the issue, TESTED from the PR's own tests) | loki verify <PR url> |
+| compare-fixes | loki-ts/src/cli.ts | HIDE | code only | No existing command compares fixes made outside one run |  |
+| verify-pr | loki-ts/src/cli.ts | HIDE | real run | VPR-2: fail-to-pass check (VERIFIED from the issue, TESTED from the PR's own tests) |  |
 | practice | loki-ts/src/cli.ts | KEEP | code only | The building half beside verify-pr --history; started only by a person |  |
-| address | loki-ts/src/cli.ts | HIDE | code only | R1 PR review loop: one verified run per comment; --post pushes and replies |  |
+| address | loki-ts/src/cli.ts | HIDE | code only | R1 PR review loop: one run per comment; --post pushes and replies on a Loki pull request, and elsewhere opens a pull request per fix |  |
 | app-proof | loki-ts/src/cli.ts | HIDE | code only | #910: one script per line from a session that did not build the app, with a recording and a stub-out run; the label follows the lines only |  |
-| answer | loki-ts/src/cli.ts | FOLD | code only | v10 blocked-run flow; review questions on NOT PROVEN runs | loki start --answer "<text>" |
+| answer | loki-ts/src/cli.ts | HIDE | code only | v10 blocked-run flow; review questions on NOT PROVEN runs |  |
 | engine10 | loki-ts/src/cli.ts | HIDE | code only | The v10 engine |  |
 | internal | loki-ts/src/cli.ts | HIDE | code only | Hidden plumbing |  |
 | completion | loki-ts/src/cli.ts | HIDE | code only | Hidden plumbing; completions install themselves |  |
@@ -66,9 +67,9 @@ Evidence (#777): real run, test suite (a passing leg in a finished log of Loki's
 | edit | autonomy/loki | FOLD | code only | Provider-neutral single-edit verb | loki "<change>" --no-pr |
 | diff | autonomy/loki | FOLD | code only | Passes extra args to git diff | loki status <run> |
 | models | autonomy/loki | FOLD | code only | Provider-neutral model tiers | loki config list |
-| setup | autonomy/loki | FOLD | code only | Onboarding gate | loki doctor --fix |
+| setup | autonomy/loki | REMOVED |  | Onboarding gate | Use: loki doctor --fix |
 | quick | autonomy/loki | FOLD | code only | Routes to the v10 lean path by default | loki "<task>" --no-pr |
-| quickstart | autonomy/loki | FOLD | code only | Onboarding path | loki "<idea>" in an empty folder |
+| quickstart | autonomy/loki | REMOVED |  | Onboarding path | Use: loki "<what you want done>" in an empty folder |
 | init | autonomy/loki | REMOVED |  | Templates predate v10 | Use: loki "<idea>" in an empty folder |
 | template | autonomy/loki | REMOVED |  | Engine-neutral | Use: loki start "<one-line goal>" |
 | verify | loki-ts/src/cli.ts | KEEP | test suite | One command: the change in this folder, or the signed receipt of a run |  |
@@ -79,7 +80,7 @@ Evidence (#777): real run, test suite (a passing leg in a finished log of Loki's
 | mcp | loki-ts/src/cli.ts | HIDE | code only | Engine-neutral |  |
 | acp | loki-ts/src/cli.ts | HIDE | code only | Engine-neutral |  |
 | stop | autonomy/loki | KEEP | test suite | Session control |  |
-| pause | bun route, bash fallthrough | FOLD | code only | Session control; Bun writes the Loki 10 run request, bash keeps the legacy PAUSE file | loki stop --graceful |
+| pause | bun route, bash fallthrough | HIDE | code only | Session control; Bun writes the Loki 10 run request, bash keeps the legacy PAUSE file |  |
 | resume | bun route, bash fallthrough | FOLD | code only | Session control; Bun clears a Loki 10 pause, bash keeps the legacy resume | loki start |
 | cancel | bun route, bash fallthrough | FOLD | code only | Session control; Loki 10 only | loki stop --graceful |
 | why | autonomy/loki | REMOVED |  | Removed | Use: loki status |
@@ -92,15 +93,15 @@ Evidence (#777): real run, test suite (a passing leg in a finished log of Loki's
 | issue | autonomy/loki | REMOVED |  | Issue-mode | Use: loki start owner/repo#N |
 | ci | autonomy/loki | HIDE | code only | Engine-neutral |  |
 | modernize | bun route, bash fallthrough | HIDE | code only | transform/cli.ts; heal stays a bash command; migrate was removed |  |
-| share | autonomy/loki | FOLD | code only | Engine-neutral | loki receipt share |
+| share | autonomy/loki | REMOVED |  | Engine-neutral | Use: loki receipt share <run id> |
 | assets | autonomy/loki | REMOVED |  | Engine-neutral | Use: loki chat |
-| export | autonomy/loki | FOLD | code only | Duplicates report export | loki verify <run> --sarif |
+| export | autonomy/loki | FOLD | code only | Duplicates report export | loki report export |
 | notify | autonomy/loki | REMOVED |  | Removed | Notices of a run need no command; loki doctor --parts names the channels, loki control notify test sends a test notice |
 | tour | bun route, bash fallthrough | HIDE | code only | Onboarding: step 3 of the first-hour page (#923) |  |
-| wow | autonomy/loki | FOLD | code only | Onboarding: loki tour --live | loki start outside a repo |
+| wow | autonomy/loki | REMOVED |  | Onboarding: loki tour --live | Use: loki tour --live |
 | try | autonomy/loki | REMOVED |  | Onboarding: never touches your checkout | Use: loki start <repo url> --no-pr from a fresh clone |
-| factory | autonomy/loki | FOLD | code only | propose, execute, operate unchanged | loki start -v |
-| welcome | autonomy/loki | FOLD | code only | Onboarding | loki doctor |
+| factory | autonomy/loki | REMOVED |  | propose, execute, operate unchanged | Use: loki start -v |
+| welcome | autonomy/loki | REMOVED |  | Onboarding | Use: loki doctor |
 | onboard | bun route, bash fallthrough | HIDE | code only | Local stack and test hints, organization scan and opt-in setup pull request |  |
 | setup-skill | autonomy/loki | FOLD | code only | Setup | loki doctor --fix |
 | self-update | autonomy/loki | HIDE | code only | Maintenance |  |
@@ -113,7 +114,7 @@ Evidence (#777): real run, test suite (a passing leg in a finished log of Loki's
 | context | autonomy/loki | REMOVED |  | Engine-neutral | Use: loki chat |
 | ctx | autonomy/loki | REMOVED |  | Alias of context |  |
 | secrets | autonomy/loki | HIDE | code only | Security |  |
-| api | autonomy/loki | FOLD | code only | Engine-neutral | loki control serve |
+| api | autonomy/loki | REMOVED |  | Engine-neutral | Use: loki control serve, loki control stop or loki control status |
 | sandbox | autonomy/loki | HIDE | code only | Isolation |  |
 | docker | autonomy/loki | HIDE | code only | Isolation |  |
 | web | autonomy/loki | REMOVED |  | Overlaps Control Plane UI | Use: loki control serve |
@@ -163,21 +164,21 @@ Evidence (#777): real run, test suite (a passing leg in a finished log of Loki's
 | heal | autonomy/loki | HIDE | code only | Referenced by docs; no engine10 consumer verified |  |
 | migrate | autonomy/loki | REMOVED |  | Superseded by modernize | Use: loki modernize <repo> --to "<target>" |
 | dogfood | autonomy/loki | REMOVED |  | Legacy engine | It drove the removed legacy loop; use: loki start "<goal>" |
-| steer | autonomy/loki | FOLD | code only | Session control | loki chat --attach |
+| steer | autonomy/loki | HIDE | code only | Session control |  |
 | outcomes | autonomy/loki | HIDE | code only | The local ledger is replaced by report scorecard |  |
 | worktree | autonomy/loki | REMOVED |  | Legacy parallel mode | It drove the removed legacy loop; use: loki start "<goal>" |
 | wt | autonomy/loki | REMOVED |  | Alias of worktree |  |
 | checkpoint | autonomy/loki | REMOVED |  | Legacy engine | Use: loki rollback list, then loki rollback to <id>. To undo a run: loki undo <run-id> --plan |
 | cp | autonomy/loki | REMOVED |  | Alias of checkpoint |  |
 | analyze | autonomy/loki | REMOVED |  | Legacy analyze flow | Use: loki start "<goal>" |
-| demo | autonomy/loki | FOLD | code only | Legacy engine demo | loki start outside a repo |
-| run | autonomy/loki | FOLD | code only | Alias; use start | loki start |
+| demo | autonomy/loki | REMOVED |  | Legacy engine demo | Use: loki tour |
+| run | autonomy/loki | REMOVED |  | Alias; use start | Use: loki start with the same arguments |
 | trust-metrics | autonomy/loki | REMOVED |  | Nothing writes its sources since the legacy loop was removed | Use: loki status --json |
 | trust | autonomy/loki | REMOVED |  | One policy decides what may merge without a reviewer | Use: loki merge policy, which shows the record of each kind of change |
 | legacy | autonomy/loki | REMOVED |  | There is one engine since 11.0.0 | There is one engine now; use: loki start "<goal>" |
 | bench | autonomy/loki | REMOVED |  | It ended in a refusal | Use: loki report scorecard |
 | syslog | autonomy/loki | REMOVED |  | It printed success without sending | Use: loki audit stream add NAME --to syslog+tls://HOST:PORT |
-| serve | autonomy/loki | FOLD | code only | Alias; use api start | loki control serve |
+| serve | autonomy/loki | REMOVED |  | Alias; use api start | Use: loki control serve |
 | open | autonomy/loki | REMOVED |  | Alias; use dashboard open | Use: loki control serve |
 
 ## Registry gaps (nested paths dispatched but not yet in the registry)

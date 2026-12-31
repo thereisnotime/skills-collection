@@ -10,10 +10,9 @@
 #   L035 all:  no git identity, no commits and a logged-out claude give one exit 2 with 3 numbered
 #              blockers; --dry-run prints the same list; running the printed fixes verbatim passes.
 #   L009 one engine: bare `loki start` and `loki quick` exit 64 with the loki "<goal>" usage; `loki start
-#              ./prd.md`, `loki quickstart <prd> --yes` and `loki demo --yes` each seal an engine10 receipt;
+#              ./prd.md` and `loki "<goal>"` in an empty folder with no git identity each seal an engine10 receipt;
 #              no bun and LOKI_PROVIDER=foo each exit 2 with the fix; none writes .loki/autonomy-state.json.
-#              quickstart in an empty folder and demo with no git identity still seal; LOKI_PRD_FILE is a bare
-#              start's PRD; bare start outside a repo shows the sample; data commands ignore the provider.
+#              LOKI_PRD_FILE is a bare start's PRD; bare start outside a repo shows the sample; data commands ignore the provider.
 #   One decision: autonomy/route.sh decides every start and quick shape, `start --attempts 1` included (stub bun and
 #              bash CLI print the argv each case reached); LOKI_SDK_LOOP=1 prints one notice naming the default engine
 #              and changes nothing else; `start --attempts 1` and LOKI_SDK_LOOP=1 each seal an engine10 receipt.
@@ -31,19 +30,16 @@
 #   3. loki-ts/src/engine10/preflight.ts keeps only the first blocker: the L035 list checks fail.
 #   4. autonomy/lib/setup-requirements.json python3 level back to required: the doctor checks fail.
 #   5. autonomy/route.sh: a no-positional start returns undecided again (legacy cmd_start): the bare start checks fail.
-#   6. autonomy/quickstart.sh: build with `cmd_start "$target" --yes --no-plan` again: the quickstart receipt check fails.
-#   7. autonomy/loki cmd_demo: build with `cmd_start prd.md --simple --yes` again: the demo receipt check fails.
+#   6. bin/loki: drop one first-run name from _loki_removed_suffix: that name's removed-name checks fail.
+#   7. autonomy/loki cmd_start: open a welcome page again: the first-start check fails.
 #   8. bin/loki: no working bun sets _e10=0 (legacy fallback) instead of exit 2: the no-bun checks fail.
-#   9. autonomy/quickstart.sh: no LOKI_FIRST_RUN_FILES for the PRD it wrote: the empty-folder quickstart checks fail (exit 2).
-#   10. loki-ts/src/util/first_run_repo.ts: no repo-local identity fallback: the no-identity demo, empty-folder and
-#       no-template brief checks fail.
+#   10. loki-ts/src/util/first_run_repo.ts: no repo-local identity fallback: the empty-folder check fails.
 #   11. bin/loki: drop the data-command arm (provider checked for every engine10 call): keys export, verify,
 #       export --sarif and the no-bun bare verify checks fail.
 #   12. autonomy/route.sh: ignore LOKI_PRD_FILE: the LOKI_PRD_FILE start checks fail (exit 64).
 #   13. autonomy/route.sh: no-repo sample branch without the legacy-flag guard: the outside-a-repo --openspec,
 #       --bmad-project and --issue checks fail (they reach the legacy loop).
 #   14. bin/loki: plan back in the data-command arm: the plan --spec provider checks fail.
-#   15. autonomy/loki cmd_demo: no refusal for a --dir inside a repo: the outer-repo checks fail.
 #   16. retired with the legacy engine (#777).
 #   17. bin/loki: skip route.sh for --attempts again: the four --attempts 1 route checks and its receipt check fail.
 #   18. autonomy/route.sh: _route_task_first returns at once: the start/quick "<task>" --help and quick --workspace checks fail.
@@ -64,16 +60,25 @@
 #   28. bin/loki: make `edit` exit 2: the old-names-still-run check fails.
 #   29. bin/loki (#759): drop the `--` stop from the --verbose banner scan: the start --brief=--verbose route check fails.
 #   First label (#923): on a machine that never ran Loki, doctor and the run say how long it has been, the run that gives the first label says the total, and
-#              nothing is printed after it, in CI, or on a machine that ran Loki before. docs/QUICKSTART.md gives the four commands.
+#              nothing is printed after it, in CI, or on a machine that ran Loki before. docs/QUICKSTART.md opens with three steps.
 #   30. util/first_label.ts open(): drop the USED check: the upgraded-machine check fails.
 #   31. util/first_label.ts roadNext: swap the git and model checks: the one-next-step check fails.
 #   32. util/first_label.ts firstFix: change the regex: the first-thing-to-fix check fails.
 # No network, no model, no real key: the fake key never leaves the machine (stubs answer every call).
+#   --rehearsal: instead of the suite, follows docs/QUICKSTART.md on 15 public repositories in fresh containers (fixtures/quickstart-rehearsal.ts).
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need bun
 need git
 cd "$ROOT" || exit 2
+
+# Not part of the suite: needs Docker and the network, and runs only when asked.
+if [ "${1:-}" = --rehearsal ]; then
+    shift
+    need docker
+    bun --no-env-file "$ROOT/tests/min/fixtures/quickstart-rehearsal.ts" "$@"
+    exit $?
+fi
 
 echo "TEST: newcomer path (loki tour)"
 
@@ -117,7 +122,7 @@ t_cmd="$(sed -n 's/^  loki \(verify .*\)$/\1/p' <<< "$out" | head -1)"
 t_run="$(eval "bash bin/loki $t_cmd" 2>&1)"; t_rc=$?
 [ -n "$t_cmd" ] && [ "$t_rc" = 0 ] && grep -qx 'verdict: VERIFIED' <<< "$t_run" && ok "the command the tour hands over works as printed" || bad "the tour's command (loki $t_cmd) exited $t_rc: $(tail -2 <<< "$t_run")"
 has_not "the offline tour never mentions spending" "$out" "makes real model calls"
-# Live tour (loki tour --live = loki wow): a ready provider (a fake claude that logs every call) and no terminal.
+# Live tour (loki tour --live): a ready provider (a fake claude that logs every call) and no terminal.
 # It must say it makes model calls and what it can cost, then spend nothing: no provider call, exit 2.
 LV="$T/live-tour"; mkdir -p "$LV/bin" "$LV/home/.claude"
 printf '#!/bin/sh\necho "$*" >> "%s/calls.log"\nexit 1\n' "$LV" > "$LV/bin/claude"; chmod +x "$LV/bin/claude"
@@ -129,6 +134,23 @@ has "loki tour --live says nothing was spent" "$lv_out" "nothing was spent"
 
 after="$(cat "$FX/receipt.json" "$FX/events.jsonl" "$FX/pubkey.jwk" | shasum -a 256 | cut -d' ' -f1)"
 [ "$before" = "$after" ] && ok "bundled fixture untouched by the tour" || bad "the tour modified the bundled fixture"
+
+# The five removed first-run names exit 2 with the replacement, --help included, before any provider call or write.
+RN="$T/removed-names"; mkdir -p "$RN/bin" "$RN/home" "$RN/cwd"
+printf '#!/bin/sh\necho "$*" >> "%s/calls.log"\nexit 1\n' "$RN" > "$RN/bin/claude"; chmod +x "$RN/bin/claude"
+for row in 'welcome|Use: loki doctor.' 'setup|Use: loki doctor --fix.' 'quickstart|Use: loki "<what you want done>" in an empty folder.' 'demo|Use: loki tour.' 'wow|Use: loki tour --live.'; do
+    name="${row%%|*}"
+    for flag in "" --help; do
+        out="$(cd "$RN/cwd" && env HOME="$RN/home" PATH="$RN/bin:$PATH" bash "$ROOT/bin/loki" "$name" ${flag:+"$flag"} </dev/null 2>&1)"; rc=$?
+        [ "$rc" = 2 ] && [ "$out" = "loki: 'loki $name' was removed. ${row#*|}" ] && ok "loki $name $flag exits 2 with its replacement" || bad "loki $name $flag: exit $rc: $out"
+    done
+done
+[ -z "$(find "$RN/home" "$RN/cwd" -mindepth 1)" ] && [ ! -e "$RN/calls.log" ] && ok "the removed names write nothing and call no provider" || bad "a removed name wrote a file or called the provider"
+# A first start opens no page: a fresh HOME, stand-in browser openers, outside a repository.
+FP="$T/first-page"; mkdir -p "$FP/bin" "$FP/home" "$FP/cwd"
+for o in open xdg-open; do printf '#!/bin/sh\necho "$*" >> "%s/opened.log"\n' "$FP" > "$FP/bin/$o"; chmod +x "$FP/bin/$o"; done
+(cd "$FP/cwd" && env -u CI HOME="$FP/home" PATH="$FP/bin:$PATH" bash "$ROOT/autonomy/loki" start </dev/null >/dev/null 2>&1)
+[ ! -e "$FP/opened.log" ] && [ ! -e "$FP/home/.loki/.welcomed" ] && [ ! -e "$ROOT/assets/welcome" ] && ok "a first start opens no page" || bad "a first start still opens or marks a welcome page"
 
 # ---------------------------------------------------------------------------
 echo "TEST: newcomer path (first run: key only, optional tools, every blocker at once)"
@@ -257,7 +279,6 @@ nb_req="$(cd "$T" && env -i HOME="$HOME" PATH="$NOBUN" TERM=dumb LOKI_TELEMETRY_
 grep -Eq '\[MISS\].*Bun' <<< "$nb_req" && bad "doctor --requirements calls the running Bun missing" || ok "doctor --requirements finds the running Bun"
 grep -q '"id": "bun", "path": "common", "level": "required"' "$ROOT/autonomy/lib/setup-requirements.json" && ok "the requirements table lists Bun as required" || bad "the requirements table does not list Bun as required"
 grep -q 'falls back to the slower bash' "$ROOT/autonomy/lib/setup-requirements.json" && bad "the requirements table still promises a bash fallback" || ok "the requirements table promises no bash fallback"
-grep -q 'REQUIRED.*bun\|_lsw_tool bun REQUIRED' "$ROOT/autonomy/setup-wizard.sh" && ok "the setup wizard marks Bun required" || bad "the setup wizard does not mark Bun required"
 grep -q 'bun (optional' "$ROOT/loki-ts/src/commands/doctor_fix.ts" && bad "doctor --fix still calls Bun optional" || ok "doctor --fix does not call Bun optional"
 # doctor --fix links the Loki skill: a missing link is made, a dangling one is repaired, and doctor is clean after.
 SKH="$T/skill-home"; mkdir -p "$SKH/.claude/skills" "$SKH/proj"; ln -s "$SKH/nowhere" "$SKH/.claude/skills/loki-mode"
@@ -315,7 +336,41 @@ else
     bad "doctor failed to prepare a clean project"
 fi
 grep -rq 'loki setup-skill' "$ROOT/docs/INSTALLATION.md" "$ROOT/README.md" "$ROOT/docs/QUICKSTART.md" && bad "a first-hour page names the folded setup-skill" || ok "no first-hour page names setup-skill"
-grep -q 'LOKI_SDK_MODE' "$ROOT/autonomy/setup-wizard.sh" && bad "the setup wizard names LOKI_SDK_MODE" || ok "the setup wizard names no LOKI_SDK_MODE"
+
+# Doctor passes nothing it did not see run, and --json fails what the text fails. Planted defects: checkTool ignores the exit code of --version; buildDoctorJson drops its
+# sign-in, selected-provider or loki-installs row; an unreadable error log reads as no errors; --round-trip prints no result.
+DW="$T/doctor-honest"; mkdir -p "$DW/home" "$DW/proj" "$DW/ok" "$DW/broken" "$DW/out"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "2.1.336 (stub)"; exit 0; }\nif [ "$1 $2" = "auth status" ]; then echo "{\\"loggedIn\\":${DW_LOGIN:-true}}"; exit 0; fi\necho "OK sk-ant-api03-%s"\n' "$(printf 'A%.0s' $(seq 1 40))" > "$DW/ok/claude"
+printf '#!/bin/sh\necho "cannot find module" >&2\nexit 1\n' > "$DW/broken/claude"; chmod +x "$DW/ok/claude" "$DW/broken/claude"
+dw() { # dw <PATH prefix> <env...> -- <doctor args>
+    local pre="$1" vars=(); shift
+    while [ "$1" != -- ]; do vars+=("$1"); shift; done; shift
+    (cd "$DW/proj" && env -i HOME="$DW/home" PATH="$pre:$BARE" TERM=dumb CI=true LOKI_TELEMETRY_DISABLED=true LOKI_NO_UPDATE_CHECK=1 LOKI_CONTROL=0 LOKI_SDK_NODE_MODULES="$DW/none" ${vars[@]+"${vars[@]}"} bun "$ROOT/loki-ts/src/cli.ts" doctor "$@" </dev/null 2>/dev/null)
+}
+dw_row() { python3 -I -c 'import json,sys; d=json.load(sys.stdin); r=[c for c in d["checks"] if c["name"]==sys.argv[1]]; print(r[0]["status"] if r else "none", "ok" if d["summary"]["ok"] else "notok")' "$1"; }
+out="$(dw "$DW/ok" --)"; rc=$?; r="$(dw "$DW/ok" -- --json | dw_row "Claude sign-in")"
+[ "$rc:$r" = "0:none ok" ] && ok "doctor control: a signed-in claude passes in text and in JSON" || bad "doctor control gave $rc:$r: $(tail -5 <<< "$out")"
+out="$(dw "$DW/broken" --)"; rc=$?; r="$(dw "$DW/broken" -- --json | dw_row "Claude CLI")"
+[ "$rc:$r" = "1:warn notok" ] && ok "a claude that does not answer --version is no usable provider, in text and in JSON" || bad "broken claude gave $rc:$r"
+has "the broken claude row says it is a broken install" "$out" "did not answer --version"
+has "the blocker says to reinstall it" "$out" "No AI provider CLI that runs. Fix: reinstall claude"
+out="$(dw "$DW/ok" DW_LOGIN=false --)"; rc=$?; r="$(dw "$DW/ok" DW_LOGIN=false -- --json | dw_row "Claude sign-in")"
+[ "$rc:$r" = "1:fail notok" ] && ok "a signed-out claude fails --json as it fails the text" || bad "signed-out claude gave $rc:$r"
+out="$(dw "$DW/ok" LOKI_PROVIDER=opencode --)"; rc=$?; r="$(dw "$DW/ok" LOKI_PROVIDER=opencode -- --json | dw_row "Selected provider")"
+[ "$rc:$r" = "1:fail notok" ] && ok "a missing LOKI_PROVIDER CLI fails --json as it fails the text" || bad "missing selected provider gave $rc:$r"
+for n in a b; do mkdir -p "$DW/$n/bin"; printf '#!/bin/sh\n' > "$DW/$n/bin/loki"; chmod +x "$DW/$n/bin/loki"; printf '{"version":"1.0.0"}\n' > "$DW/$n/package.json"; done
+out="$(dw "$DW/ok:$DW/a/bin:$DW/b/bin" --)"; rc=$?; r="$(dw "$DW/ok:$DW/a/bin:$DW/b/bin" -- --json | dw_row "loki installs")"
+[ "$rc:$r" = "1:fail notok" ] && ok "two loki installs on PATH fail --json as they fail the text" || bad "two installs gave $rc:$r"
+mkdir -p "$DW/out/memory/.errors.log"
+r="$(dw "$DW/ok" LOKI_DIR="$DW/out" -- --json | python3 -I -c 'import json,sys; m=json.load(sys.stdin)["memory"]; print(m["status"], bool(m["errors_log_path"]))')"
+[ "$r" = "warn True" ] && ok "a memory error log that cannot be read is a warning, not a pass" || bad "unreadable memory log gave $r"
+git -C "$DW/proj" init -q
+out="$(dw "$DW/ok" LOKI_REPO_BASELINE=0 -- --repo --round-trip)"
+has "doctor --repo --round-trip prints the result" "$out" "Round-trip: succeeded"
+! grep -qF "sk-ant-api03-AAAA" "$DW/proj/.loki/state/readiness.jsonl" && ok "the round-trip record holds no key the provider echoed" || bad "the round-trip record holds a key"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "2.1.336 (stub)"; exit 0; }\necho "credit balance is too low" >&2\nexit 1\n' > "$DW/out/claude"; chmod +x "$DW/out/claude"
+out="$(dw "$DW/out" LOKI_REPO_BASELINE=0 -- --repo --round-trip)"
+has "a failed round-trip prints its reason" "$out" "Round-trip: failed: credit balance is too low"
 
 # L034 e2e + L050: `loki "<goal>"` on the bundled SDK path, no claude, python3 or jq; and a control run with them.
 run_goal() { # run_goal <repo> <PATH> -> RC, OUT
@@ -408,25 +463,12 @@ fixture_repo l009-prd
 printf '# PRD\n\nAdd a multiply(a, b) function to calc.ts.\n' > "$REPO/prd.md"
 out="$(cd "$REPO" && "${l009_env[@]}" LOKI_RECEIPT_SIGNING_KEY_FILE="$T/l009a.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start ./prd.md --no-pr </dev/null 2>&1)"; rc=$?
 e10_receipt "$REPO" "start ./prd.md"; no_legacy "$REPO" "start ./prd.md"
-fixture_repo l009-qs
-printf '# PRD\n\nAdd a multiply(a, b) function to calc.ts.\n' > "$T/l009-prd.md"
-# quickstart's plan step runs the PRD estimator, which needs python3 (absent from BARE).
-out="$(cd "$REPO" && "${l009_env[@]}" PATH="$E2E/bin:$PATH" LOKI_RECEIPT_SIGNING_KEY_FILE="$T/l009b.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" quickstart "$T/l009-prd.md" --yes </dev/null 2>&1)"; rc=$?
-e10_receipt "$REPO" "quickstart <prd> --yes"; no_legacy "$REPO" "quickstart"
 NOID=(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1) # a machine with no git identity
-DEMO="$T/l009-demo"
-out="$("${l009_env[@]}" "${NOID[@]}" LOKI_RECEIPT_SIGNING_KEY_FILE="$T/l009c.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" demo --yes --dir "$DEMO" </dev/null 2>&1)"; rc=$?
-e10_receipt "$DEMO" "demo --yes with no git identity"; no_legacy "$DEMO" "demo"
-# quickstart in an EMPTY folder that is not a repo, with no git identity: quickstart writes prd.md, then makes the repo.
-QSE="$T/l009-qs-empty"; mkdir -p "$QSE"
-out="$(cd "$QSE" && "${l009_env[@]}" "${NOID[@]}" PATH="$E2E/bin:$PATH" LOKI_RECEIPT_SIGNING_KEY_FILE="$T/l009d.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" quickstart "$T/l009-prd.md" --yes </dev/null 2>&1)"; rc=$?
-[ "$rc" -ne 2 ] && ok "L009 quickstart in an empty folder does not exit 2 (exit $rc)" || { bad "L009 quickstart in an empty folder exited 2"; printf '%s\n' "$out" | tail -4 | sed 's/^/    | /'; }
-e10_receipt "$QSE" "quickstart in an empty folder"; no_legacy "$QSE" "quickstart in an empty folder"
-# quickstart with a brief that matches no template writes no file; the empty folder plus no identity still runs.
-QSB="$T/l009-qs-brief"; mkdir -p "$QSB"
-out="$(cd "$QSB" && "${l009_env[@]}" "${NOID[@]}" PATH="$E2E/bin:$PATH" LOKI_RECEIPT_SIGNING_KEY_FILE="$T/l009f.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" quickstart "zxqv wibble frobnicator quuxifier" --yes </dev/null 2>&1)"; rc=$?
-[ "$rc" -ne 2 ] && ok "L009 quickstart brief with no template, empty folder, no identity: not exit 2 (exit $rc)" || { bad "L009 quickstart brief with no template exited 2"; printf '%s\n' "$out" | tail -4 | sed 's/^/    | /'; }
-e10_receipt "$QSB" "quickstart brief with no template"; no_legacy "$QSB" "quickstart brief with no template"
+# loki "<goal>" in an EMPTY folder that is not a repo, with no git identity.
+EMPTY="$T/l009-empty"; mkdir -p "$EMPTY"
+out="$(cd "$EMPTY" && "${l009_env[@]}" "${NOID[@]}" LOKI_RECEIPT_SIGNING_KEY_FILE="$T/l009d.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" "Add a multiply(a, b) function to calc.ts." --no-pr </dev/null 2>&1)"; rc=$?
+[ "$rc" -ne 2 ] && ok "L009 loki \"<goal>\" in an empty folder does not exit 2 (exit $rc)" || { bad "L009 loki \"<goal>\" in an empty folder exited 2"; printf '%s\n' "$out" | tail -4 | sed 's/^/    | /'; }
+e10_receipt "$EMPTY" "loki \"<goal>\" in an empty folder"; no_legacy "$EMPTY" "loki \"<goal>\" in an empty folder"
 # LOKI_PRD_FILE is the PRD of a bare start (loki start --help documents it).
 fixture_repo l009-prdenv
 printf '# PRD\n\nAdd a multiply(a, b) function to calc.ts.\n' > "$REPO/prd.md"
@@ -457,18 +499,6 @@ fixture_repo l009-oldrun
 mkdir -p "$REPO/.loki" "$REPO/sub"; printf '{"status": "interrupted", "iteration": 3, "prdPath": ""}\n' > "$REPO/.loki/autonomy-state.json"
 out="$(cd "$REPO/sub" && "${l009_env[@]}" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start </dev/null 2>&1)"; rc=$?
 has "L009 bare start (from a subfolder) names the removed loop's run and how to start again" "$out" "cannot be continued; start the task again with: loki start"
-# A demo --dir inside someone else's repo is refused with one line; the enclosing checkout is never touched.
-OUTER="$T/l009-outer"; mkdir -p "$OUTER"
-git -C "$OUTER" init -q -b main; printf 'x\n' > "$OUTER/a.txt"; git -C "$OUTER" add a.txt
-git -C "$OUTER" -c user.name=o -c user.email=o@example.invalid commit -q -m outer; printf 'mine\n' > "$OUTER/untracked.txt"
-before="$(git -C "$OUTER" reflog | wc -l | tr -d ' ') $(git -C "$OUTER" symbolic-ref --short HEAD) $(git -C "$OUTER" rev-parse HEAD) $(git -C "$OUTER" branch --list | wc -l | tr -d ' ')"
-out="$("${l009_env[@]}" LOKI_RECEIPT_SIGNING_KEY_FILE="$T/l009g.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" demo --yes --dir "$OUTER/demo-x" </dev/null 2>&1)"; rc=$?
-after="$(git -C "$OUTER" reflog | wc -l | tr -d ' ') $(git -C "$OUTER" symbolic-ref --short HEAD) $(git -C "$OUTER" rev-parse HEAD) $(git -C "$OUTER" branch --list | wc -l | tr -d ' ')"
-[ "$rc" -eq 2 ] && ok "L009 demo --dir inside a repo exits 2" || bad "L009 demo --dir inside a repo exited $rc"
-has "L009 demo --dir inside a repo says why" "$out" "is inside the git repository"
-[ "$before" = "$after" ] && ok "L009 demo --dir inside a repo: outer reflog, branch, HEAD and branch list untouched" || bad "L009 demo --dir inside a repo changed the outer repo ($before -> $after)"
-[ ! -e "$OUTER/.loki" ] && [ ! -e "$OUTER/demo-x" ] && ok "L009 demo --dir inside a repo: nothing written in the outer repo" || bad "L009 demo --dir inside a repo wrote into the outer repo"
-[ "$(cat "$OUTER/untracked.txt")" = mine ] && ok "L009 demo --dir inside a repo: outer untracked file kept" || bad "L009 demo --dir inside a repo changed the outer untracked file"
 # First-run init details: a directory named in LOKI_FIRST_RUN_FILES never counts as a file Loki wrote, and a user's
 # global name is kept when only the email is missing.
 fr() { # fr <dir> <global gitconfig> <first-run files> -> init result JSON
@@ -631,10 +661,13 @@ fs_rows="$(printf '%s\n' "$out" | awk '/^  [a-z]/ && $1 != "loki" { print $1 }' 
 has "first screen: points a new user at loki doctor --fix, then the goal" "$out" 'Start here: loki doctor --fix, then loki "<goal>"'
 case "$out" in *"Not yet proven"*|*"Evidence:"*) bad "first screen carries maturity commentary" ;; *) ok "first screen says nothing about which commands are proven" ;; esac
 old_bad=""
-for c in edit quick setup models plan resume cost; do
+for c in edit quick models plan resume cost; do
     (cd "$FS" && bash "$ROOT/bin/loki" "$c" --help >/dev/null 2>&1 </dev/null) || old_bad="$old_bad $c"
 done
-[ -z "$old_bad" ] && ok "first screen: old front-page names still run (edit quick setup models plan resume cost)" || bad "old names that no longer run:$old_bad"
+[ -z "$old_bad" ] && ok "first screen: old front-page names still run (edit quick models plan resume cost)" || bad "old names that no longer run:$old_bad"
+
+# The front door: which sentences read the runs, and the next step for a stopped run (fixtures/front-now.ts).
+fn="$(mkdir -p "$T/front-now" && env HOME="$T/front-now" bun "$ROOT/tests/min/fixtures/front-now.ts" 2>&1)" && ok "front door: sentences and the next step for a stopped run" || bad "front door: $(grep -v '^ok' <<< "$fn" | head -3 | tr '\n' ' ')"
 
 # RM6 begin
 # The stored claude.ai sign-in ending soon: one plain line before any spend, never a block (a stub `claude auth status`).
@@ -732,8 +765,52 @@ done
 
 # ---------------------------------------------------------------------------
 echo "TEST: newcomer path (from a fresh install to the first label)"
+cat >"$T/first-use-pilot.json" <<'JSON'
+{"schema":"loki.first-use-pilot/1","source":"rehearsal","attempts":[
+  {"id":"r1","cohort":"ready","elapsed_seconds":120,"outcome":"useful"},
+  {"id":"r2","cohort":"ready","elapsed_seconds":600,"outcome":"useful"},
+  {"id":"r3","cohort":"ready","elapsed_seconds":520,"outcome":"stopped"},
+  {"id":"b1","cohort":"blocked","elapsed_seconds":600,"outcome":"prerequisite"},
+  {"id":"b2","cohort":"blocked","elapsed_seconds":790,"outcome":"useful"}]}
+JSON
+pilot="$(bash "$ROOT/bin/loki" onboard pilot-summary "$T/first-use-pilot.json")"; pilot_rc=$?
+if [ "$pilot_rc" = 0 ] && python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+r, b = d["by_cohort"]
+assert d["source"] == "rehearsal" and not d["ready_majority_under_ten_minutes"]
+assert (r["cohort"], r["enrolled"], r["useful"], r["unfinished"], r["completed_median_seconds"]) == ("ready", 3, 2, 1, 360)
+assert r["unfinished_by_reason"]["stopped"] == r["useful_within_600_seconds"] == 1
+assert (b["cohort"], b["enrolled"], b["useful"], b["unfinished"], b["completed_median_seconds"]) == ("blocked", 2, 1, 1, 790)
+assert b["unfinished_by_reason"]["prerequisite"] == 1
+ ' <<< "$pilot"; then
+    ok "first-use rehearsal counts unfinished attempts and treats exactly ten minutes as outside the target"
+else
+    bad "first-use rehearsal: rc=$pilot_rc $pilot"
+fi
+sed 's/"outcome":"useful"/"outcome":"stopped","outcome":"useful"/' "$T/first-use-pilot.json" > "$T/first-use-ambiguous.json"
+pilot="$(bash "$ROOT/bin/loki" onboard pilot-summary "$T/first-use-ambiguous.json" 2>/dev/null)"; pilot_rc=$?
+[ "$pilot_rc" = 2 ] && [ -z "$pilot" ] && ok "first-use rehearsal refuses duplicate outcome labels" || bad "first-use report accepted ambiguous labels"
+cat > "$T/first-use-blocked.json" <<'JSON'
+{"schema":"loki.first-use-pilot/1","source":"rehearsal","attempts":[
+  {"id":"p1","cohort":"blocked","elapsed_seconds":600,"outcome":"time_limit"}]}
+JSON
+pilot="$(bash "$ROOT/bin/loki" onboard pilot-summary "$T/first-use-blocked.json")"; pilot_rc=$?
+if [ "$pilot_rc" = 0 ] && python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+ready, blocked = d["by_cohort"]
+assert d["ready_ten_minute_result"] == "no_ready_observations"
+assert d["evidence"] == {"basis":"supplied_observations","qualification":"not_established"}
+assert ready["enrolled"] == 0 and ready["completed_median_seconds"] is None
+assert blocked["enrolled"] == 1 and blocked["unfinished_by_reason"]["time_limit"] == 1
+' <<< "$pilot"; then
+    ok "first-use report identifies an empty ready cohort and retains the blocked participant"
+else
+    bad "first-use report could not account for an empty ready cohort"
+fi
 FL="$(bun -e '
-const { mkdtempSync, mkdirSync, readFileSync } = await import("node:fs"); const { join } = await import("node:path");
+const { mkdtempSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs"); const { join } = await import("node:path");
 const f = await import(process.argv[1] + "/loki-ts/src/util/first_label.ts"), T = process.argv[2];
 const home = () => mkdtempSync(join(T, "fl-")), root = join(home(), "node_modules", "loki-mode"); mkdirSync(root, { recursive: true });
 const t0 = (await import("node:fs")).statSync(root).birthtimeMs, out = [];
@@ -744,10 +821,27 @@ const kept = JSON.parse(readFileSync(join(env.HOME, ".loki", "first-label.json")
 out.push([kept.label, kept.seconds, kept.steps.length].join(","));
 const used = { HOME: home() }; mkdirSync(join(used.HOME, ".loki", "repos"), { recursive: true });
 out.push(f.firstRunStep("doctor", "Z", { env: used, root, now: t0 + 5000 }), f.firstRunStep("doctor", "Z", { env: { HOME: home(), CI: "true" }, root, now: t0 + 5000 }));
-out.push(f.firstRunStep("doctor", "Z", { env: { HOME: home() }, root: T, now: t0 + 5000 }));
+const fallback = { env: { HOME: home() }, root: T, now: t0 + 5000 };
+out.push(f.firstRunStep("doctor", "Z", fallback));
+const saved = join(fallback.env.HOME, ".loki", "first-label.json");
+const legacy = JSON.parse(readFileSync(saved, "utf8"));
+writeFileSync(saved, JSON.stringify({ ...legacy, since: "your first Loki command" }));
+out.push(f.firstRunStep("doctor", "Z", { ...fallback, now: t0 + 7000 }),
+  String(f.firstRunOpen({ ...fallback, now: t0 + 4000 })));
 console.log(out.join("|"));' "$ROOT" "$T" 2>&1)"
-[ "$FL" = "First run: 1 min 35 s since the install. Next: x|First run: 2 min 10 s since the install. Y.||First label: TESTED, 9 min 12 s after the install.|||TESTED,552,2|||First run: 0 s since your first Loki command. Z" ] \
+[ "$FL" = "First run: 1 min 35 s since the install. Next: x|First run: 2 min 10 s since the install. Y.||First label: TESTED, 9 min 12 s after the install. Read its receipt: loki receipt show|||TESTED,552,2|||First run: 0 s since the first timed step. Z|First run: 2 s since the first timed step. Z|false" ] \
     && ok "first label: each step says the time so far, the first label says the total and only once; nothing in CI or on a machine that ran Loki before" || bad "first label: $FL"
+FH="$(bun -e '
+const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs"); const { join } = await import("node:path");
+const f = await import(process.argv[1] + "/loki-ts/src/util/first_label.ts"), T = process.argv[2];
+const line = (gitdir) => {
+  const HOME = mkdtempSync(join(T, "fh-")), cwd = join(HOME, ".loki", "repos", "k", "worktrees", "e10-20260101T000000Z-ab12");
+  f.startFirstRunClock({ env: { HOME }, root: T }); mkdirSync(cwd, { recursive: true }); writeFileSync(join(cwd, ".git"), `gitdir: ${gitdir}\n`);
+  return String(f.firstLabelLine("TESTED", { env: { HOME }, root: T, cwd })).split(/\.(?= Read)|\.$/)[1] || "none";
+};
+console.log([line("/r/checkout/.git/worktrees/x"), line("/h/.loki/repos/k/mirror.git/worktrees/x")].join("|"));' "$ROOT" "$T" 2>&1)"
+[ "$FH" = " Read its receipt: loki receipt show e10-20260101T000000Z-ab12|none" ] \
+    && ok "first label: a run in its own worktree is named by id; one in Loki's own copy offers no command that cannot find it" || bad "first label: receipt hint: $FH"
 RD="$(bun -e '
 const f = await import(process.argv[1] + "/loki-ts/src/util/first_label.ts");
 const ok = { git: true, model: "ok", host: "ok", inRepo: true, hub: null };
@@ -763,10 +857,10 @@ and 1 more after this. Loki names the next one when you start again.|A|true" ] \
 grep -q 'things to fix before this run can start:' "$ROOT/loki-ts/src/engine10/preflight.ts" && ok "first label: preflight still says the sentence firstFix reads" || bad "preflight no longer says 'things to fix before this run can start:'"
 ! grep -q 'loki tour --live\|Do the fixes above' "$ROOT/loki-ts/src/cli.ts" && ok "first label: doctor's two old roads are gone" || bad "cli.ts still holds an old doctor next line"
 flh="$T/fl-doctor"; mkdir -p "$flh"; fl_out="$(cd "$T" && env -u CI HOME="$flh" bun "$ROOT/loki-ts/src/cli.ts" doctor 2>/dev/null | tail -1)"
-case "$fl_out" in "First run: "*" since your first Loki command. "*) ok "first label: loki doctor on a new machine ends with the time so far and what is next" ;; *) bad "first label: doctor ended with: $fl_out" ;; esac
-has_not "first label: the welcome names one next step" "$(sed -n '/^cmd_welcome_terminal() {/,/^}/p' "$ROOT/autonomy/loki")" "loki quickstart"
+case "$fl_out" in "First run: "*" since the first timed step. "*) ok "first label: loki doctor on a new machine ends with the time so far and what is next" ;; *) bad "first label: doctor ended with: $fl_out" ;; esac
 has_not "first label: doctor's last line names no tour" "$fl_out" "loki tour"
 has_not "first label: doctor's last line asks for no issue number" "$fl_out" "owner/repo#N"
+grep -qF 'loki onboard pilot-summary --this-machine' "$ROOT/docs/QUICKSTART.md" && ok "first use: docs/QUICKSTART.md names the summary of this machine's own records" || bad "first use: docs/QUICKSTART.md lacks loki onboard pilot-summary --this-machine"
 grep -q "loki doctor --fix" "$ROOT/docs/QUICKSTART.md" && grep -q "loki tour --live" "$ROOT/docs/QUICKSTART.md" && grep -q "first label in 15 minutes" "$ROOT/docs/QUICKSTART.md" && ok "first label: docs/QUICKSTART.md gives the path" || bad "first label: the path is not in docs/QUICKSTART.md"
 
 # Exercise the real run hooks and seal check with a private HOME and a sender
@@ -823,5 +917,12 @@ for (const minutes of [9, 11]) {
   await f.withRunFunnel([], complete);
   assert.deepEqual(read("decision"), { outcome: "decision", minutes, verdict: "VERIFIED" });
 }' "$ROOT" "$T" && ok "first PR: local minutes, distinct outcomes and one decision" || bad "first PR funnel"
+
+# The first words after an install (fixtures/first-words.ts) and a first start's offers to fix (fixtures/first-start-fix.ts).
+for d in first-words first-start-fix; do
+    mkdir -p "$T/$d-home"
+    out="$(HOME="$T/$d-home" bun --no-env-file "$ROOT/tests/min/fixtures/$d.ts" 2>&1)"; rc=$?
+    [ "$rc" = 0 ] && grep -q '^ok ' <<< "$out" && ! grep -q '^bad ' <<< "$out" && ok "$d driver" || bad "$d driver (exit $rc): $(grep -v '^ok ' <<< "$out" | head -5)"
+done
 
 finish

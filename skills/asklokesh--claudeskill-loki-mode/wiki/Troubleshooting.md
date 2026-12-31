@@ -1,7 +1,5 @@
 # Troubleshooting
 
-> Removed engine: this page documents the legacy engine (`run.sh`), which was removed after 11.231.0. It is kept as history only; nothing here runs now. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
-
 Common issues and solutions.
 
 ---
@@ -73,75 +71,35 @@ loki start ./prd.md
    claude auth login
    ```
 
-2. **Check provider:**
+2. **Check provider** (needs Bun):
    ```bash
    loki provider show
    loki provider info claude
    ```
 
-### Max Retries Exceeded
-
-**Symptom:**
-```
-Max retries (50) exceeded. Stopping.
-```
-
-**Solutions:**
-
-1. **Reset retry count:**
-   ```bash
-   loki reset retries
-   ```
-
-2. **Increase limit:**
-   ```bash
-   export LOKI_MAX_RETRIES=100
-   ```
-
-3. **Check for persistent errors in logs:**
-   ```bash
-   loki logs | grep -i error
-   ```
-
 ### Session Stuck
-
-**Symptom:** Session not progressing.
 
 **Solutions:**
 
 1. **Check status:**
    ```bash
    loki status
+   loki status --follow   # follow the run
    ```
 
-2. **View logs:**
-   ```bash
-   loki logs -f
-   ```
-
-3. **Force stop and restart:**
+2. **Force stop and restart:**
    ```bash
    loki stop
-   loki reset all
    loki start ./prd.md
    ```
 
 ### Rate Limited
 
-**Symptom:**
-```
-Rate limit detected! Waiting...
-```
+At a provider usage limit the run waits and goes on by itself once the limit resets; `loki status` says it is waiting.
 
-**Solution:** This is normal. Loki automatically waits and retries. To reduce rate limits:
+### Hub Stopped After a Postgres Failover
 
-```bash
-# Reduce parallel agents
-export LOKI_MAX_PARALLEL_AGENTS=5
-
-# Disable fast tier
-export LOKI_ALLOW_HAIKU=false
-```
+A running Hub that finds records lost stops until a person runs `loki control stop --fleet --lift <stop id>`. A Hub restarted after the failover cannot tell.
 
 ---
 
@@ -236,14 +194,12 @@ curl: (7) Failed to connect to localhost port 47821
 
 1. **Start API server:**
    ```bash
-   loki serve
-   # or
-   loki api start
+   loki control serve
    ```
 
 2. **Check status:**
    ```bash
-   loki api status
+   loki control status
    ```
 
 ---
@@ -277,10 +233,7 @@ loki provider set claude
 
 ### Provider Not Installed
 
-**Symptom:**
-```
-Error: Provider 'opencode' not installed
-```
+**Symptom:** `loki provider list` shows `opencode` as `not installed`.
 
 **Solution:**
 ```bash
@@ -316,17 +269,14 @@ loki provider set claude
    ls -la ~/.loki/learnings/
    ```
 
-2. **Ensure session completed** (learnings extracted at end).
-
-3. **Check CONTINUITY.md** has patterns section.
+2. **A run does not write these counts.** Lessons come from merged pull request reviews: `loki memory learn <owner/repo#PR>`, listed by `loki lessons`.
 
 ### Duplicate Learnings
 
-**Solution:** Duplicates are automatically filtered by MD5 hash. If seeing duplicates:
+**Solution:**
 
 ```bash
-# Clear and let re-extract
-loki memory clear patterns
+loki memory dedupe
 ```
 
 ---
@@ -378,39 +328,11 @@ See [[Audit Logging]].
 
 ### Slow Execution
 
-**Solutions:**
-
-1. **Enable parallel mode:**
-   ```bash
-   export LOKI_PARALLEL_MODE=true
-   ```
-
-2. **Use simpler complexity:**
-   ```bash
-   export LOKI_COMPLEXITY=simple
-   ```
-
-3. **Disable unnecessary phases:**
-   ```bash
-   export LOKI_PHASE_E2E_TESTS=false
-   export LOKI_PHASE_PERFORMANCE=false
-   ```
+Run `loki status --follow` to see which stage the time goes to. `LOKI_PARALLEL_MODE` and the `LOKI_PHASE_*` settings belonged to the removed legacy loop and change nothing.
 
 ### High Memory Usage
 
-**Solutions:**
-
-1. **Reduce parallel agents:**
-   ```bash
-   export LOKI_MAX_PARALLEL_AGENTS=3
-   ```
-
-2. **Enable context compaction:**
-   ```bash
-   # Already enabled by default
-   ```
-
-3. **Use Docker sandbox** for isolation.
+For runs in containers, `LOKI_SANDBOX_MEMORY` (default `4g`) caps each container.
 
 ---
 
@@ -426,8 +348,8 @@ claude --version
 # Current config
 loki config show
 
-# Recent logs
-loki logs -n 100 > loki-debug.log
+# Latest run
+loki status > loki-debug.log
 
 # Provider info
 loki provider list

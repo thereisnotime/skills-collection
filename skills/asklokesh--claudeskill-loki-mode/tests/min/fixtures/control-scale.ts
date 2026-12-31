@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Drives what a company with several organisations uses of the Hub (tests/min/control-ui.sh), in-process with made-up people, repositories and endpoints:
 //   endpoints  #997: a run to a model endpoint an admin did not list does not start, a listed one does, a Hub that is away opens nothing, Loki's own
 //              judges are held to the same list, and a statement says when the checker's model has no held-out count.
@@ -327,7 +328,9 @@ async function call(a: App, method: string, path: string, token: string, body?: 
 }
 
 // ---- two organisations under one company (#1028) ----
-const ev = (run: string, seq: number, type: string, data: Record<string, unknown>, stage: string | null = null) => ({ v: 1, seq, ts: new Date(Date.UTC(2026, 11, 1, 0, 0, seq)).toISOString(), run, type, stage, data });
+// Yesterday, so the events stay inside the figures' default period of the last 30 days.
+const YESTERDAY = Date.now() - 86_400_000;
+const ev = (run: string, seq: number, type: string, data: Record<string, unknown>, stage: string | null = null) => ({ v: 1, seq, ts: new Date(YESTERDAY + seq * 1000).toISOString(), run, type, stage, data });
 /** One finished run of a repository, sent as a runner sends it. */
 async function shipRun(a: App, run: string, repo: string, o: { verdict?: string; usd?: number; events?: unknown[]; open?: boolean; issue?: number } = {}): Promise<Answer> {
   const events = [ev(run, 0, "run.started", { origin_repo: repo, provider: "claude", model: "sonnet", change_id: `c-${run}`, issue_ref: `${repo}#${o.issue ?? 1}` }), ...(o.events ?? []) as any[]];
@@ -384,11 +387,22 @@ async function shipRun(a: App, run: string, repo: string, o: { verdict?: string;
   const wide = [(await call(a, "GET", "/v1/runners", tokens.bob!)).body.code, (await call(a, "GET", "/v1/org/members", tokens.bob!)).body.code];
   say("C6 they start and stop work for those repositories only, and no route that spans the organisation answers them", queue.body.total === 1 && cancel.join() === "404,200" && begin[0] === "repo_not_in_org" && begin[1] === 200 && wide.every((x) => x === "whole_organisation"), [queue.body, cancel, begin, wide]);
   say("C7 what is known follows the same scope", (await known(tokens.bob!)) === "ledger of red/web", await known(tokens.bob!));
+  // What the organisation ran stays its history: a whole view still reads it, a view held to a team no longer does.
   cli("org", "repos", "red", "--remove", "red/web");
   const gone = await runs(tokens.bob!);
   const whole = cli("scope", "red", "bob", "--whole");
-  say("C8 a repository that leaves the team's organisation leaves their view, and only an admin gives the whole back", gone === "" && whole.code === 0 && (await runs(tokens.bob!)) === "e10-red1", [gone, whole, await runs(tokens.bob!)]);
+  say("C8 a repository that leaves the team's organisation leaves their view, and only an admin gives the whole back", gone === "" && whole.code === 0 && (await runs(tokens.bob!)) === "e10-red1,e10-red2", [gone, whole, await runs(tokens.bob!)]);
+  tn.createTeam(a.db, { orgId: "blue", id: "backend" });
+  tn.createTeam(a.db, { orgId: "blue", id: "platform" });
+  for (const teamId of ["backend", "platform"]) tn.addTeamRepos(a.db, { orgId: "blue", teamId, repos: ["blue/api"] });
+  const ready = a.db.$client.query("insert into org_ready (org_id, owner, repo, state, scan_id, at) values (?, ?, ?, 'ready', 'fixture', '2026-01-01T00:00:00Z')");
+  ready.run("red", "red", "red/api");
+  ready.run("blue", "blue", "blue/api");
+  a.db.$client.query("insert into org_scans (id, org_id, owner, repo, state, started_at) values (?, 'blue', 'blue', '', 'running', '2026-02-01T00:00:00Z')").run("ready_" + "a".repeat(24));
   const mine = await call(a, "GET", "/v1/company", tokens.ann!);
+  const readiness = mine.body.readiness;
+  say("C9b readiness counts overlapping repositories once and keeps incomplete teams visible",
+    readiness?.repos === 2 && readiness.ready === 1 && readiness.not_read === 1 && readiness.incomplete_teams === 3, readiness);
   const not = await call(a, "GET", "/v1/company", tokens.cat!);
   const viewer = [(await call(a, "PUT", "/v1/company/members/cat", tokens.ann!, { role: "viewer" })).status, (await call(a, "PUT", "/v1/company/members/bob", tokens.cat!, { role: "admin" })).body.code, (await call(a, "GET", "/v1/company", tokens.cat!)).body.company.members];
   say("C9 a company admin says who reads it; a viewer does not, and does not see who does", mine.body.role === "admin" && mine.body.company.organisations.length === 2 && not.status === 404 && viewer[0] === 200 && viewer[1] === "company_admin_only" && viewer[2] === undefined, [mine.body, not.status, viewer]);
@@ -480,6 +494,40 @@ const blocked = (a: App, run: string, repo: string): Promise<Answer> => shipRun(
   await stopNow(a.db.$client, { kind: "all", target: "*", org: null, reason: null, by: "suite", driver: null });
   const held = await call(a, "POST", "/v1/runs/src-red-api/e10-held/answer", "owner-token", { answer: "Use tabs", ...chat }), gone = await continueHere(a.db.$client, "src-elsewhere", "e10-none", null);
   say("A6 a stopped Hub keeps the answer and does not go on, and a run of another machine is left alone", held.body.resumed === false && /stopped/.test(held.body.resume_error ?? "") && went.length === 1 && gone === null, [held, gone]);
+  delete process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES;
+  a.close();
+}
+// ---- Start it again while something holds it ----
+// Plants: control.ts launch without the halted line; everythingStopped asking the organisation only; retry without the spec file check, or with it below the queue branch.
+{
+  const { localRepos } = await import(`${cp}/db/schema.ts`), { stopNow } = await import(`${cp}/server/stopper.ts`);
+  const went: { argv: string[]; exit: (code: number) => void }[] = [];
+  const { a } = hub({ loopbackOnly: true, startBin: "loki", spawnImpl: async (argv: string[], _cwd: string, exit: (code: number) => void) => { went.push({ argv, exit }); return { pid: 4_100_000 + went.length }; } });
+  const checkout = join(scratch, "again-checkout");
+  mkdirSync(checkout, { recursive: true });
+  execFileSync("git", ["init", "-q", checkout]);
+  process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = "1";
+  a.db.insert(localRepos).values({ sourceId: "src-red-api", realpath: checkout, name: "api", discoveredAt: "2026-12-01T00:00:00Z" }).run();
+  const again = (run: string): Promise<Answer> => call(a, "POST", `/v1/runs/src-red-api/${run}/retry`, "owner-token", {});
+  const halt = (halted: boolean) => a.db.$client.query("insert into actions (ts, actor, kind, target, result, detail) values (?, 'owner', 'hub.queue_settings', '*', 'ok', ?)").run(new Date().toISOString(), JSON.stringify({ halted, reason: null, max_open: null }));
+  await blocked(a, "e10-again", "red/api");
+  halt(true);
+  const halted = await again("e10-again");
+  say("H1 a halted queue holds a start again on this machine", halted.status === 409 && halted.body.code === "stopped" && went.length === 0, halted);
+  halt(false);
+  await stopNow(a.db.$client, { kind: "run", target: "e10-again", org: null, reason: null, by: "suite", driver: null });
+  const one = await again("e10-again");
+  say("H2 a stop of one run holds its start again", one.status === 409 && one.body.code === "stopped" && went.length === 0, one);
+  const long = `The task is the spec file below (200000 bytes).\nSpec file: ${join(scratch, "gone-spec.md")}\nThe first part`;
+  await call(a, "POST", "/v1/ingest", "owner-token", { source: "src-red-api", run_id: "e10-long", events: [ev("e10-long", 0, "run.started", { origin_repo: "red/api", provider: "claude" }), ev("e10-long", 1, "stage.completed", { task: long }, "intake"), ev("e10-long", 2, "run.completed", { verdict: "FAILED", not_proven: [] })] });
+  const gone = await again("e10-long");
+  say("H3 a long task whose file is gone is not started from its first part", gone.status === 400 && /file holding its task text is gone/.test(gone.body.error ?? "") && went.length === 0, gone);
+  const q = hub({ loopbackOnly: false, queue: true }).a;
+  await call(q, "POST", "/v1/ingest", "owner-token", { source: "src-red-api", run_id: "e10-long", events: [ev("e10-long", 0, "run.started", { origin_repo: "red/api", provider: "claude" }), ev("e10-long", 1, "stage.completed", { task: long }, "intake"), ev("e10-long", 2, "run.completed", { verdict: "FAILED", not_proven: [] })] });
+  const held = await call(q, "POST", "/v1/runs/src-red-api/e10-long/retry", "owner-token", {});
+  const items = (q.db.$client.query("select count(*) n from queue_items").get() as { n: number }).n;
+  say("H3b a Hub with a queue does not queue a long task whose file is gone", held.status === 400 && /file holding its task text is gone/.test(held.body.error ?? "") && items === 0, [held, items]);
+  q.close();
   delete process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES;
   a.close();
 }
@@ -636,5 +684,28 @@ const blocked = (a: App, run: string, repo: string): Promise<Answer> => shipRun(
   const [i1, i2] = [read(dir), read(dir)];
   say("G4 a config that includes another file is read each time", i1.n > 0 && i2.n === i1.n, [i1, i2]); // red: the include test removed
   process.env.PATH = path;
+}
+{
+  const { a, tokens } = hub({ queue: true });
+  const { setQueueSettings } = await import(`${cp}/server/routes/queue.ts`);
+  try {
+    tn.addProjectRepos(a.db, { orgId: "red", repos: ["red/web"] });
+    for (const [org, team, repo] of [["red", "right", "red/api"], ["red", "unplaced", "red/web"], ["blue", "other", "blue/api"]]) {
+      tn.createTeam(a.db, { orgId: org!, id: team! });
+      tn.addTeamRepos(a.db, { orgId: org!, teamId: team!, repos: [repo!] });
+    }
+    const worker = tn.createToken(a.db, { orgId: "red", name: "region-readback", role: "worker" });
+    const configured = setQueueSettings(a.db.$client, { org: "red", regions: [{ region: "east", workers: [worker.id], repos: ["red/api"] }] });
+    const pools = await call(a, "GET", "/v1/teams/pools", tokens.ann!);
+    const foreign = await call(a, "GET", "/v1/teams/pools", tokens.cat!);
+    const own = pools.body.teams?.find((row: { team: string }) => row.team === "right")?.regional_capacity;
+    const unplaced = pools.body.teams?.find((row: { team: string }) => row.team === "unplaced")?.regional_capacity;
+    say("regional readiness distinguishes permitted workers, no recent polls, and unknown free slots",
+      configured.status === 200 && pools.status === 200 && own?.length === 1 && own[0]?.authorized === 1 &&
+      own[0]?.recently_polling === 0 && own[0]?.free_slots === null && unplaced?.length === 0, [own, unplaced]);
+    say("regional readiness stays in the selected organisation",
+      foreign.status === 200 && foreign.body.teams?.length === 1 && foreign.body.teams[0]?.team === "other" &&
+      foreign.body.teams[0]?.regional_capacity?.length === 0, foreign.body.teams);
+  } finally { a.close(); }
 }
 process.exit(0);

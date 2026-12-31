@@ -11,7 +11,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmodSync, closeSync, existsSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync,
+  chmodSync, closeSync, existsSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync,
   renameSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { homedir, hostname } from "node:os";
@@ -19,7 +19,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { RUN_SOURCE_FILE, runSource, sourceId as shipSourceId } from "../../../packages/control-plane/src/shipper/ship.ts";
 import { repoName } from "../e10ext/repomemory.ts";
 import { configDecides, configStamp } from "./engine_origin.ts";
-import { rawHostId } from "./outbox.ts";
+import { hostId, rawHostId } from "./outbox.ts";
 import { pidGone, processStartTime } from "./run_pid.ts";
 import { safeGit } from "./safe_git.ts";
 
@@ -273,6 +273,19 @@ function addAlias(dir: string, alias: string): void {
   writeAtomic(join(dir, "record.json"), recordText(r));
 }
 
+/** The code host's id of the repository as recorded when its record was made; null when none was recorded. */
+export function recordedHostId(repoDir: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  const id = repoId(repoDir);
+  return readRecordJson(recordDir(id, env), id.key)?.node_id ?? null;
+}
+
+/** A record made without the code host's id takes the first one the host answers with, so a later repository under the same name is seen. */
+export function keepHostId(repoDir: string, hostId: string, env: NodeJS.ProcessEnv = process.env): void {
+  const id = repoId(repoDir), dir = recordDir(id, env), r = readRecordJson(dir, id.key);
+  if (!r || r.node_id || !/^[A-Za-z0-9_=-]{1,100}$/.test(hostId)) return;
+  writeAtomic(join(dir, "record.json"), recordText({ ...r, node_id: hostId }));
+}
+
 /** gh with a fixed argv and no shell, for modules that would otherwise start it themselves. No time limit unless one is given; stderr is the caller's to show. */
 export const ghSync = (args: readonly string[], o: { cwd?: string; env: NodeJS.ProcessEnv; timeout?: number }): { status: number | null; stdout: string; stderr: string } => {
   const r = spawnSync("gh", [...args], { ...(o.cwd ? { cwd: o.cwd } : {}), env: o.env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024, ...(o.timeout ? { timeout: o.timeout, killSignal: "SIGKILL" as const } : {}) });
@@ -508,10 +521,12 @@ export function appendRun(dir: string, line: RunStart | RunEnd): void {
   appendLine(join(dir, "runs.jsonl"), line);
 }
 export function appendLine(file: string, line: unknown): void {
-  const buf = Buffer.from(JSON.stringify(line) + "\n", "utf8");
-  const fd = openSync(file, "a", 0o600);
+  const fd = openSync(file, "a+", 0o600);
   try {
-    if ((fstatSync(fd).mode & 0o777) !== 0o600) fchmodSync(fd, 0o600);
+    const st = fstatSync(fd), last = Buffer.alloc(1);
+    if ((st.mode & 0o777) !== 0o600) fchmodSync(fd, 0o600);
+    const lead = st.size > 0 && readSync(fd, last, 0, 1, st.size - 1) === 1 && last[0] !== 10 ? "\n" : ""; // a torn earlier row must not take this one with it
+    const buf = Buffer.from(lead + JSON.stringify(line) + "\n", "utf8");
     let off = 0;
     while (off < buf.length) off += writeSync(fd, buf, off, buf.length - off);
   } finally { closeSync(fd); }
@@ -739,7 +754,7 @@ export function keptRun(sourceId: string, runId: string, env: NodeJS.ProcessEnv 
 // ---------- issues and leases ----------
 
 export interface IssueRecord { v: 1; number: number; attempts: { run_id: string; host_id: string; started_at: string; ended_at: string | null; verdict: string | null; pr_url: string | null }[]; status: "open" | "running" | "pr_open" | "done" | "failed"; branch: string | null; pr_url: string | null; last_run: string | null }
-export interface Lease { v: 1; host_id: string; pid: number; pid_start: string; run_id: string; run_dir: string; heartbeat_at: string; expires_at: string }
+export interface Lease { v: 1; host_id: string; pid: number; pid_start: string; run_id: string; run_dir: string; heartbeat_at: string; expires_at: string; batch?: true /* held by a run of several issues for one child run: nothing to stop by itself */ }
 
 const STATUSES = new Set(["open", "running", "pr_open", "done", "failed"]);
 export const LEASE_TTL_MS = 10 * 60_000;
@@ -758,9 +773,20 @@ export function readIssue(dir: string, n: number): IssueRecord | null {
   return issueNum(n) ? asIssue(readJson(join(dir, "issues", `${n}.json`)), n) : null;
 }
 
-/** A gate FILE (exclusive create, removed by unlink): one process at a time in a read-modify-write. A gate older than GATE_STALE_MS is a crashed holder's. */
+/** A gate's holder that still runs here keeps it, however old; a process that started after the gate was written only reuses the holder's pid. A gate with no readable pid, or from another host (its pid says nothing here), is judged by
+ *  age alone; so is our own pid, which this synchronous function cannot be holding. */
+function gateHeld(text: string): boolean {
+  const [p, at, , host] = text.trim().split(/\s+/), pid = Number(p);
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  if (host !== undefined && host !== hostId() && !sameMac(host, hostId())) return false;
+  if (pidGone(pid)) return false;
+  const start = processStartTime(pid, "UTC"); // unreadable: NaN, so the gate stays held. The margin covers a clock correction
+  return !(Date.parse(`${start} UTC`) > Number(at) + GATE_STALE_MS);
+}
+
+/** A gate FILE (exclusive create, removed by unlink): one process at a time in a read-modify-write. A gate older than GATE_STALE_MS whose holder no longer runs is a crashed holder's. */
 export function withGate<T>(gate: string, f: () => T): T {
-  const me = `${process.pid} ${Date.now()} ${Math.random().toString(16).slice(2)}\n`;
+  const me = `${process.pid} ${Date.now()} ${Math.random().toString(16).slice(2)} ${hostId()}\n`;
   for (let i = 0; ; i++) {
     let got = false;
     try { writeFileSync(gate, me, { flag: "wx", mode: 0o600 }); got = true; } catch (e) {
@@ -768,7 +794,7 @@ export function withGate<T>(gate: string, f: () => T): T {
       // a crashed holder's gate: moved aside (only one waiter can move a given file), and put back if what moved was not the stale one
       try {
         const seen = readFileSync(gate, "utf8");
-        if (Date.now() - statSync(gate).mtimeMs > GATE_STALE_MS) {
+        if (Date.now() - statSync(gate).mtimeMs > GATE_STALE_MS && !gateHeld(seen)) {
           const aside = `${gate}.stale.${process.pid}.${++tmpSeq}`;
           renameSync(gate, aside);
           if (readFileSync(aside, "utf8") !== seen) { try { linkSync(aside, gate); } catch { /* a newer gate exists */ } }
@@ -800,7 +826,7 @@ function asLease(j: unknown): Lease | null {
   if (!isObj(j) || j["v"] !== 1 || typeof j["host_id"] !== "string" || !Number.isInteger(j["pid"]) || (j["pid"] as number) <= 1 || typeof j["pid_start"] !== "string") return null;
   if (typeof j["run_id"] !== "string" || typeof j["run_dir"] !== "string" || typeof j["heartbeat_at"] !== "string" || typeof j["expires_at"] !== "string") return null;
   if (!Number.isFinite(Date.parse(j["expires_at"])) || !Number.isFinite(Date.parse(j["heartbeat_at"]))) return null;
-  return { v: 1, host_id: j["host_id"], pid: j["pid"] as number, pid_start: j["pid_start"], run_id: j["run_id"], run_dir: j["run_dir"], heartbeat_at: j["heartbeat_at"], expires_at: j["expires_at"] };
+  return { v: 1, host_id: j["host_id"], pid: j["pid"] as number, pid_start: j["pid_start"], run_id: j["run_id"], run_dir: j["run_dir"], heartbeat_at: j["heartbeat_at"], expires_at: j["expires_at"], ...(j["batch"] === true ? { batch: true as const } : {}) };
 }
 /** pid_start when the start time could not be read twice (ps failed or timed out): such a lease or lock is live until it expires (lead ruling 8). */
 export const START_UNKNOWN = "unknown";
@@ -839,10 +865,10 @@ export function readLease(dir: string, n: number, now: Date = new Date()): { lea
 
 /** Exclusive create; a live holder is refused and named; a dead one (same host and its process gone or reused, or any host past expiry) is replaced
  *  under the <n>.lease.take gate file, so two takers of one dead lease cannot both win. A corrupt lease reads as dead. */
-export function takeLease(dir: string, n: number, runId: string, runDir: string, now: Date = new Date()): { ok: true; lease: Lease } | { ok: false; holder: Lease } {
+export function takeLease(dir: string, n: number, runId: string, runDir: string, now: Date = new Date(), batch = false): { ok: true; lease: Lease } | { ok: false; holder: Lease } {
   if (!issueNum(n)) throw new Error(`repo_record: invalid issue number: ${n}`);
   const path = join(ensureSub(dir, "issues"), `${n}.lease`);
-  const lease: Lease = { v: 1, host_id: rawHostId(), pid: process.pid, pid_start: startOf(process.pid), run_id: runId, run_dir: resolve(runDir), heartbeat_at: now.toISOString(), expires_at: new Date(now.getTime() + LEASE_TTL_MS).toISOString() };
+  const lease: Lease = { v: 1, host_id: rawHostId(), pid: process.pid, pid_start: startOf(process.pid), run_id: runId, run_dir: resolve(runDir), heartbeat_at: now.toISOString(), expires_at: new Date(now.getTime() + LEASE_TTL_MS).toISOString(), ...(batch ? { batch: true as const } : {}) };
   let holder: Lease | null = null;
   for (let i = 0; i < 40; i++) {
     if (createExclusive(path, JSON.stringify(lease) + "\n")) return { ok: true, lease };

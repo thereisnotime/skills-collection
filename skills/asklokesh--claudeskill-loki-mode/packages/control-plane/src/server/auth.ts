@@ -1,17 +1,20 @@
 // Control Plane auth: bearer token on every /v1 call, Host allowlist on loopback (DNS rebinding), bind refusal without a token.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import type { Context, MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler, Next } from "hono";
 import type { Db } from "../db/migrate.ts";
 import { hubTokenFile } from "../../../../loki-ts/src/util/credential_env.ts";
 import { actorStore, currentActor, type Actor } from "./actor.ts";
-import { audit } from "./audit.ts";
+import { audit, recordAction } from "./audit.ts";
 import { agentActorOf, isAgentActor } from "./agent_actor.ts";
+import { leaseRunActor } from "./lease_credential.ts";
 import { companyOrgs, covers, type View } from "../db/company.ts";
 import { apiTokens, hubBrowsers, identities, queueItems, runs, users } from "../db/schema.ts";
-import { digestEqual, ownerTokenSha256, resolveToken, RUN_TOKEN_PREFIX, runTokenItem, tenancyOn, TOKEN_PREFIX, type Scope, type ScopedActor } from "../db/tenancy.ts";
+import { digestEqual, ownerOrg, ownerTokenSha256, resolveToken, RUN_TOKEN_PREFIX, runTokenItem, tenancyOn, TOKEN_PREFIX, type Scope, type ScopedActor } from "../db/tenancy.ts";
 import { escapeRegex } from "../../../../loki-ts/src/util/regex_escape.ts";
 export { tenancyOn };
 
@@ -96,13 +99,14 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/runs/:source/:run/why", "runs:read"], ["POST", "/v1/runs/:source/:run/mark", "work:start"], // why a run was held and a person's mark on it (routes/improve.ts)
   ["GET", "/v1/runs/:source/:run/events", "runs:read"],
   ["GET", "/v1/runs/:source/:run/card", "runs:read"],
-  ["GET", "/v1/runs/:source/:run/receipt", "runs:read"], ["POST", "/v1/runs/:source/:run/verify", "runs:read"], // held to the hash the run was sealed with (routes/verify.ts)
+  ["GET", "/v1/runs/:source/:run/receipt", "runs:read"], ["GET", "/v1/runs/:source/:run/receipt/key", "runs:read"], ["POST", "/v1/runs/:source/:run/verify", "runs:read"], // held to the hash the run was sealed with (routes/verify.ts)
   ["GET", "/v1/runs/:source/:run/stream", "runs:read"],
   ["POST", "/v1/runs/:source/:run/answer", "runs:write"],
   ["GET", "/v1/runs/:source/:run/answers", "runs:read"],
   // Loki Hub reads: /v1/work and /v1/runners filter by the token's organisation's repositories; checks is one run (runOfPath), its diff owner only
   ["GET", "/v1/work", "runs:read"],
   ["GET", "/v1/work/counts", "runs:read"], // counts per repository, filtered to the token's organisation like the list
+  ["GET", "/v1/work/assigned-requests", "runs:read"], // caller can reopen only their own accepted and still-scoped goal requests
   ["GET", "/v1/work/:id/diff", "runs:read"], // the file list; the route shows a patch to the owner only
   ["GET", "/v1/work/:id", "runs:read"], // one piece of work, filtered to the token's organisation's repositories like the list
   ["GET", "/v1/needs", "runs:read"], // #959: the organisation's waiting work; only one who may answer (runs:write) is shown the items
@@ -127,9 +131,13 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["POST", "/v1/grants/check", "runs:ingest"],
   ["POST", "/v1/grants/hosts", "runs:ingest"],
   // what Loki learned in a repository and what it may do alone there (routes/improve.ts): a reader of runs reads; the four acts are a person's, the route refuses any other credential, and allowing a kind is an administrator's
-  ["GET", "/v1/learning", "runs:read"],
+  ["GET", "/v1/learning", "runs:read"], ["GET", "/v1/learning/rehearsals", "runs:read"],
   ["POST", "/v1/learning/lessons/:id/try", "work:start"], ["POST", "/v1/learning/lessons/:id/take-back", "work:start"], ["POST", "/v1/learning/lessons/:id/accept", "work:start"], ["POST", "/v1/learning/lessons/:id/refuse", "work:start"], ["POST", "/v1/learning/reviews/:id/approve", "work:start"], ["POST", "/v1/learning/reviews/:id/drop", "work:start"], ["POST", "/v1/learning/reviews/:id/case", "work:start"],
   ["POST", "/v1/learning/alone/allow", "org:admin"], ["POST", "/v1/learning/alone/take-back", "work:start"],
+  // declared so no route is closed to tokens by accident; the owner's alone until someone decides who else may (the same access as with no row)
+  ["POST", "/v1/learning/lessons/:id/replay", "machine"], ["POST", "/v1/learning/lessons/:id/keep", "machine"],
+  ["PUT", "/v1/montrics/cost-limit", "machine"], ["DELETE", "/v1/montrics/cost-limit", "machine"], ["GET", "/v1/holes/drift", "machine"],
+  ["GET", "/v1/goals/:id/challenges", "machine"], ["POST", "/v1/goals/:id/challenges", "machine"], ["POST", "/v1/goals/:id/challenges/:challenge/resolve", "machine"], ["POST", "/v1/goals/:id/runbook-proposals/:miss/decide", "machine"],
   ["GET", "/v1/runs/:source/:run/safety", "runs:read"],
   ["GET", "/v1/runs/:source/:run/trace", "runs:read"],
   ["GET", "/v1/runs/:source/:run/trust", "runs:read"],
@@ -143,6 +151,7 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/org/invites", "org:admin"], ["POST", "/v1/org/invites", "org:admin"], ["DELETE", "/v1/org/invites/:id", "org:admin"],
   ["GET", "/v1/org/members", "org:read"],
   ["GET", "/v1/org/tokens", "org:admin"],
+  ["POST", "/v1/org/tokens/:id/revoke", "org:admin"],
   // #860: roles and sign-in. An admin gives roles in their own organisation; the provider's settings name a file or variable of this machine, so the owner's
   ["PUT", "/v1/org/members/:user", "org:admin"],
   ["DELETE", "/v1/org/members/:user", "org:admin"],
@@ -152,13 +161,17 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["PUT", "/v1/org/caps", "org:admin"],
   ["GET", "/v1/org/endpoints", "org:read"], // #997: a person's run asks which endpoints it may use
   ["PUT", "/v1/org/endpoints", "org:admin"],
+  ["GET", "/v1/org/places", "org:admin"], ["PUT", "/v1/org/region", "machine"], // where data goes (routes/sso.ts); the owner pins
   ["GET", "/v1/orgs", "org:admin"], // an admin's own; every one for the owner, who alone makes them
   ["POST", "/v1/orgs", "machine"],
   ["POST", "/v1/orgs/:id/repos", "machine"],
+  ["DELETE", "/v1/orgs/:id/repos", "machine"],
   ["GET", "/v1/caps/check", "runs:ingest"], // asked before a run spends anything: the owner, or the run token of a queue worker's run, as /v1/cost/usage
+  ["POST", "/v1/caps/hold", "runs:ingest"], // the same callers, once the run is about to spend: what it is granted under a limit of its own is set aside for its run
   ["GET", "/v1/org/retention", "org:admin"], // #992
   ["PUT", "/v1/org/retention", "org:admin"],
   ["PUT", "/v1/org/sign-in", "machine"], ["POST", "/v1/org/sign-in/test", "machine"], ["POST", "/v1/org/sign-in/on", "machine"], ["POST", "/v1/setup/admin", "machine"],
+  ["GET", "/v1/setup/admin", "machine"],
   ["DELETE", "/v1/org/sign-in", "machine"],
   // sessions (routes/door.ts): a person lists, ends one or ends every one of their own sign-ins; the owner's browsers are listed there too. Making one (POST) is the owner token's alone.
   ["GET", "/v1/sessions", "org:read"], ["DELETE", "/v1/sessions", "org:read"], ["DELETE", "/v1/sessions/:id", "org:read"],
@@ -172,6 +185,7 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/montrics.csv", "runs:read"],
   ["GET", "/v1/montrics/*", "runs:read"],
   ["POST", "/v1/montrics/check", "org:admin"],
+  ["PUT", "/v1/montrics/business", "org:admin"], ["DELETE", "/v1/montrics/business", "org:admin"], // a company's own numbers (routes/montrics.ts), of the whole organisation, so not in HELD_ROUTES
   ["PUT", "/v1/montrics/settings", "org:admin"],
   ["PUT", "/v1/montrics/target", "org:admin"], ["DELETE", "/v1/montrics/target", "org:admin"], // one target per organisation (routes/targets.ts); its baseline is of the whole organisation, so it is not in HELD_ROUTES
   ["PUT", "/v1/scorecards", "runs:write"], // the caller's own organisation's repositories only (routes/company.ts)
@@ -182,6 +196,7 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["DELETE", "/v1/company/members/:user", "org:read"],
   ["PUT", "/v1/org/members/:user/scope", "org:admin"],
   ...(["GET", "POST", "PUT", "PATCH", "DELETE"] as const).map((m) => [m, "/scim/v2/*", "org:provision"] as const), // routes/scim.ts
+  ["GET", "/v1/audit/statement", "org:admin"],
   ["GET", "/v1/tenancy", "machine"], // the switch and token counts, for `loki control status` (owner only)
   // this machine, or every organisation at once: owner only until a route is filtered by organisation. The per-run routes here find the run's
   // checkout on this machine by its source id, which an ingesting client chooses, so they stay with the owner.
@@ -219,6 +234,9 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/verify-pr/setup", "machine"],
   ["GET", "/v1/verify-pr/proof", "machine"],
   ["GET", "/v1/verify-pr/preview", "machine"],
+  ["GET", "/v1/verify-pr/planted", "machine"], // checks the repositories held to, not the organisation
+  ["POST", "/v1/verify-pr/planted", "machine"],
+  ["POST", "/v1/verify-pr/planted/stop", "machine"],
   ["POST", "/v1/repos/start-issues", "machine"], // Hub multi-issue start (routes/start.ts): spawns loki start on this machine, as /v1/start does
   ["GET", "/v1/audit", "org:admin"], // #991: the organisation's own rows
   ["GET", "/v1/audit/summary", "org:admin"],
@@ -275,6 +293,7 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["PUT", "/v1/knowledge/folder/file", "machine"],
   ["DELETE", "/v1/knowledge/folder/file", "machine"],
   ["GET", "/v1/knowledge/facts", "machine"],
+  ["POST", "/v1/knowledge/facts/:id/terms", "machine"],
   ["GET", "/v1/knowledge/report", "machine"],
   ["GET", "/v1/knowledge/drift", "machine"],
   ["POST", "/v1/knowledge/sync", "machine"],
@@ -299,11 +318,22 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["POST", "/v1/queue/items", "queue:enqueue"], // #828: the owner, or an intake token (its own organisation's repositories, routes/queue.ts)
   ["GET", "/v1/queue/items/:id", "runs:read"],
   ["GET", "/v1/queue/stats", "queue:stats"],
+  ["GET", "/v1/queue/worker-identity", "queue:work"],
+  ["POST", "/v1/queue/lease-pinned", "queue:work"],
   ["POST", "/v1/queue/lease", "queue:work"],
   ["POST", "/v1/queue/items/:id/heartbeat", "queue:work"],
+  ["POST", "/v1/queue/items/:id/credential", "queue:work"],
+  // the level of a repository (repo_level.ts): a reader of runs reads it; lowering it is a person's, and the route refuses any other credential
+  ["GET", "/v1/repo-level", "runs:read"], ["POST", "/v1/repo-level/lower", "work:start"],
+  ["POST", "/v1/queue/items/:id/goal", "queue:work"],
+  ["POST", "/v1/queue/items/:id/goal/status", "queue:work"],
+  ["POST", "/v1/queue/items/:id/goal/continue", "queue:work"],
+  ["POST", "/v1/queue/items/:id/goal/retire", "machine"],
   ["POST", "/v1/queue/items/:id/complete", "queue:work"],
   ["POST", "/v1/queue/items/:id/fail", "queue:work"],
   ["POST", "/v1/queue/items/:id/cancel", "work:start"], // #860: of its own organisation
+  ["POST", "/v1/queue/items/:id/priority", "org:admin"],
+  ["POST", "/v1/queue/items/:id/handover", "org:admin"], // to another member; the old approval ends
   ["POST", "/v1/queue/items/:id/release", "queue:work"],
   ["POST", "/v1/queue/items/:id/hold", "queue:work"], // the ending held, as the release row
   ["POST", "/v1/queue/items/:id/unhold", "work:start"], // a person puts a held item back, as the cancel row; an agent's credential cannot
@@ -328,7 +358,9 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["POST", "/v1/runs/:source/:run/decisions", "runs:write"],
   ["POST", "/v1/runs/:source/:run/ready", "machine"],
   // publishing a run (push its branch, open the pull request) runs the installed loki in the run's checkout with this machine's gh login: the owner's
+  ["GET", "/v1/runs/:source/:run/publish", "runs:read"],
   ["POST", "/v1/runs/:source/:run/publish", "machine"],
+  ["POST", "/v1/runs/:source/:run/publish/reconcile", "machine"],
   // runner registry (routes/runners.ts RUNNER_ROUTE_SCOPES): a scoped token reads the list filtered to its organisation; report and forget are the owner's
   ["GET", "/v1/runners", "runs:read"],
   ["POST", "/v1/runners/report", "runs:ingest"], // the owner, or a run token reporting its run (#792); the handler refuses any other scoped actor
@@ -352,7 +384,15 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["POST", "/v1/runs/:source/:run/stop-after-step", "machine"],
   // long goals (routes/programs.ts): read from, and written in, the folders of this machine, so the owner's
   ["GET", "/v1/programs", "machine"],
+  ["GET", "/v1/programs/assignments", "machine"],
+  ["GET", "/v1/goal-options", "work:start"],
+  ["POST", "/v1/programs/assignments/:id/start", "machine"],
+  ["POST", "/v1/programs/assignments/:id/settle", "machine"],
+  ["POST", "/v1/programs/assignments/:id/settlement", "machine"],
+  ["POST", "/v1/programs/assignments/:id/close-planning", "machine"],
+  ["POST", "/v1/programs/assignments/:id/planning-closure", "machine"],
   ["GET", "/v1/programs/:id", "machine"],
+  ["GET", "/v1/programs/:id/reach", "machine"], ["GET", "/v1/programs/:id/if-stopped", "machine"],
   ["POST", "/v1/programs/:id/steer", "machine"],
   ["POST", "/v1/programs/:id/answer", "machine"],
   ["POST", "/v1/programs/:id/stop", "machine"],
@@ -371,7 +411,7 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["POST", "/v1/wide/:id/stop", "runs:write"],
   ["POST", "/v1/wide/:id/undo", "runs:write"],
   // the production release (routes/ship.ts): this machine's own ship records, so the owner's
-  ["GET", "/v1/ship/history", "machine"],
+  ["GET", "/v1/ship/history", "machine"], ["GET", "/v1/ship/services", "machine"], ["GET", "/v1/ship/affected", "runs:read"],
   ["GET", "/v1/ship/incidents", "runs:read"], ["POST", "/v1/ship/incidents/ack", "runs:write"],
   ["POST", "/v1/ship/incidents/escalate", "runs:write"],
   ["GET", "/v1/ship/look-after", "machine"], ["POST", "/v1/ship/look-after", "machine"],
@@ -380,6 +420,13 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/providers/stand-ins", "org:read"], ["POST", "/v1/providers/stand-ins/yes", "org:admin"], ["DELETE", "/v1/providers/stand-ins/yes", "org:admin"],
   ["GET", "/v1/programs/:id/plan", "machine"],
   ["POST", "/v1/programs/:id/plan", "machine"],
+  ["GET", "/v1/programs/:id/plan-delivery", "machine"],
+  // people only, agents refused: the Hub owner turns the switch on; a signed-in administrator approves and may turn it off
+  ["GET", "/v1/programs/:id/recovery", "runs:read"], ["POST", "/v1/programs/:id/recovery", "work:start"],
+  ["POST", "/v1/programs/:id/rehearse", "machine"],
+  ["POST", "/v1/programs/:id/observation", "machine"],
+  ["POST", "/v1/programs/:id/local-correction", "machine"],
+  ["POST", "/v1/programs/:id/regression-example", "machine"],
   ["POST", "/v1/ship/program", "machine"],
   ["GET", "/v1/ship/program/:id", "machine"],
   // delivery and journeys (routes/ship.ts): a person only, and the handler asks the role again
@@ -387,10 +434,13 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/ship/delivery", "runs:read"], ["POST", "/v1/ship/delivery/on", "org:admin"], ["POST", "/v1/ship/delivery/off", "work:start"], ["POST", "/v1/ship/delivery/undo", "work:start"], ["POST", "/v1/ship/delivery/merge", "work:start"], ["POST", "/v1/ship/delivery/merge-many", "work:start"], ["POST", "/v1/ship/delivery/unmerge", "work:start"],
   ["POST", "/v1/ship/delivery/yes", "runs:write"], ["POST", "/v1/ship/delivery/wrong-call", "work:start"], ["POST", "/v1/ship/delivery/repair", "work:start"], ["GET", "/v1/ship/journeys", "runs:read"], ["POST", "/v1/ship/journeys/propose", "work:start"],
   ["POST", "/v1/ship/journeys/confirm", "org:admin"], ["POST", "/v1/ship/journeys/remove", "org:admin"], ["POST", "/v1/ship/journeys/check", "work:start"],
+  ["GET", "/v1/journey-links", "runs:read"], ["GET", "/v1/customer-effect", "runs:read"], // each handler filters to what the caller may read
+  ["POST", "/v1/journey-links", "machine"], // the owner's alone (journey_links.ts)
   ["POST", "/v1/ship/yes", "runs:write"], // a named approver's yes from chat (runner_entry.ts); REMOTE_SCOPES holds the same
   ["GET", "/v1/transforms", "machine"], // #1024: read from the folders of this machine, as the long goals are
   // HUB-ACTIONS (routes/start.ts): what became of a start this Hub spawned; its output tail is this machine's, so the owner's, as the start is
   ["GET", "/v1/start-requests/:id", "machine"],
+  ["GET", "/v1/start-receipts/:id", "machine"],
   // the next ten (their route files and routes/switches.ts)
   ["GET", "/v1/switches", "org:read"], ["PUT", "/v1/switches/:name", "org:admin"],
   // through the away address awayKeeps refuses these as it does the PUT: both are org:admin writes
@@ -400,7 +450,8 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/montrics/levels", "runs:read"],
   ["GET", "/v1/playbooks", "runs:read"], ["PUT", "/v1/playbooks", "runs:write"], ["DELETE", "/v1/playbooks/:id", "runs:write"], ["POST", "/v1/playbooks/:id/restore", "runs:write"], ["POST", "/v1/playbooks/:id/run", "work:start"],
   ["PUT", "/v1/holes/imports", "runs:write"], ["GET", "/v1/holes/imported", "runs:read"], ["POST", "/v1/holes/imported/fix", "work:start"], ["POST", "/v1/holes/imported/state", "runs:write"],
-  ["GET", "/v1/tools", "org:read"], ["PUT", "/v1/tools", "org:admin"], ["DELETE", "/v1/tools/:id", "org:admin"], ["POST", "/v1/tools/:id/restore", "org:admin"], ["PUT", "/v1/tools/:id/rules", "org:admin"], ["POST", "/v1/tools/:id/test", "org:admin"], ["POST", "/v1/tools/:id/call", "runs:ingest"], ["GET", "/v1/tools/calls", "runs:read"],
+  ["GET", "/v1/tools", "org:read"], ["PUT", "/v1/tools", "org:admin"], ["DELETE", "/v1/tools/:id", "org:admin"], ["POST", "/v1/tools/:id/restore", "org:admin"], ["PUT", "/v1/tools/:id/rules", "org:admin"], ["POST", "/v1/tools/:id/test", "org:admin"], ["POST", "/v1/tools/:id/call", "runs:ingest"], ["GET", "/v1/tools/calls", "runs:read"], ["POST", "/v1/tools/calls/:id/decide", "org:admin"],
+  ["PUT", "/v1/tools/:id/uses", "org:admin"], ["POST", "/v1/tools/read", "runs:ingest"], ["POST", "/v1/tools/:id/sign-in", "org:admin"],
   // a sender proves itself by its signature, never by a token (CHAT_CALL, SIGNAL_CALL and STATION_CALL below): no API token opens these
   ["POST", "/v1/chat/in/:adapter", "machine"], ["POST", "/v1/signals/in/:kind/:id", "machine"], ["POST", "/v1/stations/answer/:ask", "machine"],
   ["POST", "/v1/signals", "queue:enqueue"], ["GET", "/v1/proposals", "runs:read"], ["POST", "/v1/proposals/:id/decide", "work:start"],
@@ -414,6 +465,7 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/signals/sources", "org:read"], ["PUT", "/v1/signals/sources", "org:admin"], ["DELETE", "/v1/signals/sources/:id", "org:admin"], ["POST", "/v1/signals/sources/:id/test", "org:admin"],
   ["GET", "/v1/envs", "org:read"], ["GET", "/v1/envs/keep", "runs:ingest"], ["GET", "/v1/envs/of", "org:read"], ["PUT", "/v1/envs", "runs:ingest"], ["PUT", "/v1/envs/used", "runs:write"], ["DELETE", "/v1/envs", "org:admin"], ["GET", "/v1/footprints", "runs:read"],
   ["GET", "/v1/backlog", "runs:read"], ["GET", "/v1/backlog/answers", "runs:read"], ["POST", "/v1/backlog/sort", "org:admin"],
+  ["GET", "/v1/backlog/goal-conflicts", "machine"], ["POST", "/v1/backlog/goal-conflicts/decide", "machine"],
   ["GET", "/v1/preview", "runs:read"], ["PUT", "/v1/preview", "runs:write"], ["PUT", "/v1/preview/points", "runs:write"], ["POST", "/v1/preview/points/:id/decide", "work:start"],
   ["GET", "/v1/estate", "org:read"], ["PUT", "/v1/estate", "runs:write"], ["PUT", "/v1/estate/rules", "org:admin"], ["DELETE", "/v1/estate/rules/:id", "org:admin"],
   ["GET", "/v1/teams/pools", "org:read"], ["PUT", "/v1/teams/pools", "org:admin"], ["DELETE", "/v1/teams/pools", "org:admin"],
@@ -430,13 +482,13 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
 ];
 /** #860: on a Hub other machines reach, a start is work handed to runners (routes/queue.ts), not a process of this machine, so an operator may ask for one
  *  for their organisation's repositories. On a loopback Hub the same routes spawn here and stay the owner's. */
-const REMOTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: string, scope: Scope]> = [["POST", "/v1/start", "work:start"], ["POST", "/v1/runs", "work:start"], ["POST", "/v1/repos/start-issues", "work:start"], ["POST", "/v1/stop", "fleet:stop"], ["POST", "/v1/ship/yes", "runs:write"],
+const REMOTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: string, scope: Scope]> = [["POST", "/v1/start", "work:start"], ["GET", "/v1/start-receipts/:id", "work:start"], ["POST", "/v1/runs", "work:start"], ["POST", "/v1/repos/start-issues", "work:start"], ["POST", "/v1/stop", "fleet:stop"], ["POST", "/v1/ship/yes", "runs:write"],
   // a computer asks to act as a person (routes/door.ts): on a Hub people sign in to, that person answers. On a loopback Hub these are no scoped credential's,
   // because the questions there are browsers asking the owner, and /v1/share is the owner's alone
   ["GET", "/v1/open/asks", "org:read"], ["POST", "/v1/open/asks/:id", "org:read"],
   // #998: a signed-in person asks for what their own organisation knows (routes/knowledge.ts); on a loopback Hub these read this machine for its owner
   ["GET", "/v1/knowledge/connect", "org:admin"], ["GET", "/v1/knowledge/connect/:id", "org:admin"], ["POST", "/v1/knowledge/connect", "org:admin"],
-  ["GET", "/v1/knowledge", "org:read"], ["GET", "/v1/knowledge/find", "org:read"], ["GET", "/v1/knowledge/facts", "org:read"], ["GET", "/v1/knowledge/report", "org:read"], ["GET", "/v1/knowledge/drift", "org:read"], ["POST", "/v1/knowledge/mcp", "org:read"],
+  ["GET", "/v1/knowledge", "org:read"], ["GET", "/v1/knowledge/find", "org:read"], ["GET", "/v1/knowledge/facts", "org:read"], ["POST", "/v1/knowledge/facts/:id/terms", "org:admin"], ["GET", "/v1/knowledge/report", "org:read"], ["GET", "/v1/knowledge/drift", "org:read"], ["POST", "/v1/knowledge/mcp", "org:read"],
   // the next ten: each starts work
   ["POST", "/v1/playbooks/:id/run", "work:start"], ["POST", "/v1/holes/imported/fix", "work:start"], ["POST", "/v1/proposals/:id/decide", "work:start"], ["POST", "/v1/book/edits/:id/decide", "work:start"], ["POST", "/v1/a2a", "work:start"], ["POST", "/v1/preview/points/:id/decide", "work:start"], ["POST", "/v1/talk", "work:start"], ["POST", "/v1/looks", "work:start"], ["GET", "/v1/runs/:source/:run/app-proof/run", "runs:read"], ["POST", "/v1/runs/:source/:run/app-proof/run", "work:start"], ["DELETE", "/v1/runs/:source/:run/app-proof/run", "work:start"]];
 const SCOPE_RANK: Record<Scope, number> = { "org:read": 1, "queue:stats": 1, "runs:read": 2, "runs:ingest": 3, "queue:work": 3, "queue:enqueue": 3, "org:provision": 3, "runs:write": 4, "work:start": 4, "fleet:stop": 4, "org:admin": 5, machine: 6 };
@@ -490,9 +542,9 @@ export function runInOrg(db: Db, source: string, run: string, who: ScopedActor, 
 
 /** The routes that look only at what a person held to teams or repositories may see (each filters by viewOf or runInOrg). Any other route spans the
  *  organisation, so it refuses them: a route that is not here is closed to them until someone makes it filter. */
-const HELD_ROUTES = [/^\/v1\/ship\/incidents(\/(ack|escalate))?$/, /^\/v1\/runs(\/.*)?$/, /^\/v1\/preview(\/points)?$/, /^\/v1\/work(\/.*)?$/, /^\/v1\/montrics(\.csv|\/(split|rows|rows\.csv|check|levels|stages))?$/, /^\/v1\/expected$/, /^\/v1\/needs(\/(seen|accept-group))?$/, /^\/v1\/wide(\/.*)?$/, /^\/v1\/changes(\/.*)?$/, /^\/v1\/stream$/, /^\/v1\/stats(\/(cost|outcomes|accuracy))?$/, /^\/v1\/cost\/(repos|metering|run)$/, /^\/v1\/fleet\/(runs|summary)$/, /^\/v1\/queue\/items(\/[^/]+(\/(cancel|unhold))?)?$/, /^\/v1\/start$/, /^\/v1\/repos\/start-issues$/, /^\/v1\/knowledge(\/(find|facts|drift|report|mcp))?$/, /^\/v1\/whoami$/, /^\/v1\/me$/, /^\/v1\/views(\/[^/]+)?$/, /^\/v1\/sessions(\/[^/]+)?$/, /^\/v1\/push(\/(test|subs(\/[^/]+)?))?$/, /^\/v1\/open\/asks(\/[^/]+)?$/, /^\/v1\/org\/endpoints$/, /^\/v1\/holes(\/(groups|report|scans|scan|fix|[^/]+\/decide))?$/];
+const HELD_ROUTES = [/^\/v1\/ship\/incidents(\/(ack|escalate))?$/, /^\/v1\/runs(\/.*)?$/, /^\/v1\/preview(\/points)?$/, /^\/v1\/work(\/.*)?$/, /^\/v1\/montrics(\.csv|\/(split|rows|rows\.csv|check|levels|stages))?$/, /^\/v1\/expected$/, /^\/v1\/needs(\/(seen|accept-group))?$/, /^\/v1\/wide(\/.*)?$/, /^\/v1\/changes(\/.*)?$/, /^\/v1\/stream$/, /^\/v1\/stats(\/(cost|outcomes|accuracy))?$/, /^\/v1\/cost\/(repos|metering|run)$/, /^\/v1\/fleet\/(runs|summary)$/, /^\/v1\/queue\/items(\/[^/]+(\/(cancel|unhold))?)?$/, /^\/v1\/start$/, /^\/v1\/start-receipts\/[^/]+$/, /^\/v1\/learning\/rehearsals$/, /^\/v1\/repos\/start-issues$/, /^\/v1\/knowledge(\/(find|facts|drift|report|mcp))?$/, /^\/v1\/whoami$/, /^\/v1\/me$/, /^\/v1\/views(\/[^/]+)?$/, /^\/v1\/sessions(\/[^/]+)?$/, /^\/v1\/push(\/(test|subs(\/[^/]+)?))?$/, /^\/v1\/open\/asks(\/[^/]+)?$/, /^\/v1\/org\/endpoints$/, /^\/v1\/holes(\/(groups|report|scans|scan|fix|[^/]+\/decide))?$/];
 // Read only for a held person: these answers name repositories and are filtered to theirs; the writes on the same paths stay with the whole organisation.
-const HELD_READS = [/^\/v1\/(envs(\/of)?|footprints|backlog|estate|numbers|edge)$/];
+const HELD_READS = [/^\/v1\/(envs(\/of)?|footprints|backlog|estate|numbers|edge|goal-options|customer-effect|journey-links)$/];
 
 /** An unavailable store cannot establish that the Hub has no API tokens. */
 export const anyToken = (db: Db): boolean | null => { try { return !!db.select({ id: apiTokens.id }).from(apiTokens).limit(1).get(); } catch { return null; } };
@@ -519,6 +571,17 @@ const CHAT_CALL = /^\/v1\/chat\/in\/[^/]+\/?$/;
 const SIGNAL_CALL = /^\/v1\/signals\/in\/[^/]+\/[^/]+\/?$/;
 /** Where a station posts its answer. */
 const STATION_CALL = /^\/v1\/stations\/answer\/[^/]+\/?$/;
+
+// The isolated role exercise observes real guard responses, including denials
+// before the route runs. No request can turn this on or provide an actor.
+const roleReview = new AsyncLocalStorage<{ db: Db; active: boolean; seen: WeakMap<Context, ScopedActor>; callers: Map<string, string> }>();
+export async function withOfflineRoleReview<T>(db: Db, review: () => Promise<T>): Promise<T> {
+  if (process.env.LOKI_ENTERPRISE_SIMULATION !== "1" || roleReview.getStore()) throw new Error("Offline role review unavailable");
+  const session = { db, active: true, seen: new WeakMap<Context, ScopedActor>(), callers: new Map<string, string>() };
+  try { return await roleReview.run(session, review); }
+  finally { session.active = false; session.callers.clear(); }
+}
+
 /** The /v1 guard, the one place a request gets its actor; register it with app.use("/v1/*", ...) so Hono's decoded route matching decides coverage, never
  *  the raw URL. The owner token passes as `owner` (the name serve.ts gives it). A run token (#792) reaches only the routes its scope declares. With
  *  tenancy on, an lkt_ token resolves to a scoped actor, which needs the route's declared scope, and a route naming one run needs that run to be in its
@@ -534,10 +597,10 @@ export function apiGuard(o: { db: Db; token?: string; owner: string; tenancy?: b
     if (o.token && !o.ownerOff && tokenMatches(header, o.token)) return owner;
     const bearer = /^Bearer (.+)$/i.exec(header ?? "")?.[1] ?? "", at = o.now?.() ?? new Date();
     if (bearer.startsWith(BROWSER_PREFIX)) return (!o.ownerOff || o.secure?.(c)) && browserLive(o.db, bearer, !o.ownerOff && peerIsLoopback(c), at) ? { ...owner, browser: BROWSER_RE.exec(bearer)![1]! } : null;
-    return runActorOf(bearer, ownerSha, at) ?? agentActorOf(bearer, ownerSha, at, o.db.$client) ?? (o.tenancy && bearer.startsWith(TOKEN_PREFIX) ? resolveToken(o.db, bearer, at) : null);
+    const identityRead = ["GET", "HEAD"].includes(c.req.method) && /^\/v1\/queue\/worker-identity\/?$/.test(c.req.path);
+    return runActorOf(bearer, ownerSha, at) ?? leaseRunActor(bearer, ownerSha, at, o.db.$client) ?? agentActorOf(bearer, ownerSha, at, o.db.$client) ?? (o.tenancy && bearer.startsWith(TOKEN_PREFIX) ? resolveToken(o.db, bearer, at, undefined, !identityRead) : null);
   };
-  return async (c, next) => {
-    const actor = actorOf(c.req.header("authorization"), c);
+  const authorize = async (c: Context, next: Next, actor: Actor | null) => {
     // a run's login ends with its item: a run token whose queue item is no longer leased (cancelled by a stop, finished, expired) is refused
     if (actor && actor.kind !== "owner" && "item" in actor && typeof actor.item === "string" && actor.label.startsWith("run:") && !o.db.select({ id: queueItems.id }).from(queueItems).where(and(eq(queueItems.id, actor.item), eq(queueItems.state, "leased"))).get()) return c.json({ error: "this run's login has ended: its work item is no longer leased", code: "token_required" }, 401, { "www-authenticate": "Bearer" });
     const away = !!o.away?.(c);
@@ -560,6 +623,39 @@ export function apiGuard(o: { db: Db; token?: string; owner: string; tenancy?: b
       if (r && !sendsSeen && !(c.req.method === "POST" && c.req.path.replace(/\/$/, "") === "/v1/runs") && !(isAgentActor(actor) ? r.run === actor.item : runInOrg(o.db, r.source, r.run, actor, !["GET", "HEAD"].includes(c.req.method)))) return c.json({ error: "run not found", code: "run_not_found" }, 404);
     }
     return actorStore.run(actor, () => next());
+  };
+  return async (c, next) => {
+    const actor = actorOf(c.req.header("authorization"), c);
+    const session = roleReview.getStore();
+    // A second check can return no actor or a changed role after the body
+    // arrives. Preserve the real response and withhold the stale observation.
+    const first = session?.seen.get(c);
+    if (session && first) {
+      if (!isDeepStrictEqual(first, actor)) session.seen.delete(c);
+      return authorize(c, next, actor);
+    }
+    if (!session?.active || session.db !== o.db || !o.tenancy || o.remote || !peerIsLoopback(c) ||
+        process.env.LOKI_ENTERPRISE_SIMULATION !== "1" || actor?.kind !== "user" || !actor.tokenId ||
+        c.req.method !== "POST" || !/^\/v1\/runs\/[\w.-]+\/[\w.-]+\/distrust$/.test(c.req.path))
+      return authorize(c, next, actor);
+    const prior = session.callers.get(actor.label);
+    if (prior && prior !== actor.tokenId) throw new Error("The role review changed credentials");
+    session.callers.set(actor.label, actor.tokenId);
+    session.seen.set(c, actor);
+    const response = await authorize(c, next, actor);
+    if (!session.active || session.seen.get(c) !== actor) return response;
+    const reply = response instanceof Response ? response : c.res, status = reply.status;
+    const code = status === 200 ? null : (await reply.clone().json() as {code?: unknown}).code;
+    const request = (await c.req.json<{ why?: unknown }>()).why;
+    const owner = ownerOrg(o.db), run = runOfPath(c.req.path);
+    if (!session.active || !owner || !run || typeof request !== "string" ||
+        !/^role-review-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(request))
+      throw new Error("The role review request could not be identified");
+    // Keep cross-tenant probes in the machine owner's audit alone.
+    recordAction(o.db.$client, { org: owner, actor: actor.label, kind: "enterprise.role_request", target: `${run.source}/${run.run}`,
+      result: status === 200 ? "allowed" : "denied", detail: JSON.stringify({ request, method: c.req.method, action: "run.distrust",
+        scope: requiredScope(c.req.method, c.req.path, false), org: actor.orgId, role: actor.role, status, code }) });
+    return response;
   };
 }
 

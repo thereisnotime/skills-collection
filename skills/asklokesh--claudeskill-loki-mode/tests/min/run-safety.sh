@@ -1,4 +1,138 @@
 #!/usr/bin/env bash
+if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ] || [ -n "${LOKI_OFFLINE_DEPENDENCIES_ROOT:-}" ]; then
+    LOKI_STACKS_REQUIRE=1; export LOKI_STACKS_REQUIRE
+fi
+
+# Internal fixture utility: copy an explicitly provided, already installed tree.
+stage_fixture_node_modules() {
+    local slot="$1" dest="$2" package="$3" version="$4" executable="$5" typescript="${6:-}" source stage parent repo
+    [ -n "${RV_PREINSTALLED_ROOT:-}" ] && [[ "$slot" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || return 1
+    parent="$(CDPATH= cd -- "$RV_PREINSTALLED_ROOT" && pwd -P)" || return 1
+    source="$(cd -- "$parent/$slot/node_modules" && pwd -P)" || return 1
+    [ "$source" = "$parent/$slot/node_modules" ] || return 1
+    if [ -n "$typescript" ]; then
+        repo="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)" || return 1
+        [ "$typescript" = "$repo/loki-ts/node_modules/typescript" ] || return 1
+    fi
+    [ ! -e "$dest" ] && [ ! -L "$dest" ] || return 1
+    # Audit relocatability and the required dependency graph using only installed manifests.
+    FIXTURE_TREE="$source" FIXTURE_PACKAGE="$package" FIXTURE_VERSION="$version" \
+        FIXTURE_BIN="$executable" FIXTURE_TYPESCRIPT="$typescript" \
+        bun --no-install --no-env-file --config=/dev/null -e '
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+const { FIXTURE_TREE: root, FIXTURE_PACKAGE: name, FIXTURE_VERSION: pin, FIXTURE_BIN: bin, FIXTURE_TYPESCRIPT: tsc } = process.env;
+const inside = (parent, path) => path.startsWith(parent + sep);
+const manifest = path => JSON.parse(readFileSync(join(path, "package.json"), "utf8"));
+function audit(parent, path, reference) {
+    const entries = readdirSync(path, { withFileTypes: true });
+    if (reference && entries.length !== readdirSync(reference).length)
+        throw new Error("TypeScript tree differs from the checkout");
+    for (const entry of entries) {
+        const child = join(path, entry.name);
+        const pinned = reference && join(reference, entry.name);
+        if (pinned) {
+            const expected = lstatSync(pinned);
+            if (entry.isSymbolicLink() || expected.isSymbolicLink() || entry.isDirectory() !== expected.isDirectory() ||
+                (entry.isFile() && (!expected.isFile() || !readFileSync(child).equals(readFileSync(pinned)))))
+                throw new Error("Conflicting TypeScript package: " + entry.name);
+        }
+        if (entry.isSymbolicLink()) {
+            const target = readlinkSync(child);
+            if (isAbsolute(target) || !inside(parent, resolve(path, target)) || !inside(parent, realpathSync(child)))
+                throw new Error("Package symlink escapes staging source: " + child);
+        } else if (entry.isDirectory()) audit(parent, child, pinned);
+        else if (!entry.isFile()) throw new Error("Unsupported package entry: " + child);
+    }
+}
+const visited = new Set();
+function dependency(from, name) {
+    if (!/^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+$/i.test(name) || name === "." || name === "..")
+        throw new Error("Invalid dependency name");
+    for (let path = from; inside(root, path); path = dirname(path)) {
+        const candidate = join(path, "node_modules", name);
+        if (existsSync(join(candidate, "package.json"))) return candidate;
+    }
+    return join(root, name);
+}
+function graph(path, expected, range) {
+    const alias = /^npm:((?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+)@(.+)$/i.exec(range);
+    if (alias) [, expected, range] = alias;
+    const physical = realpathSync(path);
+    if (!inside(root, physical)) throw new Error("Dependency outside staging source: " + expected);
+    const pkg = manifest(physical);
+    if (pkg.name !== expected || !Bun.semver.satisfies(pkg.version, range))
+        throw new Error("Wrong pinned dependency: " + expected + "@" + range);
+    if (visited.has(physical)) return;
+    visited.add(physical);
+    for (const [child, requirement] of Object.entries(pkg.dependencies ?? {}))
+        if (!Object.hasOwn(pkg.optionalDependencies ?? {}, child)) graph(dependency(physical, child), child, requirement);
+    for (const [child, requirement] of Object.entries(pkg.peerDependencies ?? {}))
+        if (!pkg.peerDependenciesMeta?.[child]?.optional) graph(dependency(physical, child), child, requirement);
+}
+function launcher(path, pkg, binName) {
+    const entry = typeof pkg.bin === "string" && basename(pkg.name) === binName ? pkg.bin : pkg.bin?.[binName];
+    if (typeof entry !== "string" || isAbsolute(entry)) throw new Error("Missing package entry for " + binName);
+    const file = realpathSync(resolve(path, entry));
+    if (!inside(path, file) || !statSync(file).isFile()) throw new Error("Invalid package entry for " + binName);
+    accessSync(file, constants.X_OK);
+    return file;
+}
+function linkTo(path, expected) {
+    if (realpathSync(path) !== expected) throw new Error("Runner does not resolve to the pinned package: " + path);
+}
+try {
+    audit(root, root);
+    const packagePath = realpathSync(join(root, name)), pkg = manifest(packagePath);
+    if (pkg.version !== pin) throw new Error("Required exact " + name + "@" + pin);
+    graph(join(root, name), name, pin);
+    if (name === "vitest") {
+        const vite = pkg.peerDependencies?.vite ?? pkg.dependencies?.vite;
+        if (!vite) throw new Error("Vitest manifest does not declare Vite");
+        graph(dependency(join(root, name), "vite"), "vite", vite);
+    }
+    linkTo(join(root, ".bin", bin), launcher(packagePath, pkg, bin));
+    if (tsc) {
+        const existing = join(root, "typescript"), fromTree = existsSync(existing);
+        if (realpathSync(tsc) !== tsc || !lstatSync(tsc).isDirectory())
+            throw new Error("Expected the checkout TypeScript tree");
+        audit(tsc, tsc);
+        const source = fromTree ? existing : tsc;
+        if (fromTree) {
+            if (!lstatSync(existing).isDirectory()) throw new Error("Linked TypeScript package");
+            audit(existing, existing, tsc);
+        }
+        const pkg = manifest(source);
+        if (pkg.name !== "typescript" ||
+            pkg.version !== "5.9.3" || (pkg.bin?.tsc !== "./bin/tsc" && pkg.bin?.tsc !== "bin/tsc") || Object.keys(pkg.dependencies ?? {}).length)
+            throw new Error("Expected flat repository TypeScript 5.9.3");
+        for (const entry of ["lib/tsc.js", "lib/_tsc.js", "lib/typescript.js"])
+            if (!statSync(join(source, entry)).isFile()) throw new Error("Missing TypeScript runtime: " + entry);
+        const compiler = launcher(source, pkg, "tsc"), link = join(root, ".bin", "tsc");
+        if (existsSync(link)) linkTo(link, compiler);
+    }
+} catch (error) {
+    console.error(error.message);
+    process.exit(1);
+}
+' || return 1
+    # Publish the copied dependency tree only after all required tools are present.
+    stage="$dest.staging"
+    mkdir -m 700 "$stage" && cp -R "$source" "$stage/node_modules" || return 1
+    [ -x "$stage/node_modules/.bin/$executable" ] || return 1
+    if [ -n "$typescript" ]; then
+        if [ ! -e "$stage/node_modules/typescript" ]; then cp -R "$typescript" "$stage/node_modules/typescript" || return 1; fi
+        if [ ! -e "$stage/node_modules/.bin/tsc" ]; then ln -s ../typescript/bin/tsc "$stage/node_modules/.bin/tsc" || return 1; fi
+        [ -x "$stage/node_modules/.bin/tsc" ] || return 1
+    fi
+    mv "$stage/node_modules" "$dest" && rmdir "$stage"
+}
+if [ "${1:-}" = "--stage-fixture-node-modules" ]; then
+    shift
+    [ "$#" = 5 ] || [ "$#" = 6 ] || exit 2
+    stage_fixture_node_modules "$@"
+    exit $?
+fi
 # Run safety: asking for help never starts a run, and a run never leaves the
 # user's checkout somewhere surprising. Real bin/loki -> committed Bun bundle on
 # throwaway repos, stub provider (tests/min/fixtures/e2e/bin/claude), throwaway
@@ -29,7 +163,7 @@
 #      never excused, from a task naming api.ts or naming no file (never VERIFIED); real vitest 5.0.5 output of that
 #      case is a different error to sameErrors; unit-level, a test of a named file's stem stays the task's own, an
 #      ignored .next/package.json is not test configuration, and a FAILED split's Reason names its PRs.
-#   7. the FireLater#21 shapes on real vitest 2.1.9 and 5.1.0 (npm-installed in the temp dir; SKIP when offline): same-error
+#   7. the FireLater#21 shapes on real vitest 2.1.9 and 5.1.0 (preinstalled trees required in offline release runs): same-error
 #      page tests delivered NOT PROVEN; a backend-only change with the frontend suite red on base excused by its recorded errors;
 #      a TypeError under a base-red id never excused; a full-suite-only test whose error changed blocks (ids alone never excuse).
 #   8. USAGE-LIMIT: a session that hits a provider usage limit (stub: the weekly-limit line on stderr, exit 1) in a fix round or in
@@ -480,6 +614,7 @@ ER="$T/repo-detach-refuse"; new_repo "$ER"
 EOUT="$(cd "$ER" && ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" "$TASK" --detach --spec "$T/missing-spec.md" </dev/null 2>"$T/refuse.err")"; ERC=$?
 [ "$ERC" -eq 2 ] && ok "detach: an early refusal exits with the engine's code (2)" || bad "detach: early refusal exit was $ERC, not 2"
 has "detach: the refusal names the engine's reason" "$(cat "$T/refuse.err")" "cannot read the spec file"
+has "detach: a missing spec file is named as missing, not as an encoding fault" "$(cat "$T/refuse.err")" "it is not there"
 has "detach: the refusal says it ended before it detached" "$(cat "$T/refuse.err")" "ended before it detached"
 case "$EOUT" in *Detached:*) bad "detach: an early refusal printed Detached" ;; *) ok "detach: an early refusal prints no Detached line" ;; esac
 
@@ -599,6 +734,13 @@ commitUnsealedWork(true, process.env.W, process.env, "e10-wipn", { base_sha: pro
 rm -f "$WC/yarn.lock"; git -C "$WC" checkout -q loki/e10-wipn 2>/dev/null
 WC2="$(wip_churn "regenerate pnpm-lock.yaml")"
 [ "$WC2" = "app.ts pnpm-lock.yaml  | " ] && ok "WIP commit: a lockfile the task names is committed" || bad "WIP named: [$WC2]"
+# editsWhileStopped (e10ext/preexisting_dirty.ts): a tracked folder removed whole while the run was stopped is still a person's edit
+SR="$T/stopped-rm"; mkdir -p "$SR/pkg/sub"; git -C "$SR" init -q -b main; printf 'a\n' > "$SR/pkg/sub/a.ts"; git -C "$SR" add pkg; git -C "$SR" -c user.name=t -c user.email=t@example.invalid commit -q -m base
+SRO="$(W="$SR" ROOT="$ROOT" bun --no-env-file --config=/dev/null -e '
+const { editsWhileStopped } = await import(process.env.ROOT + "/loki-ts/src/e10ext/preexisting_dirty.ts"), { rmSync } = await import("node:fs");
+const stopped = Date.now(); Bun.sleepSync(100); rmSync(process.env.W + "/pkg", { recursive: true });
+console.log(JSON.stringify(editsWhileStopped(process.env.W, stopped, 0)?.tracked ?? null));' 2>&1)"
+[ "$SRO" = '{"pkg/sub/a.ts":"!deleted"}' ] && ok "resume: a tracked folder removed while the run was stopped is recorded as deleted by someone else" || bad "stopped folder removal: [$SRO]"
 # J2 LOKI_COMMIT_WALL (off by default, =1 publishes): the WIP commit of an unsealed end leaves the run's loki_wall_* file out and removes it from the tree (the sealed copy stays
 # in the run dir), like a run-created lockfile; =1 keeps the old exemption and commits it. A VERIFIED seal publishes no Wall child by default and records the kept files, hashes and rerun commands instead.
 WJ="$T/wipwall"; rm -rf "$WJ"; mkdir -p "$WJ" && git -C "$WJ" init -q -b main && git -C "$WJ" config user.name rs && git -C "$WJ" config user.email rs@example.invalid
@@ -698,7 +840,18 @@ const d = (env = { LOKI_E10_REGEN_DROP: "1" }) => cf.regenDrops(rd, st, task, (f
 console.log([JSON.stringify(cf.regeneratedPaths(rd)), d(), d({ LOKI_E10_REGEN_DROP: "0" }), cf.regenDropNote("docs/system.md")].join(" | "));
 ' 2>&1)"
 [ "$RDR" = '["docs/encode.md","docs/named.md","docs/system.md"] | docs/system.md | - | rewritten only by Loki'"'"'s own check run, not by the change, and left out of the commit: docs/system.md' ] && ok "RD commit filter: a file only a verify run rewrote (a machine-specific doc) is left out; a file a model stage also wrote, a task-named file and a doc regenerated in step with the change stay; =0 drops nothing; the drop is noted ($RDR)" || bad "RD regenerated-file drop gave: $RDR"
-grep -q '(name === "verify" && regenDropOn()) ? treeSnapshot(ctx.repoDir) : null' "$ROOT/loki-ts/src/engine10/machine.ts" && grep -q 'if (regenDropOn()) noteRegenerated(ctx.runDir, name,' "$ROOT/loki-ts/src/engine10/machine.ts" && grep -q 'const drop = \[...drop0, ...regen, ...need\];' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q '...regen.map(({ f }) => regenDropNote(f))' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && ok "RD wiring: the machine snapshots verify runs and records their writes; the commit stage drops and names the regenerated files" || bad "RD wiring missing in machine.ts or seal.ts"
+grep -q '(name === "verify" && regenDropOn()) ? treeSnapshot(ctx.repoDir) : null' "$ROOT/loki-ts/src/engine10/machine.ts" && grep -q 'if (regenDropOn()) noteRegenerated(ctx.runDir, name,' "$ROOT/loki-ts/src/engine10/machine.ts" && grep -q 'const drop = \[...drop0, ...regen, ...need\];' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q '...regen.map(({ f }) => regenDropNote(f) + (theirs.has(f) ?' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && ok "RD wiring: the machine snapshots verify runs and records their writes; the commit stage drops and names the regenerated files" || bad "RD wiring missing in machine.ts or seal.ts"
+# The diff stat names a non-ASCII path as it is, so the drop sets above can match it.
+QP="$(QD="$T/quotepath" ROOT="$ROOT" bun --no-env-file --config=/dev/null -e '
+const { treeDiffStat } = await import(process.env.ROOT + "/loki-ts/src/util/safe_git.ts");
+const { mkdirSync, writeFileSync } = await import("node:fs"); const { spawnSync } = await import("node:child_process");
+const d = process.env.QD, name = "caf\u00e9.md"; mkdirSync(d, { recursive: true });
+const git = (...a) => String(spawnSync("git", ["-C", d, "-c", "user.name=t", "-c", "user.email=t@e.invalid", ...a], { encoding: "utf8" }).stdout).trim();
+git("init", "-q"); writeFileSync(d + "/" + name, "a\n"); git("add", "."); git("commit", "-qm", "a"); const a = git("rev-parse", "HEAD");
+writeFileSync(d + "/" + name, "b\n"); git("commit", "-qam", "b");
+console.log(treeDiffStat(d, a, git("rev-parse", "HEAD"))?.paths?.[0]?.path === name);
+' 2>&1)"
+[ "$QP" = "true" ] && ok "diff stat: a non-ASCII path is not quoted" || bad "non-ASCII diff stat gave: $QP"
 # SD stray check-written files (acc-170, RD now on by default, =0 opts out). (a) A NEW file only a check run wrote leaves the diff unless the task names its
 # exact path or file name; a plain task word in it ("components") no longer keeps it. (b) The guard puts the picked paths back to base on disk, reruns the
 # targeted tests, and restores and keeps them byte for byte when a test needs one. (c) targetedBreak runs only targeted checks, and reads "breaks" when
@@ -793,7 +946,7 @@ const { commitUnsealedWork } = await import(process.env.ROOT + "/loki-ts/src/e10
 commitUnsealedWork(true, process.env.W, process.env, "e10-wiprd", { base_sha: process.env.B, task: "fix the parser bug" });' >/dev/null 2>&1
 SDW="$(git -C "$WR" diff --name-only "$BASE_R" HEAD | tr '\n' ' ')| $(git -C "$WR" status --porcelain -- . ':!.loki' | tr '\n' ' ')"
 [ "$SDW" = "app.ts | " ] && ok "SD WIP commit: on a FAILED run the WIP commit leaves out the check-rewritten snapshot and the check-written cache file, and the tree is clean for the checkout back" || bad "SD WIP commit: [$SDW]"
-grep -q 'const regenG = guardRegenDrops(ctx.repoDir, ctx.baseSha, regen0, () => targetedBreak(ctx)), regen = regenG.dropped;' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q '...regenG.kept.map(({ f }) => regenKeptNote(f))' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && ok "SD wiring: the commit stage guards RD's picks and names the kept ones on the receipt" || bad "SD wiring missing in seal.ts"
+grep -q 'const regenG = guardRegenDrops(ctx.repoDir, ctx.baseSha, regen0.filter(({ f }) => !theirs.has(f)), () => targetedBreak(ctx)), regen = \[...regenG.dropped, ...regen0.filter(({ f }) => theirs.has(f))\];' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q '...regenG.kept.map(({ f }) => regenKeptNote(f))' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && ok "SD wiring: the commit stage guards RD's picks and names the kept ones on the receipt" || bad "SD wiring missing in seal.ts"
 printf '#!/bin/sh\nfor f in "$@"; do printf "formatted\\n" >> "$f"; done\n' > "$LK/node_modules-biome.sh"; mkdir -p "$LK/node_modules/.bin"; cp "$LK/node_modules-biome.sh" "$LK/node_modules/.bin/biome"; rm "$LK/node_modules-biome.sh"; chmod +x "$LK/node_modules/.bin/biome"
 printf '{}\n' > "$LK/biome.json"
 FMT="$(LK="$LK" ROOT="$ROOT" bun --no-env-file --config=/dev/null -e '
@@ -858,9 +1011,18 @@ grep -q 'fmtRec = formatChangedRecord(ctx.repoDir, staged, dropped, process.env,
 # A workspace whose package vitest config merges the root config, and the root config sets `projects` (zod): `cd packages/a && npx vitest run <file>` never starts
 # ("No projects were found"; it drove four zod implementers to edit vitest.config.ts). The generated command runs from the root instead and passes on real vitest;
 # a package whose config does not merge the root, or a root without projects, keeps the package directory.
+
+prepare_workspace_vitest() {
+    if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ] || [ -n "${RV_PREINSTALLED_ROOT:-}${LOKI_OFFLINE_DEPENDENCIES_ROOT:-}" ]; then
+        stage_fixture_node_modules "$WSV" "$WS/node_modules" vitest "$WSV" vitest
+    else
+        (cd "$WS" && ${TOM[@]+"${TOM[@]}"} npm install "vitest@$WSV" --no-audit --no-fund --silent >/dev/null 2>&1)
+    fi
+}
+
 WS="$T/vwork"; WSV=4.0.16
 mkdir -p "$WS/packages/a/src" "$WS/packages/b/src" && printf '{"private":true,"type":"module"}\n' > "$WS/package.json"
-if (cd "$WS" && ${TOM[@]+"${TOM[@]}"} npm install "vitest@$WSV" --no-audit --no-fund --silent >/dev/null 2>&1) && [ -x "$WS/node_modules/.bin/vitest" ]; then
+if prepare_workspace_vitest && [ -x "$WS/node_modules/.bin/vitest" ]; then
     printf 'import { defineConfig } from "vitest/config"\nexport default defineConfig({ test: { projects: ["packages/*"], watch: false } })\n' > "$WS/vitest.config.ts"
     printf '{"name":"a","type":"module"}\n' > "$WS/packages/a/package.json"; printf '{"name":"b","type":"module"}\n' > "$WS/packages/b/package.json"
     printf 'import { defineProject, mergeConfig } from "vitest/config"\nimport rootConfig from "../../vitest.config.js"\nexport default mergeConfig(rootConfig, defineProject({}))\n' > "$WS/packages/a/vitest.config.ts"
@@ -889,7 +1051,7 @@ const ids = failIds(out), id = ids.find((i) => i.includes(" > ")) ?? "";
 console.log([c.cwd === process.env.WS ? "root" : "pkg", r.status, classifyCheck({ kind: "test", ok: false, cut: false, missing: false, out }).result, ids.length > 0, /^FAIL \|a\| src\/x\.test\.ts > bad/.test(firstError(out)), idNamesFile(id, "packages/a/src/x.test.ts"), idNamesFile(id, "packages/a/src/other.test.ts")].join(" "));' 2>&1)"
     [ "$WSF" = "root 1 fail true true true false" ] && ok "real vitest root run: a failing test prints a project-prefixed id; it stays a failure with ids and the id names packages/a/src/x.test.ts, not another file ($WSF)" || bad "root-run failure parse: $WSF"
 else
-    if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "real vitest workspace: npm could not install it (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else printf '  SKIP: real vitest workspace: npm could not install it (offline?)\n'; fi
+    if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "real vitest workspace: requires Vitest 4.0.16 (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else printf '  SKIP: real vitest workspace: requires Vitest 4.0.16 (offline?)\n'; fi
 fi
 
 # A batched vitest file reads exactly as the same file run alone: real vitest 4.0.16 non-TTY output vs vitestFileText of its JSON report.
@@ -1816,6 +1978,14 @@ console.log([names, r.checks.every((c) => c.carried === CARRIED_FROM_COMPLETE), 
 [ "$CU" = "full suite: web,vitest:old.test.ts,full suite: api|true|s1|vitest:old.test.ts|o1|full suite: web|full suite: web|true|0" ] \
     && ok "carry unit: a check the quick verify reran to a pass is cleared, one it reran to a fail is its own, every other fail or not_run of the earlier verify is carried with its ids, base-red status and attribution, marked carried from the complete verify (kept on a second carry); with no earlier verify nothing is carried" \
     || bad "carry unit gave: $CU"
+# A quick verify's brief pairs each carried check with its own group by name: the previous groups can be shorter than the names (a filtered red).
+BG="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
+const { briefGroups } = await import("./src/util/check_result.ts");
+const g = (name) => ({ signature: name + " boom", count: 1, sample: "cmd-" + name + "\nout-" + name });
+const r = briefGroups([], () => "", () => false, 100, { prev: { blocking_checks: ["a", "b", "b c"], failures_grouped: [g("b c"), g("b")] }, ran: new Set() });
+const w = briefGroups([], () => "", () => false, 100, { prev: { blocking_checks: ["full suite: api"], failures_grouped: [{ signature: "full", count: 1, sample: "withheld" }] }, ran: new Set() });
+console.log(r.names.join(",") + "|" + r.groups.map((x) => x.sample.split("\n")[0]).join(",") + "|" + w.names.join(","));' 2>&1)"
+[ "$BG" = "b,b c|cmd-b,cmd-b c|full suite: api" ] && ok "carried brief groups: each carried check keeps its own output, matched by name, and a group whose signature names no check keeps its place" || bad "carried brief groups gave: $BG"
 }
 unit_envchg() {
 # ---- 6b: envChangedSince on a real directory tree: a runner adding its cache is no change, a deleted or renamed package is -------------------------
@@ -1843,13 +2013,13 @@ if (process.env.VENV) {
 console.log(out.join(" "));
 TS
 VENVR="$T/venvchg"; mkdir -p "$VENVR/pkg"; printf '.venv\n' > "$VENVR/.gitignore"; git -C "$VENVR" init -q -b main
-VENVWANT=""; if (cd "$VENVR/pkg" && python3 -m venv .venv >/dev/null 2>&1) && [ -d "$VENVR/pkg/.venv" ]; then VENVWANT=" venvlist recorded venvclean false"; else printf '  SKIP: .venv leg: python3 -m venv failed\n'; fi
+VENVWANT=""; if (cd "$VENVR/pkg" && python3 -m venv .venv >/dev/null 2>&1) && [ -d "$VENVR/pkg/.venv" ]; then VENVWANT=" venvlist recorded venvclean false"; else printf '  SKIP: python-venv-host: python3 -m venv failed\n'; fi
 ENVOUT="$(env ROOT="$ROOT" E="$ENVR" ${VENVWANT:+VENV="$VENVR"} bun --no-env-file --config=/dev/null "$T/envchg.ts" 2>&1)"
 [ "$ENVOUT" = "cache false delete true rename true folder false$VENVWANT" ] && ok "envChangedSince: a runner cache entry is no change; a deleted scoped package and a renamed package are${VENVWANT:+; a real python3 -m venv is listed (no Lib/site-packages ENOENT on a case-insensitive volume) and unchanged is false}" || bad "envChangedSince gave: $ENVOUT (want: cache false delete true rename true folder false$VENVWANT)"
 
 }
 
-# ---- 7: the same FireLater#21 shapes on real vitest 2.1.9 and 5.1.0 (installed into a temp dir; skipped when npm cannot fetch them) ----------------
+# ---- 7: the same FireLater#21 shapes on real vitest 2.1.9 and 5.1.0 (offline release runs require both pinned trees) ----
 # The stand-in vitest above cannot show what real vitest does: 5.1 writes node_modules/.vitest-cache on every run, and 2.1.9 prints "x page 1 > title"
 # where 5.x prints "x title". Per version, with LOKI_RISK_TIER=medium so the full suites run:
 #   same:    p1 and p2 red on base fail the same way: pre-existing after one fix round; NOT PROVEN.
@@ -1927,12 +2097,29 @@ PY
 )"
 }
 RVROOT="$T/realvitest"
+check_compiler_staging() (
+    # Only the private copy is changed. A matching version alone cannot
+    # substitute for the checkout compiler used by the fix-round fixture.
+    local control="$T/compiler profile" compiler="$ROOT/loki-ts/node_modules/typescript"
+    local tree="$control/5.1.0/node_modules" alternate="$control/linked"
+    mkdir -p "$control/5.1.0" "$alternate" || return 1
+    stage_fixture_node_modules 5.1.0 "$tree" vitest 5.1.0 vitest "$compiler" || return 1
+    [ -x "$tree/.bin/tsc" ] && [ -f "$tree/typescript/lib/_tsc.js" ] && [ ! -L "$tree/typescript/lib/_tsc.js" ] || return 1
+    ln -s "$control/5.1.0" "$alternate/5.1.0" || return 1
+    if RV_PREINSTALLED_ROOT="$alternate" stage_fixture_node_modules 5.1.0 "$control/escaped" vitest 5.1.0 vitest "$compiler" 2>/dev/null; then return 1; fi
+    chmod u+w "$tree/typescript/lib/_tsc.js" && printf '\n// different compiler\n' >> "$tree/typescript/lib/_tsc.js" || return 1
+    if RV_PREINSTALLED_ROOT="$control" stage_fixture_node_modules 5.1.0 "$control/changed" vitest 5.1.0 vitest "$compiler" 2>/dev/null; then return 1; fi
+    [ ! -e "$control/escaped" ] && [ ! -e "$control/changed" ]
+)
+if _min_offline; then
+    check_compiler_staging && ok "offline compiler staging: pinned profile, redirected source and changed compiler refused" ||
+        bad "offline compiler staging failed to preserve the repository compiler or source scope"
+fi
 rv_install() { # A local versioned dependency tree keeps the real runner cases available without network or installation.
-    local dest="$RVROOT/$1" pre="${RV_PREINSTALLED_ROOT:-}/$1/node_modules"
+    local dest="$RVROOT/$1"
     mkdir -p "$dest" && printf '{"private":true}\n' > "$dest/package.json" || return 1
-    if [ -n "${RV_PREINSTALLED_ROOT:-}" ]; then
-        [ -x "$pre/.bin/vitest" ] && [ "$(node -p 'require(process.argv[1]).version' "$pre/vitest/package.json")" = "$1" ] || return 1
-        cp -R "$pre" "$dest/node_modules" || return 1
+    if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ] || [ -n "${RV_PREINSTALLED_ROOT:-}${LOKI_OFFLINE_DEPENDENCIES_ROOT:-}" ]; then
+        stage_fixture_node_modules "$1" "$dest/node_modules" vitest "$1" vitest || return 1
     else
         (cd "$dest" && ${TOM[@]+"${TOM[@]}"} npm install "vitest@$1" --no-audit --no-fund --silent >/dev/null 2>&1) || return 1
     fi
@@ -2604,12 +2791,25 @@ PY
 
 # ---- dispatch: the longest units first so the slowest one starts at once ----------------------------------------
 RV_LIST=""
+if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ] || [ -n "${LOKI_OFFLINE_DEPENDENCIES_ROOT:-}" ]; then RV_VERSIONS="2.1.9 5.1.0"; fi
 for ver in ${RV_VERSIONS:-2.1.9 5.1.0}; do
     ( rv_install "$ver" ) &
 done
 wait
 for ver in ${RV_VERSIONS:-2.1.9 5.1.0}; do
-    if [ -x "$RVROOT/$ver/node_modules/.bin/vitest" ]; then RV_LIST="$RV_LIST $ver"; elif [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "real vitest $ver: npm could not install it (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else printf '  SKIP: real vitest %s: npm could not install it (offline?)\n' "$ver"; fi
+    if [ -x "$RVROOT/$ver/global/bin/vitest" ]; then
+        RV_LIST="$RV_LIST $ver"
+        continue
+    fi
+    reason="npm could not prepare the exact version"
+    if [ -n "${RV_PREINSTALLED_ROOT:-}" ]; then
+        reason="could not stage exact preinstalled tree at ${RV_PREINSTALLED_ROOT%/}/$ver/node_modules"
+    fi
+    if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then
+        bad "real vitest $ver: $reason (LOKI_STACKS_REQUIRE=1)"
+    else
+        printf '  SKIP: real vitest %s: %s\n' "$ver" "$reason"
+    fi
 done
 # ---- MW (Builder 2, plan 2026-12-09 section 5): managed worktree cleanup, on real git with a local bare origin (tests/min/fixtures/managed-worktrees.ts) ----
 # Legs: mirror.git is bare with the heads-to-remotes refspec and no userinfo; a pushed, clean run with a pull request is removed (excluded .loki/ and
@@ -2750,6 +2950,17 @@ console.log([planted, after, gone.length === 1, fs.existsSync(at("__pycache__/be
 [ "$PYC" = '1,2,true,true,true,false,0,__pycache__/again.cpython-312.pyc,true,true' ] \
     && ok "run bytecode: a planted unchecked .pyc that hides a wrong source is removed and the source is what runs; intake, tracked-folder and installed caches stay; kept results go with it, and an intake cache written over is named for the hold" \
     || bad "run bytecode gave: $PYC"
+# A runner config under a non-ASCII folder is read by its real name (planted: list the tree without -z: git quotes the path and no note is made).
+UPR="$T/utf8-cfg"; mkdir -p "$UPR/café"
+( cd "$UPR" && git init -q && git config user.name t && git config user.email t@example.invalid && printf 'module.exports = {};\n' > 'café/jest.config.js' && git add -- . && git commit -q -m base \
+  && printf 'module.exports = { setupFiles: ["<rootDir>/s.js"] };\n' > 'café/jest.config.js' && git commit -q -am head )
+UP="$(cd "$ROOT/loki-ts" && R="$UPR" bun -e '
+const rc = await import("./src/features/runner_config.ts");
+console.log(rc.runnerConfigNotes(process.env.R, "HEAD~1", "HEAD", ["café/jest.config.js"]).join(";"));
+' 2>&1)"
+[ "$UP" = 'runner config changed: café/jest.config.js (the run could mock the code under test)' ] \
+    && ok "runner config: a changed config under a non-ASCII folder is noted" \
+    || bad "non-ASCII runner config gave: $UP"
 # --- BUILDER ROUNDS: a round starts only for an item the builder can close, and "untouched" compares the tree before and after ------------------
 # Planted defects: builderCanClose answers true for a hold of a check or a person (2nd field); false for a failing check or a finding (1st); lineCheckFailed reads a line with no measurement as
 # failed (3rd field true first) or the proof script's hold starts a round with no failed check (2nd); machine.ts compares with a clean status again (4th false); supervisor.ts awaits the end advice before the result (5th false).
@@ -2885,11 +3096,15 @@ const hb = (r: Awaited<ReturnType<typeof one>>) => r.ev.filter((e) => e.type ===
 const stall = (r: Awaited<ReturnType<typeof one>>) => r.ev.filter((e) => e.type === "session.stalled").map((e) => Math.floor(Number(e.data["idle_s"])));
 const out: string[] = [];
 const q = await one("q", quiet, base), f = await one("f", frames, base);
+// an earlier attempt under the same id left its log: this session, which writes none, reads nothing from it
+mkdirSync(`${process.env.RD}-old/.loki`, { recursive: true }); writeFileSync(`${process.env.RD}-old/.loki/iteration-itold.log`, "LOKI_ALREADY_DONE: the attempt before\n");
+const old = await one("old", "true", base);
 const strip = (d: Record<string, unknown>) => { const { elapsed_s: _e, ...rest } = d; return JSON.stringify(rest); };
 out.push(`quiet:${hb(q).every((d) => !("running" in d))}:${strip(hb(q)[0]!)}`);
 out.push(`frames:${hb(f).some((d) => (d["running"] as { tool?: string; what?: string } | undefined)?.tool === "Bash" && (d["running"] as { what?: string }).what === "npm test")}`);
 out.push(`stall:${q.res.killed}/${f.res.killed}:${stall(q).join(",")}/${stall(f).join(",")}:${q.res.durationS < 3.5}/${f.res.durationS < 3.5}`);
 out.push(`cmds:${JSON.stringify(f.ev.filter((e) => e.type === "session.commands").map((e) => e.data["commands"]))}:${q.ev.filter((e) => e.type === "session.commands").map((e) => e.data["total"]).join()}`);
+out.push(`old:${old.res.markers.alreadyDone}`);
 console.log(out.join("|"));' 2>&1)"
 IFS='|' read -r -a RM5A <<<"$RM5P"; IFS='|' read -r -a RM5B <<<"$RM5S"
 [ "${RM5A[0]}" = "Bash/true/npm test with [REDACTED:ANTHROPIC_KEY] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx none Bash/false/-" ] \
@@ -2905,6 +3120,7 @@ IFS='|' read -r -a RM5A <<<"$RM5P"; IFS='|' read -r -a RM5B <<<"$RM5S"
     && ok "RM5: a session with no frame emits today's heartbeat (no running key); one with a fresh frame emits running with tool and what" || bad "RM5 heartbeat gave: ${RM5B[0]} ${RM5B[1]}"
 [ "${RM5B[2]}" = "stall:true/true:1/1:true/true" ] && ok "RM5: the stall flag and the silence stop fire at the same second with and without frames (a running tool never counts as output)" || bad "RM5 stall gave: ${RM5B[2]}"
 [ "${RM5B[3]}" = 'cmds:[[{"tool":"Bash","seconds":120,"what":"npm test"}]]:0' ] && ok "RM5: the session records its longest commands once at its end, and a total of 0 when it ran no command" || bad "RM5 commands event gave: ${RM5B[3]}"
+[ "${RM5B[4]}" = "old:null" ] && ok "a session does not read the log an earlier attempt left under its id" || bad "stale iteration log gave: ${RM5B[4]}"
 # A command that runs is not a stall. Edits that turn these red: watchdog.ts tick, drop the `working` return (first row); set lastChange = t under `working` (second row);
 # session.ts, stop passing `running !== null && treeOn && !idleFresh()` to tick (third row).
 WRK="$(cd "$ROOT/loki-ts" && bun -e '
@@ -3203,7 +3419,7 @@ cb4="$(cb env ROOT="$ROOT" bun --no-env-file --config=/dev/null -e "$CBS" 2>&1)"
     && ok "boundary: opencode in a container gets no home of this machine and no credential variable but its model's key" || bad "boundary, environment: $(head -3 <<< "$seen" | tr '\n' ' ')"
 if [ "$(uname)" = Darwin ]; then # the stand-in lays files over only where it has a sandbox to do it with
     [ "$(sed -n 4p <<< "$seen")" = "dotenv=0" ] && ok "boundary: the checkout's untracked .env reads as nothing" || bad "boundary, .env: $(sed -n 4p <<< "$seen")"
-else echo "  SKIP: boundary .env leg: the stand-in docker needs macOS sandbox-exec to lay a file over another"; fi
+else echo "  SKIP: macos-sandbox-env-overlay: the stand-in docker needs macOS sandbox-exec to lay a file over another"; fi
 masks="$(cd "$ROOT/loki-ts" && mkdir -p "$CB/masks" && CB="$CB" bun -e 'const s = await import("./src/engine10/session.ts"), fs = await import("node:fs"); const m = s.containerMasks(fs.realpathSync(process.env.CB + "/repo"), process.env.CB + "/masks"); console.log(m.map((x) => `${x.dst.split("/").slice(-2).join("/")}:${x.ro}:${/planted/.test(fs.readFileSync(x.src, "utf8"))}`).join(" "), fs.readFileSync(m.at(-1).src, "utf8").includes("url = https://github.example/o/r.git"));' 2>&1)"
 [ "$masks" = "repo/.env:true:false .git/config:true:false true" ] && ok "boundary: .env and a git config that carries a login are laid over, read-only, by copies without them" || bad "boundary, masks: $masks"
 grep -q '^registry=http://127.0.0.1:[0-9]*/_loki/npm[0-9]/ scope=http://127.0.0.1:[0-9]*/_loki/npm[0-9]/$' <<< "$seen" && ! grep -qE 'planted-login|evil' "$CB/home/docker.log" \
@@ -3339,7 +3555,20 @@ const out = {};
 out.idle = await watch(["sh", "-c", `exec "${bun}" -e "${idle}"`], 5000);
 out.cpu = await watch([bun, "-e", "const e = Date.now() + 9000; while (Date.now() < e) {}"], 5000);
 out.sleep = await watch(["sh", "-c", "sleep 30"], 5000);
-out.watcher = await watch(["sh", "-c", `exec "${bun}" -e "${idle}" x --watch`], 5000);
+const watching = `require("node:fs").watch(require("node:fs").mkdtempSync(process.env.HOME + "/watched-"), () => {}); ${idle}`;
+out.watcher = await watch([bun, "-e", watching, "x", "--watch"], 5000);
+// The same guard over a file system without /proc/net/tcp6 (Linux with IPv6 off), then one that cannot read /proc/net/tcp.
+if (process.platform === "linux") {
+  const realFs = await import("node:fs"), cp = await import("node:child_process");
+  const deny = (p) => { throw new Error(`ENOENT ${p}`); };
+  const without = (gone) => (0, eval)(wp.HANG_KIT_SRC)((m) => m !== "node:fs" ? cp : { ...realFs, existsSync: (p) => p !== gone && realFs.existsSync(p), readFileSync: (p, e) => p === gone ? deny(p) : realFs.readFileSync(p, e) });
+  const over = (kit) => new Promise((done) => {
+    const c = spawn(bun, ["-e", idle], { detached: true, stdio: "ignore" }); let r = "working";
+    const stop = kit.guard({ pgid: c.pid, bytes: () => 0, stretchS: 2, sampleS: 0.25, onHung: (v) => { r = "hung:" + (v.waiting_on ?? ""); }, onUnsure: (w) => { r = "unsure:" + w; }, onWatchUnsure: () => {} });
+    setTimeout(() => { stop(); try { process.kill(-c.pid, "SIGKILL"); } catch {} done(r); }, 5000);
+  });
+  out.noipv6 = `${await over(without("/proc/net/tcp6"))} | ${await over(without("/proc/net/tcp"))}`;
+} else out.noipv6 = "hung: | unsure:what it waits on could not be read";
 const lan = Object.values(networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address;
 if (lan) {
   const srv = spawn(bun, ["-e", `console.log(Bun.listen({ hostname: "0.0.0.0", port: 0, socket: { data() {} } }).port); ${idle}`], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
@@ -3360,6 +3589,62 @@ case "$(hgf idle)" in hung:) ok "hung command: a tree that sleeps with no output
 [ "$(hgf sleep)" = working ] && ok "working command: a finite sleep is left alone until its own time has passed" || bad "working command: a finite sleep read '$(hgf sleep)'"
 case "$(hgf net)" in unsure:the\ network:*|unsure:no\ network\ interface) ok "unsure command: a tree with a connected socket to an address that is not loopback is left alone and the network is named ($(hgf net))" ;; *) bad "unsure command: a socket to a non loopback address read '$(hgf net)'" ;; esac
 case "$(hgf watcher)" in "hung:it is a watcher and waits for file changes") ok "hung command: a watcher run as a check (idle, kqueue or inotify watches, --watch) is hung and named" ;; *) bad "hung command: a watcher read '$(hgf watcher)'" ;; esac
+[ "$(hgf noipv6)" = "hung: | unsure:what it waits on could not be read" ] && ok "hung command: with no /proc/net/tcp6 (IPv6 off) an idle tree is still judged hung, and an unreadable /proc/net/tcp is still unsure" || bad "hung command: without the proc net tables it read '$(hgf noipv6)'"
 [ "$(hgf run)" = "hung true true bystander=true" ] && ok "hung command: run() stops only the recorded group, sets hung with silent and timedOut, and an idle process of another group lives on" || bad "hung command: run() read '$(hgf run)'"
 [ "$(hgf nogroup)" = "true true" ] && ok "unsure command: with no recorded group the old silence limit stops it, as before, and no hung verdict is made" || bad "unsure command: no-group leg read '$(hgf nogroup)'"
+# start --attempts (runner/attempts.ts): the winner's patch keeps the bytes and reaches every folder, also from a subfolder and
+# with diff.noprefix set.
+mkdir -p "$T/att/repo/sub"
+printf 'caf\351\n' > "$T/att/repo/sub/a.txt"; printf 'one\n' > "$T/att/repo/top.txt"
+git -C "$T/att/repo" init -q -b main; git -C "$T/att/repo" config user.name rs; git -C "$T/att/repo" config user.email rs@example.invalid
+git -C "$T/att/repo" add sub/a.txt top.txt; git -C "$T/att/repo" commit -q -m base; git -C "$T/att/repo" config diff.noprefix true
+att="$(LOKI_DIR="$T/att/loki" bun -e 'const { productionDeps } = await import(process.argv[1] + "/loki-ts/src/runner/attempts.ts");
+const { readFileSync, writeFileSync } = await import("node:fs");
+const repo = process.argv[2] + "/repo", wt = process.argv[2] + "/wt/attempt-1", deps = productionDeps(repo + "/sub", async () => 0, async () => 0, { noPr: true });
+const base = deps.baseSha();
+deps.createWorktree(wt, base);
+writeFileSync(wt + "/sub/a.txt", Buffer.from("caf\xe9 two\n", "latin1")); writeFileSync(wt + "/top.txt", "two\n");
+try { deps.applyWinner(wt, base); console.log(`bytes=${readFileSync(repo + "/sub/a.txt").toString("hex")} top=${readFileSync(repo + "/top.txt", "utf8").trim()}`); }
+catch (e) { console.log("apply threw"); }
+deps.removeWorktree(wt);' "$ROOT" "$T/att" 2>&1)"
+[[ "$att" == *"bytes=636166e92074776f0a top=two"* ]] && ok "attempts: the winner applies byte for byte, outside the subfolder too, with diff.noprefix set" || bad "attempts: apply: $att"
+
+# start --attempts: every attempt's change outlives its worktree as a patch, the start and the record are said, and the pull request names why the others lost.
+att="$(LOKI_DIR="$T/att/loki2" bun -e 'const m = await import(process.argv[1] + "/loki-ts/src/runner/attempts.ts");
+const { readFileSync, writeFileSync } = await import("node:fs"), { execFileSync } = await import("node:child_process");
+const repo = process.argv[2] + "/repo", lines = [];
+execFileSync("git", ["-C", repo, "checkout", "-q", "--", "."]);
+const deps = m.productionDeps(repo, async () => 0, async () => 0, { noPr: true });
+deps.print = (l) => lines.push(l);
+deps.runAttempt = async (id, wt) => { writeFileSync(wt + "/top.txt", `from ${id}\n`); return { id, exit: 0, checks: id === 1 ? [{ name: "a", result: "pass" }, { name: "b", result: "pass" }] : [{ name: "a", result: "pass" }] }; };
+const rc = await m.runAttempts(2, deps), out = lines.join("\n");
+const loser = deps.receiptDir + "/attempt-2.patch", applied = readFileSync(repo + "/top.txt", "utf8").trim();
+execFileSync("git", ["-C", repo, "checkout", "-q", "--", "."]); execFileSync("git", ["-C", repo, "apply", loser]);
+const body = m.attemptsPrBody({ requested: 2, ran: 2, winner: { attempt_id: 1, executed_passing: 2, executed_failing: 0, tie: false }, losers: [{ attempt_id: 2, executed_passing: 1, executed_failing: 0, why_lost: "fewer executed passing checks (1 < 2)" }] });
+console.log([rc, applied, readFileSync(repo + "/top.txt", "utf8").trim(), out.includes("uncommitted changes are not in them"), out.includes(loser), out.includes("Record:     " + deps.receiptDir), body.includes("- attempt 2: fewer executed passing checks (1 < 2)"), body.includes(deps.receiptDir)].join("|"));
+execFileSync("git", ["-C", repo, "checkout", "-q", "--", "."]);' "$ROOT" "$T/att" 2>&1)"
+[ "$att" = "0|from 1|from 2|true|true|true|true|false" ] && ok "attempts: the loser's change is saved and applies instead, the start and record are said, the pull request says why it lost" || bad "attempts: kept changes: $att"
+
+# start --attempts: a set whose process ended before it did is said by loki status (stoppedAttempts); a set at work and a set whose worktrees are gone are not.
+att="$(bun -e 'const m = await import(process.argv[1] + "/loki-ts/src/runner/attempts.ts");
+const { mkdirSync, writeFileSync } = await import("node:fs"), { processStartTime } = await import(process.argv[1] + "/loki-ts/src/util/run_pid.ts");
+const d = process.argv[2] + "/killed", set = (id, pid, start, container) => { mkdirSync(d + "/attempts/" + id, { recursive: true }); writeFileSync(d + "/attempts/" + id + "/running.json", JSON.stringify({ pid, start, container })); };
+mkdirSync(d + "/wt/attempt-1", { recursive: true });
+set("2026-01-01T10-00-00-000Z", 999999999, "x", d + "/wt"); set("2026-01-02T10-00-00-000Z", process.pid, processStartTime(process.pid), d + "/wt"); set("2026-01-03T10-00-00-000Z", 999999999, "x", d + "/gone");
+const said = m.stoppedAttempts(d);
+console.log([said.length, said[0]?.startsWith("Attempts started 2026-01-01 10:00 UTC stopped"), said[0]?.includes(d + "/wt")].join("|"));' "$ROOT" "$T/att" 2>&1)"
+[ "$att" = "1|true|true" ] && ok "attempts: a killed set is said with where its work is, a live or removed one is not" || bad "attempts: killed set: $att"
+
+# onboard org (runner/org_scan.ts): a stop removes the clones folder although cli.ts exits on the same signal.
+mkdir -p "$T/orgstop/bin"
+printf '#!/bin/sh\nprintf %s '\''[{"nameWithOwner":"o/r","isArchived":true}]'\''\n' "'%s'" > "$T/orgstop/bin/gh"; chmod +x "$T/orgstop/bin/gh"
+for leg in SIGINT:130 SIGTERM:143; do
+    mkdir -p "$T/orgstop/${leg%:*}"
+    TMPDIR="$T/orgstop/${leg%:*}" PATH="$T/orgstop/bin:$PATH" LOKI_DIR="$T/orgstop/loki" bun -e 'for (const [s, c] of [["SIGINT", 130], ["SIGTERM", 143]]) process.on(s, () => { if (globalThis[Symbol.for("loki.ownsStopSignals")] !== true) process.exit(c); });
+const { scanOwner } = await import(process.argv[1] + "/loki-ts/src/runner/org_scan.ts");
+await scanOwner("o", { onListed: async () => { process.kill(process.pid, process.argv[2]); await new Promise((r) => setTimeout(r, 5000)); } });' "$ROOT" "${leg%:*}" >/dev/null 2>&1
+    rc=$?
+    [ "$rc" = "${leg#*:}" ] && ! compgen -G "$T/orgstop/${leg%:*}/loki-org-*" >/dev/null \
+        && ok "onboard org: ${leg%:*} removes the clones folder and exits ${leg#*:}" || bad "onboard org: ${leg%:*} rc=$rc left: $(ls "$T/orgstop/${leg%:*}")"
+done
 finish

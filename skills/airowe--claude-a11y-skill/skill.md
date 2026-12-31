@@ -1,3 +1,8 @@
+---
+name: accessibility
+description: Run comprehensive accessibility audits on web projects using axe-core (runtime browser scanning) and eslint-plugin-jsx-a11y (static analysis). Configurable scan modes (runtime, static, full) let you choose the right level of depth. Use when the user asks to check accessibility, run an a11y audit, or verify WCAG compliance.
+---
+
 # Accessibility Audit Skill
 
 Run comprehensive accessibility audits on web projects using axe-core (runtime browser scanning) and eslint-plugin-jsx-a11y (static analysis). Configurable scan modes let you choose the right level of depth for your needs.

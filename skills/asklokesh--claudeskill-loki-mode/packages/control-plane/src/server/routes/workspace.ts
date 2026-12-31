@@ -20,9 +20,10 @@ import { isNull } from "drizzle-orm";
 import type { Context } from "hono";
 import { localRepos, runs } from "../../db/schema.ts";
 import type { Db } from "../../db/migrate.ts";
+import { awayStore } from "../actor.ts";
 import { audit } from "../audit.ts";
 import { actorLabel, currentActor, isLoopbackHost, requiredScope } from "../auth.ts";
-import { listMembers, listTokens, ownerOrg, repoAccessLost, repoConflicts, tokenExpired, saveWorkspaceOrgs, storeWorkspaceOrgs } from "../../db/tenancy.ts";
+import { listMembers, listTokens, ownerOrg, repoAccessLost, repoConflicts, revokeToken, tokenExpired, saveWorkspaceOrgs, storeWorkspaceOrgs } from "../../db/tenancy.ts";
 import { managedWorktree, repoNames, startFolder } from "../repos.ts";
 import { originOk } from "./start.ts";
 import { probeAllowed, type RouteCtx } from "./index.ts";
@@ -78,7 +79,7 @@ export function reposWithRuns(db: Db): string[] {
   return [...new Set(names)].sort();
 }
 /** Every repository the UI can name: the ones found on this machine plus the ones runs recorded. */
-export const knownRepos = (db: Db): string[] => [...new Set([...repoNames(db), ...reposWithRuns(db)])].sort();
+export const knownRepos = (db: Db, withRuns: string[] = reposWithRuns(db)): string[] => [...new Set([...repoNames(db), ...withRuns])].sort();
 /** The repositories with runs that no project holds yet, so work is never invisible (a machine can hold hundreds of idle checkouts; those stay in the picker). */
 export const unassigned = (ws: Workspace, withRuns: string[]): string[] => { const held = new Set(ws.orgs.flatMap((o) => o.projects.flatMap((p) => p.repos))); return withRuns.filter((r) => !held.has(r)); };
 
@@ -220,24 +221,41 @@ export function mount(ctx: RouteCtx): void {
     try { return { ok: true, json: JSON.parse(t) }; } catch { return { ok: false, res: c.json({ error: "invalid JSON" }, 400) }; }
   };
   // tenancy on and the store holds organisations: they replace the file's; the account name still comes from the file (or this machine's user)
-  // A store that cannot be read falls back to the file (and says why on stderr), never a failed page.
-  const fromStore = () => { try { return storeWorkspaceOrgs(db); } catch (e) { console.error(`loki-control: workspace from the store failed, using workspace.json: ${(e as Error).message}`); return null; } };
-  const current = (active: string[]): Workspace => { const ws = loadWorkspace(active), so = ctx.tenancy ? fromStore() : null; return so ? { account: ws.account, orgs: so } : ws; };
+  const current = (active: string[]): Workspace & { discovery?: "stale" } => {
+    const ws = loadWorkspace(active);
+    if (!ctx.tenancy) return ws;
+    try {
+      const orgs = storeWorkspaceOrgs(db);
+      return orgs ? { account: ws.account, orgs } : ws;
+    } catch {
+      return { ...ws, discovery: "stale" };
+    }
+  };
   app.get("/v1/workspace", (c) => {
     if (!probeAllowed(ctx, c)) return c.json(deny, 403);
     if (c.req.query("impact") === "1") return reviewImpact(ctx, c);
     const active = reposWithRuns(db), ws = current(active);
-    return c.json({ ...ws, repos: knownRepos(db), unassigned: unassigned(ws, active), folders: unnamedFolders(db), recorded: recordedRepos() });
+    return c.json({ ...ws, repos: knownRepos(db, active), unassigned: unassigned(ws, active), folders: unnamedFolders(db), recorded: recordedRepos() });
   });
   act.put("/v1/workspace", async (c) => {
     const b = await body(c); if (!b.ok) return b.res;
     const p = parseWorkspace(b.json); if (!p.ok) { audit(db, { kind: "workspace.save", result: "refused", detail: p.error }); return c.json({ error: p.error }, 400); }
     // tenancy (S3): a save that drops an organisation's owner/repo entry would silently remove that repository's access; refuse it, write nothing
     // #991: only a store that holds an organisation beside the owner's own is written; a one-person Hub keeps its grouping in the file, as it always did
-    let inStore = !!ctx.tenancy;
-    if (inStore) { try { inStore = storeWorkspaceOrgs(db) !== null; } catch { /* unreadable: the save below tries, and records why it failed */ } }
-    let lost: string[] = []; if (inStore) { try { lost = repoAccessLost(db, p.ws.orgs); } catch { lost = []; /* store unreadable: the file save goes ahead, as below */ } }
-    let clash: string[] = []; if (inStore) { try { clash = repoConflicts(db, p.ws.orgs); } catch { clash = []; } }
+    let inStore = false;
+    let lost: string[] = [], clash: string[] = [];
+    try {
+      inStore = !!ctx.tenancy && storeWorkspaceOrgs(db) !== null;
+      if (inStore) {
+        lost = repoAccessLost(db, p.ws.orgs);
+        clash = repoConflicts(db, p.ws.orgs);
+      }
+    } catch {
+      audit(db, { kind: "workspace.save", result: "refused", detail: "workspace access could not be checked" });
+      const said = "Who has access to what could not be read from this Hub's database, so nothing was saved.";
+      return c.json({ error: said, code: "workspace_unconfirmed", plain: said, who_fixes: "owner", raw: said,
+        action: "Ask the person who runs this Hub to restart it, and to restore its database from a backup if it still cannot be read. Then save again." }, 503);
+    }
     if (clash.length) { audit(db, { kind: "workspace.save", result: "refused", detail: `repository in two organisations: ${clash.join(", ")}` }); return c.json({ error: `a repository can belong to one organisation only (${clash.join(", ")})`, code: "repo_in_two_orgs", repos: clash }, 409); }
     if (lost.length) { audit(db, { kind: "workspace.save", result: "refused", detail: `would remove repository access: ${lost.join(", ")}` }); return c.json({ error: `this save would remove repository access (${lost.join(", ")}); keep those owner/repo entries, or remove access with loki control tenancy`, code: "repo_access_would_be_removed", repos: lost }, 409); }
     try { saveWorkspace(p.ws); } catch (e) { return c.json({ error: `could not save: ${(e as Error).message}` }, 500); }
@@ -245,7 +263,7 @@ export function mount(ctx: RouteCtx): void {
     if (inStore) { try { saveWorkspaceOrgs(db, p.ws.orgs); } catch (e) { storeErr = `; the store was not updated: ${(e as Error).message}`; } }
     audit(db, { kind: "workspace.save", result: "saved", detail: `${p.ws.orgs.length} org(s), ${p.ws.orgs.reduce((a, o) => a + o.projects.length, 0)} project(s)${storeErr}` });
     const active = reposWithRuns(db), ws = ctx.tenancy ? current(active) : p.ws;
-    return c.json({ ...ws, repos: knownRepos(db), unassigned: unassigned(ws, active) });
+    return c.json({ ...ws, repos: knownRepos(db, active), unassigned: unassigned(ws, active) });
   });
   if (ctx.tenancy) {
     // The caller's own organisation: a token's, or the owner's tenant.
@@ -262,6 +280,22 @@ export function mount(ctx: RouteCtx): void {
     // review 4 item 1: tables that cannot be read give unknown counts, never a 500 (rule 3)
     app.get("/v1/tenancy", (c) => { try { const ts = listTokens(db, { all: true }), now = Date.now(); return c.json({ on: true, tokens: ts.length, active: ts.filter((t) => !t.revoked_at && !tokenExpired(t.expires_at, now)).length }); } catch { return c.json({ on: true, tokens: null, active: null }); } });
     app.get("/v1/org/tokens", (c) => { const org = orgHere(c); return c.json({ org, tokens: listTokens(db, { orgId: org, all: true }) }); });
+    // Revoke a key, or end a sign-in. An admin reaches the keys of people and programs; an owner's key and a service's key are the Hub's owner's alone.
+    app.post("/v1/org/tokens/:id/revoke", (c) => {
+      if (awayStore.getStore()) return c.json({ error: "This is changed on the computer that runs this Hub, not through its away address.", code: "home_only" }, 403);
+      const org = orgHere(c), a = scoped(c), id = c.req.param("id"), rows = () => listTokens(db, { orgId: org, all: true });
+      const key = org ? rows().find((t) => t.id === id) : undefined; // an empty organisation would list every one's
+      if (!key) return c.json({ error: "no such key" }, 404);
+      const refuse = (status: 400 | 403, error: string) => { if (!key.revoked_at) audit(db, { kind: "tenancy.token.revoke", target: id, result: "refused", detail: key.name, org }); return c.json({ error }, status); };
+      if (a?.tokenId === id) return refuse(400, "This is the sign-in you are using. Sign out instead.");
+      const role = key.user_id ? listMembers(db, org).find((m) => m.user_id === key.user_id)?.role : key.role;
+      if (a && !["viewer", "member", "operator", "admin"].includes(role ?? "")) return refuse(403, "Only the person who runs this Hub revokes this key.");
+      if (!key.revoked_at) {
+        revokeToken(db, { ref: id, orgId: org });
+        audit(db, { kind: "tenancy.token.revoke", target: id, result: "ok", detail: key.name, org });
+      }
+      return c.json({ org, tokens: rows() });
+    });
   }
   app.get("/v1/repo/knowledge", (c) => {
     if (!probeAllowed(ctx, c)) return c.json(deny, 403);

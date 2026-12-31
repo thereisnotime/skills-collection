@@ -3,37 +3,51 @@
 // New file: no existing route module owns work grouping, runners or the checks view; runs.ts and diffstat.ts keep the per-run reads they share.
 // Every route is read-only. A scoped token sees only its organisation's repositories (the same repos list /v1/runs uses; the checks route is
 // checked by tenancyGuard through runInOrg). /v1/work counts every run in scope and pages the list by cursor, with a fixed number of queries per request, never one per run.
+import { sameOrigin } from "./session_control.ts";
 import { and, asc, desc, eq, inArray, like, sql, type SQL } from "drizzle-orm";
 import type { Context } from "hono";
-import { realpathSync } from "node:fs";
-import { basename, sep } from "node:path";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { basename, join, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { hubApproval, hubGoalRequest, outcomeId, programKey, readJson, type ProgramRecord } from "../../../../../loki-ts/src/plan/record.ts";
+import { parseOnce } from "../../../../../loki-ts/src/util/receipt_signer.ts";
+import { approvedSlugOnHost, ghHost } from "../../../../../loki-ts/src/util/code_host.ts";
+import { readOriginUrl } from "../../../../../loki-ts/src/util/engine_origin.ts";
+import { VALID_PROVIDERS } from "../../../../../loki-ts/src/runner/types.ts";
 import type { EventEnvelope } from "../../../../../loki-ts/src/engine10/types.ts";
 import { events, localRepos, prOutcomes, prState, runs, runTrust, workAcks, workIndex, workRuns } from "../../db/schema.ts";
 import { hasTable, type Db } from "../../db/migrate.ts";
 import { actorLabel } from "../actor.ts";
+import { isAgentActor } from "../agent_actor.ts";
 import { audit } from "../audit.ts";
 import { askedView, currentActor, runInOrg, viewOf } from "../auth.ts";
-import { covers, within, type View } from "../../db/company.ts";
-import { orgRepos, ownerOrg, tenantOf, type ScopedActor } from "../../db/tenancy.ts";
+import { covers, heldTo, within, type View } from "../../db/company.ts";
+import { AUTHORITY_ACTOR, orgRepos, ownerOrg, startRight, tenantOf, type ScopedActor } from "../../db/tenancy.ts";
 import { fileDiffFor, readRunJson, runDirFor, type FileDiff } from "../diffstat.ts";
 import { canonicalIssueRef } from "../../../../../loki-ts/src/engine10/events.ts";
-import { displayLabel, holdClassOf, WORDS_PR_NEXT } from "../../../../../loki-ts/src/engine10/hold_labels.ts";
+import { displayLabel, holdClassOf, isSignInStep, WORDS_PR_NEXT } from "../../../../../loki-ts/src/engine10/hold_labels.ts";
 import { readResult } from "../integrity.ts";
 import { answerStands } from "../answers.ts";
-import { appsDir } from "../spawn.ts";
+import { diedSay } from "../reconcile.ts";
+import { readRunControl } from "../../../../../loki-ts/src/util/run_control.ts";
+import { stoppedFor } from "../stopper.ts";
+import { appsDir, childEnv } from "../spawn.ts";
 import { notLocalSentence, runBaseOf, runFolderOf, wordsFolder } from "../repos.ts";
-import { DISPLAY_TYPES, displayFactsFor, displayFor, holdingItems, liveInfo, loadEvents, parseRun, runDetail, runFilterQuery, runFilterSql, statementOf, titleOf, type HoldingItem, type RunFilter } from "../runs.ts";
-import { goalInRepo, goalOfChange, type GoalView } from "./programs.ts";
+import { DISPLAY_TYPES, displayFactsFor, displayFor, holdingItems, liveInfo, loadEvents, parseRun, runDetail, runFilterQuery, runFilterSql, statementOf, titleOf, type HoldingItem, type RunFilter, utcText } from "../runs.ts";
+import { requestedOutcomeHistory, requestedRehearsalStages, goalCheckouts, goalInRepo, goalOfChange, goalOutcomeFinish, closeRepairOf, proposeRepairOf, rehearsalStillMissed, type GoalView } from "./programs.ts";
 import { costPerVerified, labelVersions, outcomeClass } from "./stats.ts";
-import { hubQueues, queueEnds, type QueueEnd } from "./queue.ts";
+import { goalAssignmentProgress, hasLeaseEpoch, hasStartReceipts, hubQueues, localCheckoutMatches, localGoalCheckoutReady, localDependencyOption, requestedDependency, localItemPin, localObserverOption, localReceiverOption, localWriterOption, queueEnds, requestedReceiver, retainedOwnerGoal, writerHome, type QueueEnd } from "./queue.ts";
 import { canStart } from "./start.ts";
 import { folderSources } from "./workspace.ts";
 import { dirHeld, folderCount, heldFor, resultLines, shownOf, storyOf, whoOf, type PrOfWork, type ResultLines } from "../result_lines.ts";
-import { actionsOf, deliveryNeeds, deliveryRepos, heldDeployNeeds, hostAsk, jobRepos, mayDistrust, noQueue, wideRepos } from "./needs.ts";
+import { actionsOf, deliveriesRead, deliveryNeeds, deliveryRepos, heldDeployNeeds, hostAsk, jobRepos, mayDistrust, noQueue, wideRepos } from "./needs.ts";
 import { wideNeeds } from "./wide.ts";
 import { probeAllowed, type RouteCtx } from "./index.ts";
 import { proofMissing, proofSaid, toldBy, sigOf, type SigState, everyRow, INDEX_PAGE_MAX, indexFacets, PROOFS, queryIndex, refreshRuns, repoCounts, runsOfPieces, untitled, SORTS, STATES, syncWork, waitingRows, fromQueue, type IndexQuery, type IndexRow } from "../work_index.ts";
 import { actRefusal } from "./decisions.ts";
+import { workDeploymentHistory } from "./ship.ts";
+import { collectProgramOutcome, outcomeInbox } from "../../../../../loki-ts/src/ship/program_deploy.ts";
 import { damagedRuns } from "../../db/unreadable.ts";
 
 export const WORK_MAX_ATTEMPTS = 50, HIDDEN_EXAMPLES = 5;
@@ -106,7 +120,7 @@ export function eventsOf(db: Db, rows: Row[], where: ReturnType<typeof and>): Ma
 }
 
 /** Who a piece of work waits on, and why in one sentence. Null: nobody. */
-export interface Waiting { on: "answer" | "review" | "decide" | "start_again" | "next_step" | "check" | "paused" | "held" | "unknown" | "look"; why: string }
+export interface Waiting { on: "answer" | "review" | "decide" | "start_again" | "next_step" | "check" | "paused" | "held" | "unknown" | "look"; why: string; /** its process ended before the run did */ died?: true }
 /** A new app this Hub made: its folder's own name and the full path on the machine that runs the Hub (empty for anybody but the owner: no server path leaves the machine). */
 export interface AppRef { name: string; folder: string }
 /** Something stands out about a run: its record was edited after it was signed, the watch paused it, or Loki refused requests it made. */
@@ -124,7 +138,7 @@ const OK_VERDICT = /^(VERIFIED|ALREADY_SATISFIED)/, INTEGRITY_VERDICT = /^(TAMPE
  *  A later attempt replaces the work's newest attempt, and a person's acknowledgement (stored with who and when) holds for that attempt only.
  *  A person's mark "not trusted" comes before every advice to use the work: an edited record that has it no longer waits, an open pull request or items to approve wait with
  *  "do not merge it", and nothing it made is called delivered. A question with an answer that stands is being worked on; a finished new app of this Hub waits to be looked at. */
-export function waitingOf(a: { verdict: string; pr: string | null | undefined; hasPr: boolean; outcome: { command?: unknown; ended?: unknown; next?: unknown; label?: unknown; asks_host?: unknown } | null; paused?: string | null; app?: boolean; distrusted?: boolean; answered?: boolean; /** it was started from words, so the same words go on with its pull request, on the machine it ran on */ words?: boolean; checks?: PrChecks | null }): { bucket: "needs" | "running" | "delivered" | "history"; waiting: Waiting | null } {
+export function waitingOf(a: { verdict: string; pr: string | null | undefined; hasPr: boolean; outcome: { command?: unknown; ended?: unknown; next?: unknown; label?: unknown; asks_host?: unknown } | null; paused?: string | null; app?: boolean; distrusted?: boolean; /** what to say when its process ended before the run did */ died?: string | null; answered?: boolean; /** it was started from words, so the same words go on with its pull request, on the machine it ran on */ words?: boolean; checks?: PrChecks | null }): { bucket: "needs" | "running" | "delivered" | "history"; waiting: Waiting | null } {
   const v = a.verdict.toUpperCase(), who = whoOf(a);
   if (a.distrusted && INTEGRITY_VERDICT.test(v)) return { bucket: "history", waiting: null };
   if (INTEGRITY_VERDICT.test(v)) return { bucket: "needs", waiting: { on: "check", why: recordSay(v) } };
@@ -133,14 +147,15 @@ export function waitingOf(a: { verdict: string; pr: string | null | undefined; h
   if (v.startsWith("SPEC_CONFLICT")) return { bucket: "needs", waiting: { on: "answer", why: "Loki has one question for you." } };
   if (a.hasPr && a.pr === "merged") return { bucket: "delivered", waiting: null };
   if (a.hasPr && a.pr === "closed") return { bucket: "history", waiting: null };
-  if (a.distrusted && who === "you" && a.outcome?.command !== SIGN_IN_COMMAND) return { bucket: "needs", waiting: { on: "check", why: DISTRUSTED_SAY } };
+  if (a.distrusted && who === "you" && !isSignInStep(a.outcome)) return { bucket: "needs", waiting: { on: "check", why: DISTRUSTED_SAY } };
   if (who === "you" && a.hasPr) return { bucket: "needs", waiting: { on: "review", why: a.pr ? (a.checks && (a.checks.red.length || a.checks.running.length) ? checkSay(a.checks) : "Review and merge the pull request.") : "The Hub has not read its pull request from GitHub yet. Look at it there to see whether it still needs you." } };
   const asks = a.outcome?.asks_host as { name?: unknown; host?: unknown } | undefined;
   if (typeof asks?.host === "string") return { bucket: "needs", waiting: { on: "start_again", why: `${String(asks.name)} can go on with it once a person says yes to sending the code to ${asks.host}.` } };
-  if (a.outcome?.command === SIGN_IN_COMMAND) return { bucket: "needs", waiting: { on: "start_again", why: "Your AI provider did not take the sign-in. Sign in again or add credit, then start it again." } };
+  if (isSignInStep(a.outcome)) return { bucket: "needs", waiting: { on: "start_again", why: "Your AI provider did not take the sign-in. Sign in again or add credit, then start it again." } };
   if (who === "you") return { bucket: "needs", waiting: { on: "decide", why: "The run left items that need a decision." } };
   if (who === "loki" && a.words && a.hasPr && !String(a.outcome?.command ?? "").startsWith("loki start --resume")) return { bucket: "needs", waiting: a.distrusted ? { on: "check", why: DISTRUSTED_SAY } : { on: "start_again", why: `${WORDS_PR_NEXT}.` } };
   if (who === "loki") return { bucket: "needs", waiting: { on: "start_again", why: LOKIS_TURN } };
+  if (a.died && !a.distrusted) return { bucket: "needs", waiting: { on: "start_again", why: a.died, died: true } }; // nobody stopped it, so it does not leave quietly for the history
   if (STOPPED_VERDICT.test(v) || a.outcome?.ended === "stopped") return { bucket: "history", waiting: null };
   if (OK_VERDICT.test(v) && !a.hasPr && a.distrusted) return { bucket: "history", waiting: null };
   if (OK_VERDICT.test(v) && !a.hasPr && a.app) return { bucket: "needs", waiting: { on: "look", why: "Your app is built and its checks pass. Try it on the machine that runs this Hub, then mark it as seen." } };
@@ -151,15 +166,35 @@ export function waitingOf(a: { verdict: string; pr: string | null | undefined; h
 
 /** Said of work Loki can go on with. A run whose own next step says another run would not help is told by that step instead (listWork). */
 const LOKIS_TURN = "Loki's turn. Start it again; it works on what is left.";
-/** The command the engine names when the AI provider refused the sign-in (hold_labels.ts nextOfRun): only a person can take it. */
-export const SIGN_IN_COMMAND = "claude auth login";
 /** One thing a goal waits for. kind question: asked in words (a part's question carries its run); approval: lines Loki proposes to drop; hold: a stop that needs a person elsewhere. */
-export interface GoalWait { id: string; kind: "question" | "approval" | "hold" | "plan"; why: string; asked: string | null; run_id: string | null; lines: string[]; /** when it asked; null when only the run it belongs to can say, or nothing does */ since: string | null }
+export interface GoalWait { id: string; kind: "question" | "approval" | "hold" | "plan" | "outcome"; why: string; asked: string | null; run_id: string | null; lines: string[]; /** when it asked; null when only the run it belongs to can say, or nothing does */ since: string | null }
 const goalText = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim() : null);
 const goalSentence = (s: string): string => { const said = s.trim().replace(/[.\s]+$/, ""); return `${said.charAt(0).toUpperCase()}${said.slice(1)}${/[?!]$/.test(said) ? "" : "."}`; };
+/** The observer's file the collector last refused, by repository and goal, until a later one is recorded. */
+export const refusedReadings = new Map<string, string>();
+const refusedReadingWords = (g: GoalView): string => {
+  const refused = refusedReadings.get(`${g.repo}/${g.program_id}`);
+  return refused ? ` The observer's last file was refused: ${goalSentence(refused)}` : "";
+};
+/** An overdue reading says nothing about the time since the last one, so it never claims the target was not missed. */
+const readingDueSay = (g: GoalView, lastMissed: boolean): string =>
+  `A new outcome reading is due. ${lastMissed ? "The last one missed the target and no longer counts." : "The last one no longer counts."}${refusedReadingWords(g)}`;
 /** The one decision of what a goal waits for: each open question of its parts, each ask of its ledger nobody answered, and what holds it when nothing else does.
  *  The badge, the sentence and the cards of Needs you all count these, so they are one number. Never empty. */
 export function goalWaits(g: GoalView): GoalWait[] {
+  if (g.state === "finished") {
+    const outcome = goalOutcomeFinish({ state: g.state, outcome_required: g.outcome_required, ledger: g.ledger });
+    const where = outcome?.environment ?? g.outcome_breach?.environment;
+    const unread = g.outcome_breach?.unread && outcome?.state !== "missed";
+    return outcome?.state === "missed" || rehearsalStillMissed(outcome) || g.outcome_breach ? [{ id: `goal:${g.program_id}:outcome`, kind: "outcome",
+      why: unread ? `Whether a signed miss is still open in ${g.outcome_breach!.environment} could not be read. Review the goal's evidence.`
+        : `The build ended and the measured target was missed${where ? ` in ${where}` : ""}. ${g.outcome_breach?.proposed
+          ? "Loki proposed a repair: accept it in Proposals to start the work." : "Review the evidence and recovery guidance."}${refusedReadingWords(g)}`,
+      asked: null, run_id: null, lines: [], since: null }]
+      : outcome && "reading_due_at" in outcome && outcome.reading_due_at ? [{ id: `goal:${g.program_id}:reading`, kind: "outcome",
+        why: readingDueSay(g, outcome.state === "stale_missed"),
+        asked: null, run_id: null, lines: [], since: outcome.reading_due_at }] : [];
+  }
   const out: GoalWait[] = [], at = (id: unknown): string | null => g.asked_at?.[String(id)] ?? null;
   for (const q of (Array.isArray(g.questions) ? g.questions : []) as Record<string, unknown>[]) {
     const run_id = goalText(q.run_id), asked = goalText(q.question);
@@ -197,7 +232,7 @@ export function afterQueue(lines: ResultLines | null, q: QueueEnd | null): Resul
 
 /** The run's own lines once a person marked it as not trusted: written before that, they may still say to merge it. The turn of a run Loki starts again stays Loki's. Pure. */
 export const afterMark = (lines: ResultLines | null, distrusted: boolean): ResultLines | null =>
-  !lines || !distrusted || lines.who !== "you" || lines.command === SIGN_IN_COMMAND ? lines : { ...lines, next: DISTRUSTED_SAY.replace(/\.$/, ""), command: null, nothing: false };
+  !lines || !distrusted || lines.who !== "you" || isSignInStep(lines) ? lines : { ...lines, next: DISTRUSTED_SAY.replace(/\.$/, ""), command: null, nothing: false };
 
 /** What can work when nobody can start the run again from this Hub (gone: cannotStartAgain), with no final full stop. Pure. */
 export const goneNext = (gone: string): string =>
@@ -339,14 +374,37 @@ function cannotStartNow(ctx: RouteCtx, at: { source_id: string; run_id: string }
   if (runBaseOf(ctx.db, at.source_id, at.run_id)?.kind === "checkout" && !hubQueues(ctx, true)) return null;
   return runFolderOf(ctx.db, at.source_id, at.run_id) ? "This task ran in Loki's own copy of the repository, and this computer has no other folder of it. Start the task again from New work." : notLocalSentence("retry");
 }
-const issueKeyOf = (r: Row): string | null => (r.issueRef ? (canonicalIssueRef(r.issueRef, r.originRepo) ?? r.issueRef.toLowerCase()) : null);
+const workHash = (identity: unknown): string => createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+const originHostOf = (r: Row): string | null => r.originHost;
+const issueAlias = (ref: string): string => `issue:scope-${workHash(ref)}:`;
+function ackKeys(id: string, change: string, issue: string | null, repo: string | null): string[] {
+  const prior = issue && (canonicalIssueRef(issue, repo) ?? issue.toLowerCase());
+  return [id, `change:${change}`, ...(prior ? [`issue:${prior}`] : [])];
+}
+/** Persisted host plus exact tenant and origin scope. A legacy slug records no host. */
+const issueScope = (r: Row): { id: string; host: string | null; repositoryIssue: boolean } | null => {
+  const ref = r.issueRef?.trim(), origin = r.originRepo?.toLowerCase() ?? null, host = originHostOf(r);
+  if (!ref || r.conflict) return null;
+  const url = /^https?:\/\/([a-z0-9.-]+(?::\d+)?)\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d+)(?:[/?#].*)?$/i.exec(ref);
+  let urlHost: string | null = null;
+  if (url) {
+    try { urlHost = new URL(ref).host.toLowerCase().replace(/^www\.(?=github\.com$)/, ""); }
+    catch { return null; }
+  }
+  if (urlHost && host && urlHost !== host) return null;
+  const issue = url ? `${url[2]!.toLowerCase()}#${url[3]}` : canonicalIssueRef(ref, origin);
+  if (!issue) return null;
+  const namedRepo = /^([\w.-]+\/[\w.-]+)#\d+$/.exec(issue)?.[1];
+  if (origin && namedRepo && origin !== namedRepo) return null;
+  return { id: issueAlias(issue) + workHash([r.orgId, origin, host, urlHost && !host ? urlHost : null, host ? null : r.sourceId]),
+    host, repositoryIssue: !!namedRepo };
+};
 /** True when the change id of a run is the id of another run of the same source: the run is a retry of that one (routes/control.ts retry of a task given in words). */
 export type IsRun = (source: string, changeId: string) => boolean;
 /** One piece of work: every attempt at one issue (any spelling of its reference), else the first run of a task given in words with every retry of it, else every run of one
  *  change id, else the run alone. The key of a retry is the key of its first run, so starting it again moves the same piece on. */
 export const groupOf = (r: Row, isRun: IsRun): string => {
-  const i = issueKeyOf(r);
-  if (i) return `issue:${i}`;
+  if (r.issueRef) return issueScope(r)?.id ?? `run:${keyOf(r)}`;
   if (!r.changeId || r.changeId === r.runId) return `run:${keyOf(r)}`;
   return isRun(r.sourceId, r.changeId) ? `run:${r.sourceId}/${r.changeId}` : `change:${r.changeId}`;
 };
@@ -364,8 +422,10 @@ export function pointIsRun(db: Db): IsRun {
 const ADDRESS_TASK = /^(?:Address [^\n]{0,400}? on the branch|A check fails on the head commit of the branch|The branch) loki\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}?)(?=[.:]?(?:\s|$))/;
 export const addressBase = (task: unknown): string | null => (typeof task === "string" ? ADDRESS_TASK.exec(task)?.[1] ?? null : null);
 /** The piece of a branch whose first run this store does not hold. */
-export const addressPiece = (repo: string | null, base: string): string => `address:${(repo ?? "").toLowerCase()}/${base}`;
-const sameHome = (a: Row, b: Row): boolean => a.orgId === b.orgId && (a.originRepo ?? "").toLowerCase() === (b.originRepo ?? "").toLowerCase();
+export const addressPiece = (r: Row, base: string): string =>
+  `address:${workHash([r.orgId, r.originRepo?.toLowerCase() ?? null, originHostOf(r), originHostOf(r) ? null : r.sourceId, base])}`;
+const sameHome = (a: Row, b: Row): boolean => a.orgId === b.orgId && originHostOf(a) === originHostOf(b) &&
+  (!!originHostOf(a) || a.sourceId === b.sourceId) && (a.originRepo ?? "").toLowerCase() === (b.originRepo ?? "").toLowerCase();
 /** Every address start of one pull request is an attempt of the piece that owns it (the run of the branch), not a piece of its own; only within one organisation
  *  and repository. Without that run here, the starts of one branch are one piece among themselves. Returns the runs that are address starts. */
 function foldAddressStarts(db: Db, groups: Map<string, Row[]>, rows: Row[], isRun: IsRun): Set<string> {
@@ -379,9 +439,9 @@ function foldAddressStarts(db: Db, groups: Map<string, Row[]>, rows: Row[], isRu
   if (bases.size) for (const r of rows) byRun.set(r.runId, [...(byRun.get(r.runId) ?? []), r]);
   for (const [g, list] of bases.size ? [...groups] : []) {
     const first = list[0]!, base = list.map((r) => bases.get(keyOf(r))).find((b) => !!b);
-    if (g.startsWith("issue:") || !base) continue;
-    const owner = byRun.get(base)?.find((o) => !bases.has(keyOf(o)) && sameHome(o, first));
-    const into = owner ? groupOf(owner, isRun) : addressPiece(first.originRepo, base);
+    if (g.startsWith("issue:") || !base || list.some(r => !sameHome(r, first))) continue;
+    const owners = byRun.get(base)?.filter((o) => !bases.has(keyOf(o)) && sameHome(o, first)) ?? [];
+    const into = owners.length === 1 ? groupOf(owners[0]!, isRun) : addressPiece(first, base);
     if (into === g) continue;
     groups.set(into, [...(groups.get(into) ?? []), ...list].sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? "") || a.sourceId.localeCompare(b.sourceId) || a.runId.localeCompare(b.runId)));
     groups.delete(g);
@@ -391,6 +451,32 @@ function foldAddressStarts(db: Db, groups: Map<string, Row[]>, rows: Row[], isRu
 /** How good a word reads, for one rule: a start that only answered a pull request never lifts the label of the piece. */
 const readRank = (word: string): number => (/^(VERIFIED|ALREADY)/.test(word) ? 3 : word.startsWith("TESTED") ? 2 : /^(FAILED|TAMPERED)/.test(word) ? 0 : 1);
 const asCursor = (r: Row): string => Buffer.from(JSON.stringify([r.startedAt ?? "", r.sourceId, r.runId])).toString("base64url");
+// Opaque because a bounded scan can end on an unconfirmed candidate. The
+// seek anchor never discloses that row, and a different viewer cannot reuse it.
+const assignedCursorKey = randomBytes(32);
+const assignedCursorTTL = 15 * 60_000;
+type AssignedAnchor = [created: string, item: string];
+function assignedCursor(scope: Buffer, anchor: AssignedAnchor): string {
+  const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", assignedCursorKey, iv);
+  cipher.setAAD(scope);
+  const sealed = Buffer.concat([cipher.update(JSON.stringify([...anchor, Date.now() + assignedCursorTTL])), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString("base64url");
+}
+
+function assignedAnchor(scope: Buffer, cursor: string): AssignedAnchor | null {
+  if (!/^[A-Za-z0-9_-]{40,384}$/.test(cursor)) return null;
+  try {
+    const bytes = Buffer.from(cursor, "base64url");
+    if (bytes.toString("base64url") !== cursor) return null;
+    const cipher = createDecipheriv("aes-256-gcm", assignedCursorKey, bytes.subarray(0, 12));
+    cipher.setAAD(scope);
+    cipher.setAuthTag(bytes.subarray(12, 28));
+    const [created, item, expiry] = JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString("utf8"));
+    if (typeof created !== "string" || typeof item !== "string" || !Number.isSafeInteger(expiry) || expiry <= Date.now()) return null;
+    return [created, item];
+  } catch { return null; }
+}
+
 /** True when run a is after the cursor in the list's order (newest start first, then source and run id). */
 function afterCursor(r: Row, cursor: string): boolean {
   try {
@@ -430,9 +516,13 @@ export const checksHeld = (url: string | null | undefined, now = Date.now()): Pr
   return c && (c.red.length || c.running.length) && now - c.at < CHECKS_HELD_MS ? c : null;
 };
 /** The same, for a record of one organisation: a run that names a pull request of another organisation's repository learns nothing of its checks. */
-export const checksFor = (db: Db, org: string | null | undefined, url: string | null | undefined): PrChecks | null => {
+export const checksFor = (db: Db, org: string | null | undefined, url: string | null | undefined): PrChecks | null =>
+  checksHeld(url) ? checksReadFor(db, org, url) : null; // memory first: the lists ask this for every row
+/** The same gate and age limit, also for a read with nothing red or running; null only when there is no fresh read this organisation may see. */
+export const checksReadFor = (db: Db, org: string | null | undefined, url: string | null | undefined): PrChecks | null => {
   const repo = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\d+$/.exec(url ?? "")?.[1];
-  const held = checksHeld(url); // memory first: the lists ask this for every row
+  const c = url ? checkReads.get(url) : undefined;
+  const held = c && Date.now() - c.at < CHECKS_HELD_MS ? c : null;
   return held && repo && tenantOf(db, repo) === (org || ownerOrg(db)) ? held : null;
 };
 /** One sentence for a check that holds a merge; red wins over running. A check name is outside text: shown, cleaned and cut, never run. */
@@ -480,15 +570,22 @@ export function standReader(db: Db, now = Date.now()): (a: { id: string; latest:
   const marked = new Set(db.select({ s: runTrust.sourceId, r: runTrust.runId }).from(runTrust).where(eq(runTrust.state, "not_trusted")).all().map((x) => `${x.s}/${x.r}`));
   const homes = new Map(db.select({ s: localRepos.sourceId, p: localRepos.realpath }).from(localRepos).all().map((x) => [x.s, x.p])), appOf = appFolders();
   const viewer = currentActor(), showsPath = !viewer || viewer.kind === "owner";
+  const died = new Map((db.$client.query("select target t, detail d from actions where kind = 'run.stopped' order by id").all() as { t: string; d: string | null }[]).map((x) => [x.t, x.d]));
+  const told = new Set((db.$client.query("select target t from actions where kind = 'run.stop' and result = 'ok'").all() as { t: string }[]).map((x) => x.t));
+  // a person's Stop or pause that the process did not live to write down still stands
+  const asked = (r: Row): boolean => { const folder = runFolderOf(db, r.sourceId, r.runId), c = folder ? readRunControl(join(folder, ".loki", "runs", r.runId), {}) : null; return c === "pause" || c === "cancel"; };
+  // a part of a long goal is started again by its goal, and a run a standing stop covers was stopped by a person
+  const diedOf = (r: Row): string | null => r.verdict === "STOPPED" && died.has(`${r.sourceId}/${r.runId}`) && !told.has(`${r.sourceId}/${r.runId}`) && !asked(r) && !r.changeId?.startsWith("program-") && !stoppedFor(db.$client, { org: r.orgId ?? "", run: r.runId }) ? diedSay(died.get(`${r.sourceId}/${r.runId}`) ?? null) : null;
   return (a) => {
     const r = a.latest, made = appOf(homes.get(r.sourceId), r.originRepo), distrusted = marked.has(keyOf(r));
     const read = { app: made && !showsPath ? { ...made, folder: "" } : made, distrusted };
     if (!r.endedAt && a.paused) return { ...read, bucket: "needs", waiting: { on: "paused", why: a.paused }, later: null, queue: null, ack: null, answered: false, doing: "PAUSED" };
     const answered = !!r.endedAt && a.verdict.toUpperCase().startsWith("SPEC_CONFLICT") && answerStands(db, r.sourceId, r.runId, now);
-    const queue = queueEnd(r), w = withQueue(r.endedAt ? waitingOf({ verdict: a.verdict, pr: a.pr, hasPr: a.hasPr, outcome: a.outcome, app: !!made, distrusted, answered, words: !r.issueRef, checks: checksFor(db, r.orgId, a.prUrl) }) : null, queue, a.pr);
+    const queue = queueEnd(r), w = withQueue(r.endedAt ? waitingOf({ verdict: a.verdict, pr: a.pr, hasPr: a.hasPr, outcome: a.outcome, app: !!made, distrusted, answered, words: !r.issueRef, checks: checksFor(db, r.orgId, a.prUrl), died: diedOf(r) }) : null, queue, a.pr);
     const doing = doingOf({ ended: !!r.endedAt, answered: answered && w.bucket === "running", paused: false, queue: w.later ?? (w.waiting?.on === queue?.ending ? queue : null) });
-    const ack = w.waiting ? acks.get(a.id) ?? acks.get(`change:${r.changeId}`) : undefined; // a mark given while a retry was still a piece of its own is kept under its change id
-    if (ack && ack.runId === r.runId) return { ...read, bucket: "history", waiting: null, later: w.later, queue, ack: { by: ack.actor, at: ack.at }, answered, doing };
+    const ack = w.waiting ? ackKeys(a.id, changeOf(r), r.issueRef, r.originRepo)
+      .map(key => acks.get(key)).find(mark => mark?.sourceId === r.sourceId && mark.runId === r.runId) : undefined;
+    if (ack && ack.runId === r.runId && ack.sourceId === r.sourceId) return { ...read, bucket: "history", waiting: null, later: w.later, queue, ack: { by: ack.actor, at: ack.at }, answered, doing };
     return { ...read, ...w, queue, ack: null, answered, doing };
   };
 }
@@ -510,7 +607,7 @@ export function derive(db: Db, q: WorkQuery, rows: Row[], knownIsRun?: IsRun) {
   // runner, person and model keep a piece that has an attempt by them; the period keeps a piece whose newest attempt started in it.
   const by = runFilterSql({ ...q, since: undefined });
   const byKeys = by ? new Set(db.select({ sourceId: runs.sourceId, runId: runs.runId }).from(runs).where(by).all().map(keyOf)) : null;
-  for (const [g, list] of groups) if ((byKeys && !list.some((r) => byKeys.has(keyOf(r)))) || (q.since && (list[0]!.startedAt ?? "") < q.since)) groups.delete(g);
+  for (const [g, list] of groups) if ((byKeys && !list.some((r) => byKeys.has(keyOf(r)))) || (q.since && (list[0]!.startedAt ?? "") < utcText(q.since))) groups.delete(g);
   const latests = [...groups.values()].map((l) => l[0]!);
 
   // A single run with no issue, no pull request and a text task may be a Loki command typed as a task: its title and seal decide (hiddenRun).
@@ -572,7 +669,7 @@ export function listWork(db: Db, q: WorkQuery) {
   );
   // Every run in scope is read, so a count is a count of the store and never of a sample, and the newest attempt of a piece of work is the newest even when
   // a person, model or runner filter would not keep it. The filters choose pieces afterwards. The lookups below run once for all groups, in chunks.
-  const rows = q.only ? runsOfPieces(db, q.only) : db.select().from(runs).where(where).orderBy(desc(runs.startedAt), asc(runs.sourceId), asc(runs.runId)).all();
+  const rows = q.only ? runsOfPieces(db, q.only, where) : db.select().from(runs).where(where).orderBy(desc(runs.startedAt), asc(runs.sourceId), asc(runs.runId)).all();
   const { groups, by, items, titles, readTitles, prs, prOf, pausedBy, refusedBy, doing, verdictOf } = derive(db, q, rows, q.only ? pointIsRun(db) : undefined);
   const damaged = damagedRuns(db.$client), whole = items.filter((w) => !w.list.some((r) => damaged.has(keyOf(r)))); // a piece with an unreadable record is left out
   const hiddenItems = whole.filter((w) => w.hidden), shown = q.include_hidden ? whole : whole.filter((w) => !w.hidden);
@@ -642,14 +739,17 @@ export function listWork(db: Db, q: WorkQuery) {
   const work = page.map((w) => {
     const queue = w.queue && (w.waiting?.on === w.queue.ending || (w.queue.ending === "not_now" && w.bucket === "running")) ? w.queue : null;
     const latest = w.latest, shown = w.shown, lp = parseRun(latest), l = label(shown, w.doing), costs = w.list.map((r) => r.costUsd), prRun = prOf(w.list), pr = prRun?.prUrl ? prs.get(prRun.prUrl) : undefined;
+    const issueAttempt = w.list.find(r => r.issueRef);
+    const issue = issueAttempt ? issueScope(issueAttempt) : null;
     // a list row needs the run's words only to say why Loki's own turn would not help; delivery and the story are read where they are shown
     const story = (): ResultLines | null => (q.slim ? resultLines(db, shown.sourceId, shown.runId, pr?.state ?? null) : storyOf(db, { shown: { source: shown.sourceId, run: shown.runId }, later: shown === latest ? null : { source: latest.sourceId, run: latest.runId, at: latest.endedAt, verdict: verdictOf(latest) }, pr: prRun?.prUrl ? { url: prRun.prUrl, state: pr?.state ?? null, merged_at: pr?.merged_at ?? null } : null }));
     const lines = latest.endedAt && !w.doing && (!q.slim || w.waiting?.why === LOKIS_TURN) ? afterMark(afterQueue(story(), queue), w.trust === "not_trusted") : null;
     return {
       id: w.id, change_id: changeOf(latest), issue_ref: latest.issueRef, title: titleFor(w), origin_repo: w.list.map((r) => r.originRepo).find((o) => !!o) ?? null,
+      ...(issue?.repositoryIssue ? { issue_host: issue.host } : {}),
       label: l.label, reason: l.reason, lowered: parseRun(shown).lowered, holds: l.holds, bucket: w.bucket, waiting: w.waiting?.why === LOKIS_TURN && lines && !lines.can_rerun ? { on: w.waiting.on, why: goalSentence(lines.next) } : w.waiting, queue, ack: w.ack, odd: w.odd, app: w.app, trust: w.trust, lines, attempts: w.list.length,
       cost_usd_total: costs.every((c) => typeof c === "number") ? r6((costs as number[]).reduce((a, b) => a + b, 0)) : null,
-      pr: prRun?.prUrl ? { url: prRun.prUrl, state: pr?.state ?? null, draft: pr?.draft ?? parseRun(prRun).pr_draft, checked_at: pr?.checked_at ?? null } : null,
+      pr: prRun?.prUrl ? { url: prRun.prUrl, state: pr?.state ?? null, draft: pr?.draft ?? parseRun(prRun).pr_draft, checked_at: pr?.checked_at ?? null, merged_at: pr?.merged_at ?? null } : null,
       shown: { source_id: shown.sourceId, run_id: shown.runId },
       latest: {
         source_id: latest.sourceId, run_id: latest.runId, status: lp.status, current_stage: latest.endedAt ? null : liveInfo(stageEvs.get(keyOf(latest)) ?? []).current_stage,
@@ -741,10 +841,28 @@ const fileOfLine = (kind: string, raw: string): string | null => (kind !== "othe
 /** What this Hub can do from the page that asked: act (the run action routes are registered here and the caller is the owner on this machine), queue (the
  *  work queue routes are on) and, for one attempt, repo_local (this Hub can act on the run; null when no attempt was named). The UI's
  *  canDo reads these to draw a control that cannot succeed as disabled, with the reason. */
-export interface WorkCaps { act: boolean; queue: boolean; repo_local: boolean | null; /** this viewer may start work from this page */ start: boolean; /** when start is false: one line that says who can */ start_who: string | null }
+export interface WorkCaps { assigned_goals?: boolean; local_goal_consent?: boolean; act: boolean; queue: boolean; repo_local: boolean | null; /** this viewer may start work from this page */ start: boolean; /** when start is false: one line that says who can */ start_who: string | null }
 /** What the caller may read of their own organisation, undefined for the owner, who sees every one. The marks of /ack are written in it, so a company's
  *  reader makes none in another. */
 export const ownView = (): View | undefined => viewOf(currentActor()) ?? undefined;
+/** An older client named only the run id. A shared id cannot confirm which source the person reviewed. */
+export const uniqueAckRun = (db: Db, run: string): boolean =>
+  db.select({ source: runs.sourceId }).from(runs).where(eq(runs.runId, run)).limit(2).all().length === 1;
+
+function removeAck(db: Db, work: NonNullable<ReturnType<typeof pieceFor>>, by: string, at: string): boolean {
+  const { source_id, run_id } = work.latest;
+  const removed = db.delete(workAcks).where(and(inArray(workAcks.workId, ackKeys(work.id, work.change_id, work.issue_ref, work.origin_repo)),
+    eq(workAcks.sourceId, source_id), eq(workAcks.runId, run_id), eq(workAcks.actor, by), eq(workAcks.at, at))).returning().all();
+  if (!removed.length) return false;
+  audit(db, { kind: "work.unack", target: work.id, result: "ok", detail: JSON.stringify({ source_id, run_id }) });
+  refreshRuns(db, [{ s: source_id, r: run_id }]);
+  return true;
+}
+
+function canReadAckAttempt(db: Db, work: NonNullable<ReturnType<typeof pieceFor>>, view: View | undefined): boolean {
+  return !view || !!db.select({ id: runs.runId }).from(runs).where(and(eq(runs.sourceId, work.latest.source_id),
+    eq(runs.runId, work.latest.run_id), within(view, runs.orgId, runs.originRepo))).get();
+}
 /** True for the person whose machine this is: the owner, asking from this machine on the Hub's own router. Only they stop, resume, retry or decide a deploy from the page. */
 export const ownerHere = (ctx: RouteCtx, c: Parameters<RouteCtx["peerIsLoopback"]>[0]): boolean => {
   const a = currentActor();
@@ -758,17 +876,84 @@ export const mayStart = (ctx: RouteCtx, c: Parameters<RouteCtx["peerIsLoopback"]
 };
 /** A goal and its parts are one thing: the piece that holds a goal's part runs (they share the change id program-<id>) is the goal's row and card. */
 export const goalPieces = (goals: readonly Pick<GoalView, "program_id">[]): string[] => goals.map((g) => `change:program-${g.program_id}`);
+/** Repositories that two or more open goals change. Only what a goal's record names counts: its origin, and the other repositories it lists. A goal with no
+ *  known origin is counted as unread, never matched by folder name. Services inside a repository are not known. */
+export function goalOverlaps(goals: readonly GoalView[]) {
+  const by = new Map<string, { program_id: string; goal: string }[]>();
+  let unread = 0, open = 0;
+  for (const g of goals) {
+    if (g.bucket !== "needs" && g.bucket !== "running") continue;
+    open++;
+    const more = Array.isArray(g.changes_repos) ? g.changes_repos.filter((r): r is string => typeof r === "string") : [];
+    if (!g.origin) unread++;
+    for (const repo of new Set([...(g.origin ? [g.origin] : []), ...more].map((r) => r.toLowerCase()))) {
+      const list = by.get(repo) ?? [];
+      if (!list.some((x) => x.program_id === g.program_id)) by.set(repo, [...list, { program_id: g.program_id, goal: g.goal }]);
+    }
+  }
+  return { shared: [...by].filter(([, list]) => list.length > 1).sort(([a], [b]) => a.localeCompare(b)).map(([repo, list]) => ({ repo, goals: list })), unread: open > 1 ? unread : 0 }; // one open goal has nothing to be compared with
+}
 /** The goals GET /v1/programs read in the folders of this machine, for the person whose machine it is; a scoped token sees only runs. */
 export const goalsSeenBy = (ctx: RouteCtx, c: Parameters<RouteCtx["peerIsLoopback"]>[0]): readonly GoalView[] => (ownerHere(ctx, c) ? ctx.goals?.rows ?? [] : []);
+
+/** Corroborate a finished local assignment on the exact run and checkout. */
+function workGoalAssignment(ctx: RouteCtx, attempt: { source_id: string; run_id: string }) {
+  const { sqlite, db } = ctx;
+  if (!sqlite || currentActor()?.kind !== "owner") return;
+  try {
+    return sqlite.transaction(() => {
+      const matching = db.select().from(runs).where(eq(runs.runId, attempt.run_id)).limit(2).all();
+      const [run] = matching;
+      if (matching.length !== 1 || !run || run.sourceId !== attempt.source_id || run.tampered || run.conflict ||
+          !run.orgId || !run.originRepo || !run.traceId || !run.startedBy) return;
+      const item = /^queue:(q-[a-f0-9-]{36})$/.exec(run.startedBy)?.[1];
+      const program = goalOfChange(run.changeId);
+      if (!item || !program || (run.goalId && run.goalId !== program)) return;
+      const claims = sqlite.query("select detail from actions where org_id=? and target=? and kind='goal.worker_claim' and result='bound' limit 2")
+        .all(run.orgId, item) as { detail: string }[];
+      if (claims.length !== 1) return;
+      const own = parseOnce(claims[0]!.detail, "local goal claim") as { invocation?: unknown; scope?: unknown };
+      if (own.scope !== "local_goal_worker" || typeof own.invocation !== "string") return;
+      const retained = retainedOwnerGoal(sqlite, own.invocation);
+      const a = retained?.goal_assignment, request = retained?.goal_request;
+      if (!a || !request?.assignment || a.org !== run.orgId || a.repo !== run.originRepo ||
+          a.item !== item || a.trace_id !== run.traceId || program !== a.goal_sha256.slice(0, 16)) return;
+      const progress = goalAssignmentProgress(sqlite, item);
+      if (!progress || !["committed", "settled"].includes(progress.phase) || progress.worker_claim_sha256 !== a.worker_claim_sha256) return;
+      const folders = goalCheckouts(db, ctx.repoDir), dir = realpathSync(ctx.repoDir);
+      const folder = folders.find(f => f.dir === dir);
+      if (!folder || folders.filter(f => f.name === folder.name).length !== 1 ||
+          !localCheckoutMatches(sqlite, a, dir, request.checkout_sha256)) return;
+      const record = readJson(join(dir, ".loki", "milestones", program + ".json")) as unknown as ProgramRecord | null;
+      if (!record || typeof record.goal !== "string" || record.spec_sha256 !== a.goal_sha256 || programKey(record.goal) !== a.goal_sha256 ||
+          !isDeepStrictEqual(hubGoalRequest(record.hub_request, dir, record.goal), request) ||
+          record.waves.flatMap(wave => Object.values(wave.parts)).filter(part => part.run_id === attempt.run_id).length !== 1) return;
+      const approval = hubApproval(record, a.expectation_sha256);
+      if (!approval || approval.approved_revision !== progress.plan_revision || approval.hub_plan_sha256 !== progress.hub_plan_sha256) return;
+      return { program_id: program, checkout: folder.name, repo: a.repo, item_id: item,
+        assignment_sha256: request.assignment.assignment_sha256, change_id: run.changeId,
+        source_id: attempt.source_id, run_id: attempt.run_id };
+    })();
+  } catch { return undefined; }
+}
 /** One piece of work as the list shows it, by its id, its change id or the id of any of its attempts, found through the work index so no request reads every run. The reader's scope applies. */
 export function pieceFor(db: Db, id: string, view: View | undefined): ReturnType<typeof listWork>["work"][number] | undefined {
   syncWork(db);
-  const byRun = (where: SQL | undefined) => db.select({ w: workRuns.workId }).from(workRuns).innerJoin(runs, and(eq(runs.sourceId, workRuns.sourceId), eq(runs.runId, workRuns.runId))).where(where).limit(1).get();
-  const found = [
-    db.select().from(workIndex).where(eq(workIndex.id, id)).get(), db.select().from(workIndex).where(eq(workIndex.changeId, id)).get(),
-    ...[byRun(eq(runs.changeId, id))?.w, db.select({ w: workRuns.workId }).from(workRuns).where(eq(workRuns.runId, id)).get()?.w].map((w) => (w ? db.select().from(workIndex).where(eq(workIndex.id, w)).get() : undefined)),
-  ].find((r) => !!r && (!view || covers(view, r.orgId, r.originRepo)));
-  return found ? listWork(db, { include_hidden: true, only: [found.id] }).work[0] : undefined;
+  const scope = view ? within(view, workIndex.orgId, workIndex.originRepo) : undefined;
+  const direct = db.select({ id: workIndex.id }).from(workIndex).where(and(scope, eq(workIndex.id, id))).get();
+  const exactRun = /^run:([^/]+)\/([^/]+)$/.exec(id);
+  const byAttempt = (where: SQL | undefined) => db.selectDistinct({ id: workRuns.workId }).from(workRuns)
+    .innerJoin(runs, and(eq(runs.sourceId, workRuns.sourceId), eq(runs.runId, workRuns.runId)))
+    .innerJoin(workIndex, eq(workIndex.id, workRuns.workId))
+    .where(and(scope, view ? within(view, runs.orgId, runs.originRepo) : undefined, where)).limit(2).all();
+  const alias = id.startsWith("issue:") ? issueAlias(id.slice("issue:".length)) : null;
+  const candidates = exactRun ? byAttempt(and(eq(runs.sourceId, exactRun[1]!), eq(runs.runId, exactRun[2]!)))
+    : direct ? [direct]
+    : alias ? db.select({ id: workIndex.id }).from(workIndex).where(and(scope, like(workIndex.id, alias + "%"))).limit(2).all()
+    : byAttempt(sql`${runs.changeId} = ${id} or ${runs.runId} = ${id}`);
+  if (candidates.length !== 1) return undefined;
+  const piece = candidates[0]!.id;
+  return listWork(db, { include_hidden: true, only: [piece], view }).work.find(w => w.id === piece);
 }
 /** The story of one attempt read by itself: its own pull request, else the merged one of its work. */
 function ownStory(db: Db, source: string, run: string, piece: { url: string; state: string | null } | null): ResultLines | null {
@@ -790,20 +975,102 @@ const indexed = (r: IndexRow, sig: SigState, missing: string | null | undefined)
   risk: r.risk, harm: r.harm, due_at: r.dueAt, goal_id: r.goalId, hidden: r.hidden === 1,
 });
 
+/** Once a minute, take the signed window the configured observer left for any goal on this machine, so no person has to submit each one.
+ * It reads the observer's file and writes only Loki's own signed record; a report the engine refuses is said once in the server log. */
+function mountOutcomeCollection(ctx: RouteCtx): void {
+  if (ctx.far || !ctx.loopback) return; // the files are on this machine, and one app of the process runs the timers
+  const taken = new Set<string>(), said = new Set<string>();
+  let busy = false;
+  const pass = async (): Promise<void> => {
+    for (const { dir, name: repo } of goalCheckouts(ctx.db, ctx.repoDir)) {
+      let names: string[];
+      try { names = readdirSync(join(dir, ".loki", "milestones")); } catch { continue; }
+      for (const name of names) {
+        const program = /^([a-f0-9]{16})\.json$/.exec(name)?.[1];
+        if (!program) continue;
+        const got = await collectProgramOutcome(dir, program, childEnv(), (digest) => taken.has(`${dir}/${program}/${digest}`));
+        if (ctx.sqlite) closeRepairOf(ctx.sqlite, ctx.db, dir, program);
+        // Nothing to take and no file there: the reason said of the last file is over, whoever recorded the reading since.
+        if (!got && !existsSync(outcomeInbox(dir, program, childEnv()).path)) refusedReadings.delete(`${repo}/${program}`);
+        if (!got) continue;
+        if (got.state === "admitted") {
+          taken.add(`${dir}/${program}/${got.digest}`); refusedReadings.delete(`${repo}/${program}`);
+          if (ctx.sqlite) proposeRepairOf(ctx.sqlite, ctx.db, dir, program);
+        }
+        else refusedReadings.set(`${repo}/${program}`, got.say);
+        const line = `loki-control: outcome of goal ${program}: ${got.say} (repository ${repo})`;
+        if (!said.has(line)) { said.add(line); process.stdout.write(`${new Date().toISOString()} ${line}\n`); }
+      }
+    }
+  };
+  const timer = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    void pass().catch((e: unknown) => { process.stderr.write(`loki-control: collecting outcomes failed: ${e instanceof Error ? e.message : String(e)}\n`); }).finally(() => { busy = false; });
+  }, 60_000);
+  timer.unref();
+  ctx.onClose?.(() => clearInterval(timer));
+}
+
 export function mount(ctx: RouteCtx): void {
+  mountOutcomeCollection(ctx);
   const { app, db } = ctx;
   // This Hub can act on a run: its folder, the base its worktree was cut from, or a queue a runner of its repository takes from.
   const canReach = (at: { source_id: string; run_id: string }): boolean => runFolderOf(db, at.source_id, at.run_id) !== null || runBaseOf(db, at.source_id, at.run_id) !== null
     || (hubQueues(ctx, false) && !!db.select({ o: runs.originRepo }).from(runs).where(and(eq(runs.sourceId, at.source_id), eq(runs.runId, at.run_id))).get()?.o);
+  const goalOperator = () => {
+    const user = currentActor();
+    return process.env.LOKI_HUB_GOALS === "1" && ctx.act !== ctx.app && ctx.tenancy && ctx.queue &&
+      ctx.sqlite && hasStartReceipts(ctx.sqlite) && hasLeaseEpoch(ctx.sqlite) && user?.kind === "user" &&
+      user.userId && user.userId !== "owner" && user.scopes.includes("work:start") && user.repos?.length ? user : null;
+  };
+  // Only the currently assigned destinations. Never send a folder, token or another member's projects.
+  app.get("/v1/goal-options", c => {
+    const user = goalOperator();
+    if (!user?.userId || !ctx.sqlite || !mayStart(ctx,c) || startRight(db,user.orgId,user.userId,[]) !== "ok")
+      return c.json({ error: "Scoped goal intake is unavailable." }, 403);
+    const grant = ctx.sqlite.query("select actor from actions where org_id=? and target=? and kind='member.scope' and result='ok' order by id desc limit 1")
+      .get(user.orgId, user.userId) as { actor: string } | null;
+    const scope = new Set(grant && grant.actor !== user.label && grant.actor !== AUTHORITY_ACTOR ? heldTo(db,user.orgId,user.userId)?.repos : []);
+    const destinations = ctx.sqlite.query("select project_id as project,repo from project_repos where org_id=? order by repo,project_id")
+      .all(user.orgId) as { project:string; repo:string }[];
+    let checkout: string | undefined;
+    try {
+      const repo = approvedSlugOnHost(readOriginUrl(ctx.repoDir));
+      if (repo && localGoalCheckoutReady(ctx.repoDir, repo)) checkout = repo;
+    } catch { /* The owner can restore the checkout before an operator submits. */ }
+    const home = checkout && writerHome(ctx.repoDir);
+    return c.json({ operator: user.userId, providers: [...VALID_PROVIDERS],
+      destinations: destinations.filter(({repo}) => scope.has(repo) && user.repos?.includes(repo)).map(destination => {
+        // A receiver is never a standalone destination, including while
+        // its principal checkout is unavailable.
+        const dependency = localDependencyOption(ctx.sqlite!, user.orgId, destination.project, destination.repo, user.userId!);
+        if (dependency === null) return null;
+        const receiver = localReceiverOption(ctx.sqlite!, ctx.repoDir, user.orgId, destination.project, destination.repo, user.userId!);
+        if (receiver === null) return null;
+        if (destination.repo !== checkout) return { ...destination, checkout_ready: false };
+        if (receiver) return { ...destination, receiver };
+        const single = { ...destination, checkout_ready: true, ...localObserverOption(user.orgId, destination.project, destination.repo) };
+        if (dependency) return single.observer ? { ...single, dependency } : null;
+        if (destination.repo !== home) return single;
+        const workspace = localWriterOption(ctx.sqlite!, ctx.repoDir, user.orgId, destination.project, destination.repo, user.userId!);
+        return workspace ? { ...single, workspace } : single;
+      }).filter(destination => destination !== null) }, 200, { "cache-control": "no-store" });
+  });
   const capsOf = (c: Parameters<RouteCtx["peerIsLoopback"]>[0], at: { source_id: string; run_id: string } | null): WorkCaps => {
     const act = ownerHere(ctx, c), start = mayStart(ctx, c);
     const start_who = start ? null : ctx.act === ctx.app ? "Only the owner of this Hub, on the machine that runs it, can start here." : "Only the owner of this Hub, on the machine that runs it, or a person who was given leave to start work can start it.";
-    return { act, queue: !!ctx.queue, repo_local: at ? canReach(at) : null, start, start_who };
+    return { act, ...(start && goalOperator() ? { assigned_goals: true } : {}), local_goal_consent: act && start && currentActor()?.kind === "owner" && hasStartReceipts(ctx.sqlite), queue: !!ctx.queue, repo_local: at ? canReach(at) : null, start, start_who };
   };
   // Reading the list is what keeps its pull requests true, on a shared Hub too: no page has to ask for that on the machine that runs Loki.
   const readPrs = (c: Parameters<RouteCtx["peerIsLoopback"]>[0]): boolean => probeAllowed(ctx, c) && !!ctx.prs?.read().checking;
   const SORT_DIRS = ["asc", "desc"];
   /** The list the new pages draw: from the work index, by state, sort and direction, in pages by cursor, with counts by state that add up to the whole. */
+  /** Both work lists say which open goals change one repository, on their first page and for the whole Hub only. */
+  const overlapsOf = (c: Context, view: unknown, cursor: string | undefined) => {
+    const o = view || cursor ? null : goalOverlaps(goalsSeenBy(ctx, c));
+    return o && (o.shared.length || o.unread) ? { goal_overlaps: o } : {};
+  };
   const listIndexed = (c: Context, q: Record<string, string>) => {
     if (q.state !== undefined && q.state !== "all" && !(STATES as readonly string[]).includes(q.state)) return c.json({ error: `state must be all or one of ${STATES.join(", ")}` }, 400);
     if (q.sort !== undefined && !(SORTS as readonly string[]).includes(q.sort)) return c.json({ error: `sort must be one of ${SORTS.join(", ")}` }, 400);
@@ -825,12 +1092,13 @@ export function mount(ctx: RouteCtx): void {
     if (q.format === "csv") return c.text(workCsv(everyRow(db, ask), (r) => { const at = toldBy(db, r); return sigOf(db, at.source_id, at.run_id); }, (r) => proofMissing(db, r, toldBy(db, r))), 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="work.csv"' });
     const a = queryIndex(db, { ...ask, limit: q.limit ? Number(q.limit) : undefined, cursor: q.cursor || undefined });
     const full = q.full === "1";
-    const page = new Map(listWork(db, { include_hidden: true, only: a.rows.map((r) => r.id), limit: Math.max(a.rows.length, 1), slim: !full }).work.map((w) => [w.id, w]));
+    const page = new Map(listWork(db, { include_hidden: true, only: a.rows.map((r) => r.id), view: asked.view,
+      limit: Math.max(a.rows.length, 1), slim: !full }).work.map((w) => [w.id, w]));
     const work = a.rows.flatMap((r) => { const w = page.get(r.id); return w ? [{ ...(full ? w : listRow(w)), title: r.title, ...indexed(r, sigOf(db, w.shown.source_id, w.shown.run_id), proofMissing(db, r, w.shown)) }] : []; });
     const first = !q.cursor, checking = first && readPrs(c);
-    return c.json({ checking, states: a.states, total: a.total, next_cursor: a.next_cursor, hidden: { count: a.hidden }, work, ...(first ? { facets: indexFacets(db, asked.view) } : {}), caps: capsOf(c, null) });
+    return c.json({ checking, states: a.states, total: a.total, next_cursor: a.next_cursor, hidden: { count: a.hidden }, work, ...(first ? { facets: indexFacets(db, asked.view) } : {}), ...overlapsOf(c, asked.view, q.cursor), caps: capsOf(c, null) });
   };
-  app.get("/v1/work", (c) => {
+  app.get("/v1/work", async (c) => {
     const q = c.req.query();
     // a person asking for a repository outside what they may see is told what they are told for one that does not exist: a list of zeros would read as their own, empty
     const who = currentActor();
@@ -847,6 +1115,7 @@ export function mount(ctx: RouteCtx): void {
     const view = asked.view, checking = !q.cursor && readPrs(c);
     const held = view || !ownerHere(ctx, c) ? [] : heldDeployNeeds(ctx).map((n) => n.repo ?? "");
     // a list asked for by organisation or company holds work only, as the company page counts it
+    if (!c.req.query("org") && !c.req.query("company")) await deliveriesRead(ctx);
     const jobs = c.req.query("org") || c.req.query("company") ? [] : [...jobRepos(ctx.jobs?.needs(c) ?? []), ...wideRepos(wideNeeds(ctx, currentActor())), ...deliveryRepos(deliveryNeeds(ctx))];
     const goals = view ? [] : goalsSeenBy(ctx, c), parts = new Set(goalPieces(goals));
     syncWork(db);
@@ -854,7 +1123,7 @@ export function mount(ctx: RouteCtx): void {
     const harmParts = parts.size ? waitingRows(db, { view, repo: q.repo || undefined }).filter((x) => x.harm && parts.has(x.id)).length : 0;
     const full = q.full === "1";
     const listed = listWork(db, { slim: !full, heldDeploys: held, jobs, goals, harmParts, label: q.label, bucket: q.bucket, repo: q.repo || undefined, q: q.q, include_hidden: q.include_hidden === "1", view, limit: q.limit ? Number(q.limit) : undefined, cursor: q.cursor || undefined, ...runFilterQuery(q) });
-    return c.json({ checking, ...listed, work: listed.work.map((w) => { const said = saidOf(ctx, w); return full ? said : listRow(said); }), ...(q.cursor ? {} : { facets: workFacets(db, view) }), caps: capsOf(c, null) });
+    return c.json({ checking, ...listed, work: listed.work.map((w) => { const said = saidOf(ctx, w); return full ? said : listRow(said); }), ...(q.cursor ? {} : { facets: workFacets(db, view) }), ...overlapsOf(c, view, q.cursor), caps: capsOf(c, null) });
   });
   // The pieces of work counted per repository, for the list of repositories: the same scope and the same folding as the list, with no row read. Before /v1/work/:id.
   app.get("/v1/work/counts", (c) => {
@@ -866,38 +1135,116 @@ export function mount(ctx: RouteCtx): void {
   });
   // A person says "I have seen this" about a piece of work that waits on them. The server keeps who and when, so every browser agrees; the mark holds for the
   // attempt it was given on (the body names it, so a person never marks an attempt they have not seen), and a later attempt puts the work back in front of people. Only work that is waiting can be marked.
-  const ackable = (c: Parameters<RouteCtx["peerIsLoopback"]>[0]) => (c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json") && probeAllowed(ctx, c);
+  const ackable = (c: Parameters<RouteCtx["peerIsLoopback"]>[0]) => (c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json") && sameOrigin(c) && probeAllowed(ctx, c);
   app.post("/v1/work/:id/ack", async (c) => {
     if (!ackable(c)) return c.json({ error: "acknowledging needs a JSON request from this machine or with the Hub's token", code: "ack_refused" }, 403);
     const id = c.req.param("id");
     if (!id || id.length > 300) return c.json({ error: "work id must be 1 to 300 characters", code: "bad_work_id" }, 400);
-    const seen = ((await c.req.json().catch(() => null)) as { run_id?: unknown } | null)?.run_id;
-    if (typeof seen !== "string" || !seen || seen.length > 300) return c.json({ error: "run_id is the attempt the person was looking at", code: "bad_run_id" }, 400);
+    const body = (await c.req.json().catch(() => null)) as { run_id?: unknown; attempt?: { source_id?: unknown; run_id?: unknown } | null; undo?: { by?: unknown; at?: unknown } | null } | null;
+    const exact = body?.attempt !== undefined, seen = exact ? body?.attempt?.run_id : body?.run_id, source = body?.attempt?.source_id;
+    if (typeof seen !== "string" || !seen || seen.length > 300 || (exact && (typeof source !== "string" || !source || source.length > 300 || body?.run_id !== undefined)))
+      return c.json({ error: "Name the source and attempt you reviewed.", code: "bad_run_id" }, 400);
+    const undo = body?.undo, undoBy = undo?.by, undoAt = undo?.at;
+    if (undo !== undefined && (!exact || typeof undoBy !== "string" || !undoBy || typeof undoAt !== "string" || !undoAt))
+      return c.json({ error: "Name the mark you want to put back.", code: "bad_mark" }, 400);
     const no = actRefusal(db, "see", id);
     if (no) return c.json(no.body, no.status);
-    const w = pieceFor(db, id, ownView());
-    if (!w) return c.json({ error: "No work with this id on this Hub.", code: "work_not_found" }, 404);
-    if (w.latest.run_id !== seen) return c.json({ error: "A newer attempt has arrived. Open it.", code: "newer_attempt", run_id: w.latest.run_id }, 409);
+    const view = ownView(), w = pieceFor(db, id, view);
+    // an exact write names the piece itself (its id, or its issue), never one of its runs or changes
+    if (!w || !canReadAckAttempt(db, w, view) || (exact && w.id !== id && !id.startsWith("issue:")))
+      return c.json({ error: "No work with this id on this Hub.", code: "work_not_found" }, 404);
+    if (w.latest.run_id !== seen || (exact && w.latest.source_id !== source)) return c.json({ error: "The current attempt changed. Review it first.", code: "newer_attempt", run_id: w.latest.run_id }, 409);
+    if (!exact && !uniqueAckRun(db, seen)) return c.json({ error: "This attempt id has more than one source. Refresh the Hub before marking it.", code: "ambiguous_attempt" }, 409);
+    if (typeof undoBy === "string" && typeof undoAt === "string") {
+      if (w.ack?.by !== undoBy || w.ack.at !== undoAt || !removeAck(db, w, undoBy, undoAt))
+        return c.json({ error: "The saved mark changed. Refresh the work before putting it back.", code: "ack_changed" }, 409);
+      return c.json({ ok: true, work_id: w.id, source_id: w.latest.source_id, run_id: seen });
+    }
     if (w.bucket !== "needs") return c.json({ error: "Nothing is waiting on a person for this work.", code: "not_waiting" }, 409);
-    const row = { workId: w.id, runId: w.latest.run_id, actor: actorLabel(), at: new Date().toISOString() };
+    const row = { workId: w.id, sourceId: w.latest.source_id, runId: w.latest.run_id, actor: actorLabel(), at: new Date().toISOString() };
     db.insert(workAcks).values(row).onConflictDoUpdate({ target: workAcks.workId, set: row }).run();
-    audit(db, { kind: "work.ack", target: w.id, result: "ok", detail: row.runId });
+    audit(db, { kind: "work.ack", target: w.issue_ref ? `issue:${w.issue_ref}` : w.id, result: "ok", detail: JSON.stringify({ source_id: row.sourceId, run_id: row.runId }) });
     refreshRuns(db, [{ s: w.latest.source_id, r: w.latest.run_id }]);
-    return c.json({ ok: true, work_id: w.id, run_id: row.runId, by: row.actor, at: row.at });
+    return c.json({ ok: true, work_id: w.id, source_id: row.sourceId, run_id: row.runId, by: row.actor, at: row.at });
   });
+  // Old browsers issued a bare DELETE. With retries, their screen cannot identify the mark.
   app.delete("/v1/work/:id/ack", (c) => {
     if (!probeAllowed(ctx, c)) return c.json({ error: "this needs the Hub's token or a request from this machine", code: "ack_refused" }, 403);
     const no = actRefusal(db, "see", c.req.param("id"));
     if (no) return c.json(no.body, no.status);
-    const w = pieceFor(db, c.req.param("id"), ownView());
-    if (!w) return c.json({ error: "No work with this id on this Hub.", code: "work_not_found" }, 404);
-    db.delete(workAcks).where(inArray(workAcks.workId, [w.id, `change:${w.change_id}`])).run();
-    audit(db, { kind: "work.unack", target: w.id, result: "ok" });
-    refreshRuns(db, [{ s: w.latest.source_id, r: w.latest.run_id }]);
+    const view = ownView(), w = pieceFor(db, c.req.param("id"), view);
+    if (!w || !canReadAckAttempt(db, w, view)) return c.json({ error: "No work with this id on this Hub.", code: "work_not_found" }, 404);
+    if (w.attempts !== 1 || !uniqueAckRun(db, w.latest.run_id))
+      return c.json({ error: "Refresh the Hub to put back a mark on an exact attempt.", code: "ambiguous_attempt" }, 409);
+    if (w.ack) removeAck(db, w, w.ack.by, w.ack.at);
     return c.json({ ok: true, work_id: w.id });
   });
   // One piece of work by its change id (any attempt's, so the page still opens after a retry that took a new id) or its item id, with every
   // attempt, newest first, and what this Hub can do for it (caps). The same rows and rules as GET /v1/work; a scoped token sees only its repositories.
+  app.get("/v1/work/assigned-requests", (c) => {
+    const actor = currentActor(), sqlite = ctx.sqlite;
+    const headers = { "Cache-Control": "private, no-store" };
+    const missing = () => c.json({ error: "The original goal request could not be confirmed.", code: "goal_request_unavailable" }, 404, headers);
+    if (!sqlite || actor?.kind !== "user" || !actor.userId || isAgentActor(actor) ||
+        !actor.scopes.includes("runs:read") || !actor.scopes.includes("work:start") || actor.repos === null) return missing();
+    const query = c.req.queries(), item = c.req.query("item"), request = c.req.query("request"), cursor = c.req.query("cursor");
+    if (Object.entries(query).some(([key, values]) => !["item", "request", "cursor"].includes(key) || values.length !== 1) ||
+        ((item === undefined) !== (request === undefined)) || (item !== undefined && cursor !== undefined) ||
+        (item !== undefined && (!/^q-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(item) ||
+          !/^req-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(request!)))) return missing();
+    try {
+      return sqlite.transaction(() => {
+        const limit = 25, budget = 100;
+        const repos = JSON.stringify([...new Set(actor.repos!)].sort());
+        const scope = Buffer.from(JSON.stringify(["loki.assigned-requests/1", actor.orgId, actor.userId, repos]));
+        const anchor = cursor === undefined ? null : assignedAnchor(scope, cursor);
+        if (cursor !== undefined && !anchor) return missing();
+        const rows = sqlite.query(`select * from queue_items where org_id=? and kind='goal' and
+          json_extract(case when json_valid(request) then request end, '$.by')=?
+          and repo in (select value from json_each(?))
+          ${item !== undefined ? "and id=?" : anchor ? "and (created_at<? or (created_at=? and id>?))" : ""}
+          order by created_at desc, id asc limit ?`)
+          .all(actor.orgId, actor.userId, repos, ...(item !== undefined ? [item] : anchor ? [anchor[0], anchor[0], anchor[1]] : []),
+            item === undefined ? budget + 1 : 2) as Parameters<typeof localItemPin>[1][];
+        const mapRow = (row: (typeof rows)[number]) => {
+          if (!row.repo || !actor.repos!.includes(row.repo)) return [];
+          try {
+            const pin = localItemPin(sqlite, row);
+            if (!pin || pin.requester !== actor.userId || pin.org !== actor.orgId || pin.repo !== row.repo ||
+                (request !== undefined && request !== "req-" + pin.invocation)) return [];
+            const { metric, baseline, direction, target, window_seconds } = pin.agreement;
+            const host = item === undefined ? null : ghHost();
+            const progress = goalAssignmentProgress(sqlite, row.id);
+            const dependency = requestedDependency(sqlite, ctx.repoDir, row, pin, progress);
+            const receiver = item !== undefined && pin.receiver ? requestedReceiver(sqlite, ctx.repoDir, row, pin, progress) : undefined;
+            const phase = receiver === null ? "reconcile" : progress?.phase ?? (row.state === "queued" && !row.held_cause ? "queued"
+              : row.state === "cancelled" && row.lease_epoch === 0 ? "cancelled" : "reconcile");
+            return [{ item_id: row.id, request_ref: "req-" + pin.invocation, repo: row.repo, project: pin.project,
+              ...(host ? { repo_key: `${host}/${pin.repo}` } : {}),
+              ...(receiver !== undefined ? { receiver } : {}),
+              ...(dependency ? { dependency } : {}),
+              title: pin.goal.slice(0, 180), created_at: row.created_at, updated_at: progress?.updated_at ?? row.updated_at, phase,
+              agreement: { metric, baseline, direction, target, window_seconds }, agreement_sha256: outcomeId(pin.agreement),
+              observer_configured: !!pin.agreement.observer,
+              ...(!pin.receiver || receiver ? requestedOutcomeHistory(sqlite, row.id, pin, progress, receiver ?? undefined) : undefined),
+              ...(item !== undefined ? { rehearsal_delivery: requestedRehearsalStages(sqlite, row.id, pin, progress, receiver ?? undefined) } : {}) }];
+          } catch { return []; }
+        };
+        const requests: ReturnType<typeof mapRow> = [];
+        let scanned = 0;
+        for (const row of rows.slice(0, budget)) {
+          scanned += 1;
+          requests.push(...mapRow(row));
+          if (requests.length === limit) break;
+        }
+        if (item !== undefined && requests.length !== 1) return missing();
+        const last = rows[scanned - 1];
+        const next_cursor = item === undefined && last && scanned < rows.length
+          ? assignedCursor(scope, [last.created_at, last.id]) : null;
+        return c.json({ requests, limited: next_cursor !== null, next_cursor }, 200, headers);
+      })();
+    } catch { return missing(); }
+  });
   app.get("/v1/work/:id", (c) => {
     const id = c.req.param("id");
     if (!id || id.length > 300) return c.json({ error: "work id must be 1 to 300 characters", code: "bad_work_id" }, 400);
@@ -907,22 +1254,31 @@ export function mount(ctx: RouteCtx): void {
     if (!w) return c.json({ error: "No work with this id on this Hub.", code: "work_not_found" }, 404);
     const row = db.select().from(workIndex).where(eq(workIndex.id, w.id)).get(); // the page shows the state and the proof the lists show
     const said = saidOf(ctx, w);
-    return c.json({ work: row ? { ...said, ...indexed(row, sigOf(db, w.shown.source_id, w.shown.run_id), proofMissing(db, row, w.shown)) } : said, checking: readPrs(c), caps: capsOf(c, w.shown) });
+    const goal_assignment_link = !asked.view ? workGoalAssignment(ctx, w.shown) : undefined;
+    const resolved_issue_alias = id.startsWith("issue:") && !id.startsWith("issue:scope-") && id !== w.id ? id : undefined;
+    if (goal_assignment_link || resolved_issue_alias) c.header("Cache-Control", "no-store");
+    return c.json({ work: row ? { ...said, ...indexed(row, sigOf(db, w.shown.source_id, w.shown.run_id), proofMissing(db, row, w.shown)) } : said, checking: readPrs(c), caps: capsOf(c, w.shown),
+      ...(resolved_issue_alias ? { resolved_issue_alias } : {}),
+      ...(goal_assignment_link ? { goal_assignment_link } : {}) });
   });
   // The four lines of a finished run as the engine words them, whose turn it is, anything odd about it, and the buttons this viewer may press for it.
   app.get("/v1/runs/:source/:run/result", (c) => {
     const source = c.req.param("source"), run = c.req.param("run"), a = currentActor();
     if (a && a.kind !== "owner" && !runInOrg(db, source, run, a)) return c.json({ error: "run not found", code: "run_not_found" }, 404);
     if (!runDetail(db, source, run)) return c.json({ error: "run not found", code: "run_not_found" }, 404);
-    const w = pieceFor(db, run, ownView());
+    const w = pieceFor(db, `run:${source}/${run}`, ownView());
     // the newest attempt and the one the work is told by read the story of the whole work; an older attempt reads its own, and that the work was merged when it was
     const isRun = (x: { source_id: string; run_id: string } | undefined): boolean => x?.source_id === source && x.run_id === run;
     const mine = w && (isRun(w.latest) || isRun(w.shown)) ? w : null;
     const gone = cannotStartAgain(ctx, { source_id: source, run_id: run });
     const own = mine ? mine.lines : ownStory(db, source, run, w?.runs.some(isRun) ? w.pr : null);
     const odd = mine?.odd ?? null;
-    const asks = mine?.trust === "not_trusted" ? null : hostAsk(db, own, db.select({ o: runs.orgId }).from(runs).where(and(eq(runs.sourceId, source), eq(runs.runId, run))).get()?.o ?? null, mine && mine.waiting ? { work: mine.id, run_id: mine.latest.run_id } : null), lines = afterGone(asks?.lines ?? own, gone);
-    return c.json({ lines, odd, stand_in: asks?.ask ?? null, actions: actionsOf({ asking: asks?.ask.said === false, run: { source_id: source, run_id: run }, on: mine?.waiting?.on ?? null, lines: mine ? own : null /* as in needs.ts: a start that cannot work is a button that is off, with its reason */, odd, prUrl: mine?.pr?.url ?? null, canAct: ownerHere(ctx, c), canDistrust: mayDistrust(), distrusted: mine?.trust === "not_trusted", queue: mine?.queue ?? null, noQueue: noQueue(ctx), gone }) });
+    const seen = mine?.waiting && mine.latest.source_id === source && mine.latest.run_id === run ? { work: mine.id, source_id: source, run_id: run } : null;
+    const asks = mine?.trust === "not_trusted" ? null : hostAsk(db, own, db.select({ o: runs.orgId }).from(runs).where(and(eq(runs.sourceId, source), eq(runs.runId, run))).get()?.o ?? null, seen), lines = afterGone(asks?.lines ?? own, gone);
+    const deployment_history = mine?.trust === "not_trusted" ? undefined : workDeploymentHistory(ctx, c, source, run);
+    if (deployment_history) c.header("Cache-Control", "private, no-store");
+    return c.json({ lines, odd, stand_in: asks?.ask ?? null, actions: actionsOf({ asking: asks?.ask.said === false, run: { source_id: source, run_id: run }, on: mine?.waiting?.on ?? null, died: mine?.waiting?.died, lines: mine ? own : null /* as in needs.ts: a start that cannot work is a button that is off, with its reason */, odd, prUrl: mine?.pr?.url ?? null, canAct: ownerHere(ctx, c), canDistrust: mayDistrust(), distrusted: mine?.trust === "not_trusted", queue: mine?.queue ?? null, noQueue: noQueue(ctx), gone }),
+      ...(deployment_history ? { deployment_history } : {}) });
   });
   // DB reads plus, for a named changed file, a git diff in the run's discovered checkout. The diff is read only for the owner on a server where the
   // bearer token is the gate or the peer is loopback (probeAllowed, as the spawning reads); a scoped token gets the items with diff null.

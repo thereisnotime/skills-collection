@@ -1,7 +1,7 @@
 // SPEC-FIRST-INTENT: the intent card's acceptance criteria as an editable file, .loki/specs/<slug>.md.
 // L0: the model emits schema-checked JSON; this module only renders it and reads the edited file back.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { taskBlock } from "../engine10/types.ts";
 import { stripTemplate } from "./intent_card.ts";
@@ -209,7 +209,7 @@ export function weakAssertionNote(files: Iterable<{ rel: string; body: string }>
 
 export function renderSpec(task: string, c: SpecCriteria, set?: ClauseSet | null): string {
   const quoted = task.split("\n").map((l) => `> ${l}`.trimEnd());
-  const cl = set ? [...set.clauses.map((x) => `- ${clauseLine(x)}`), ...(set.dropped ? [`- ${clauseDroppedNote(set.dropped)}`] : [])] : [];
+  const cl = set ? [...set.clauses.map((x) => { const over = clauseLine(x).length - MAX_FIELD; return `- ${clauseLine(over > 0 ? { ...x, text: x.text.slice(0, -over) } : x)}`; }), ...(set.dropped ? [`- ${clauseDroppedNote(set.dropped)}`] : [])] : []; // parseSpec refuses a longer line, so a clause is clipped to fit
   return [SPEC_MARKER, "", H_TASK, "", ...quoted, "", H_INTENT, "", c.intent.trim(), "", H_CRIT, "", ...c.criteria.map((x) => `- ${x.trim()}`), ...cl, ""].join("\n");
 }
 
@@ -256,7 +256,11 @@ export function parseSpec(text: string, file?: string): ParsedSpec {
 export function loadSpecFile(path: string): LoadedSpec {
   let raw: string;
   try { raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)); }
-  catch { throw new SpecError(1, "cannot read the spec file as UTF-8", path); }
+  catch (e) {
+    // a file that is not there, or cannot be opened, is not an encoding fault
+    const code = (e as NodeJS.ErrnoException).code;
+    throw new SpecError(1, code === "ENOENT" ? "cannot read the spec file: it is not there" : code?.startsWith("E") && !code.startsWith("ERR_") ? `cannot read the spec file (${code})` : "cannot read the spec file as UTF-8", path);
+  }
   return { ...parseSpec(raw, path), sha256: sha256Hex(raw), path, raw };
 }
 
@@ -375,11 +379,12 @@ export async function generateSpec(o: GenerateOpts): Promise<GeneratedSpec> {
   const runDir = join(o.repoDir, ".loki", "runs", `spec-${slug}`);
   mkdirSync(runDir, { recursive: true });
   const jsonPath = join(runDir, "spec-criteria.json");
+  rmSync(jsonPath, { force: true }); // --force reruns in the same directory: never read the last answer as this one
   const res = await o.sessions.run({
     stage: "plan", brief: specJsonBrief(o.task, jsonPath), tier: "fast", iterationId: `spec-${slug}`,
     limitS: o.limitS ?? 90, signal: o.signal ?? new AbortController().signal, cwd: o.repoDir, outputs: [jsonPath], // HARNESS-OUTPUTS
   });
-  if (res.killed || res.exit !== 0) throw new Error(`spec session failed (exit ${res.exit ?? "killed"})`);
+  if (res.killed || res.exit !== 0) throw new Error(`spec session failed (exit ${res.exit ?? "killed"}); check the provider with: loki doctor`);
   let parsed: unknown;
   try { parsed = JSON.parse(readFileSync(jsonPath, "utf8")); } catch { throw new Error("the model did not write valid JSON (schema check failed)"); }
   const bad = checkCriteriaJson(parsed);

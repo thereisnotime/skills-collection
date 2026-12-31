@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Fixture for the five endings (runner/endings.ts) and the queue's hold, unhold, loss count and not-now rule (routes/queue.ts, migration 0032).
 // Run: HOME=<throwaway> bun tests/min/fixtures/runtime2-endings.ts <repo root>. A Hub store in its own folder with the real migrations, no network, no model.
 import { mkdtempSync, rmSync } from "node:fs";
@@ -33,6 +34,10 @@ try {
     ["an open intent", { rc: 0, verdict: "VERIFIED", text: "", openIntents: 1 }, "unknown", false, "unknown_act"],
     ["a lost box", { rc: 137, verdict: null, text: "", boxLost: true }, "not_now", false, null],
   ];
+  // a `loki start` that refused before any run began is not a run that failed, and says why
+  const no = { rc: 2, output: "warming up\nloki: the model opus is not allowed for build on claude by loki.yaml\nusage: loki start" };
+  say(E.neverStarted(no) === "the model opus is not allowed for build on claude by loki.yaml" && E.verdictWord(no) === "NOT STARTED", "a refused start is NOT STARTED with its own line");
+  say(E.neverStarted({ ...no, runId: "e10-1" }) === null && E.neverStarted({ ...no, rc: 1 }) === null && E.verdictWord({ ...no, rc: 1 }) === "FAILED (exit 1)", "a run that began, or another exit, is not");
   for (const [name, f, ending, counts, cause] of cases) {
     const d = E.endingOf(f, t0, 0, mid);
     say(d.ending === ending && d.counts === counts && d.cause === cause, `endingOf: ${name} is ${ending}, counts ${counts}`);
@@ -141,6 +146,15 @@ try {
     };
     const one = await drive([lost, clean]);
     say(one.waits === 1 && one.calls === 2, "a lost connection gives one wait and one rerun");
+    let now = 0, retries = 0, cancelled = false, sleeps = 0;
+    const cancelledResult = await R.rerunOnQuota(async () => lost, () => "provider_away", {
+      now: () => now, sleep: async () => { sleeps++; },
+    }, undefined, 1e12, undefined, {
+      limitOf: R.usageLimitOf, resetAtMs: R.usageResetAtMs,
+      onWait: () => { now = 1e12; cancelled = true; },
+      rerun: async () => { retries++; return clean; }, cancelled: () => cancelled, beatMs: 1e9, pastResetLimit: 3,
+    });
+    say(cancelledResult === lost && retries === 0 && sleeps === 0, "cancel in wait notification wins even if the clock also reaches the deadline");
     say((await drive([lost, clean], { usage: false })).calls === 1, "a capped run returns a lost connection at once");
     say(R.awayOf({ exit: 1, stderrTail: "test output: read ECONNRESET" }) === null, "a connection word in a line the engine did not write is not a lost connection");
     const words = "[sdk-loop error: Connection error.]";

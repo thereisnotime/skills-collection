@@ -11,10 +11,15 @@ import { isDeepStrictEqual } from "node:util";
 import { repeatedName } from "../util/receipt_signer.ts";
 import { ensureSub, repoId, withGate, writeAtomic } from "../util/repo_record.ts";
 import { safeGit } from "../util/safe_git.ts";
-import { actIds, appendShip, effectBytes, shipFile, newShipId, personOf, readShip, readShipJournal, sessionProblem, shipRecordDir, type Environment, type ReadLine } from "./ledger.ts";
+import { exceededErrorAllowance, readCount } from "./after_deploy.ts";
+import type { JourneyFinding, JourneyFindingKind } from "../measures/types.ts";
+import { standingLinks, withCorrections, type LinkEnd, type LinkKind, type LinkRef, type LinkRow, type LinkSource, type LinkView } from "./journey_links.ts";
+import { JOURNEYS_EVERY, readRecords } from "./deliver.ts";
+import { actIds, appendShip, effectBytes, isMove, paymentDeployScope, paymentIncidentOrigin, shipFile, newShipId, personOf, readShip, readShipJournal, sessionProblem, shipRecordDir, type Environment, type PaymentIncidentScope, type ReadLine } from "./ledger.ts";
+import { productionPolicy } from "./targets.ts";
+import { JOURNEYS_DIR, JOURNEYS_FILE } from "./change.ts";
 
-export const JOURNEYS_FILE = ".loki/journeys.json";
-export const JOURNEYS_DIR = ".loki/journeys";
+export { JOURNEYS_DIR, JOURNEYS_FILE };
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const NOT_PROPOSING = "Not built yet: proposing journeys. Write the journey and its check by hand, then confirm it.";
@@ -135,6 +140,44 @@ function compareCases(c: CustomerCoverage, seen: Observation[]) {
 
 const REPORT = "loki.journey-report/1";
 export interface ReportPin { payment_observed_through?: string; boundary_sha256: string; generation: number; observed_at: string; sha256: string }
+/** Payment report and recovery IDs identify one immutable observation in the journal. */
+export function paymentJournalLines(lines: readonly ReadLine[], boundary?: string): ReadLine[] | null {
+  const seen = new Map<string, ReadLine>(), newest = new Map<string, ReadLine>(), distinct: ReadLine[] = [];
+  for (const line of lines) {
+    const { act, boundary_sha256, payment_expectation, payment_failure, payment_observed_through } = line.data;
+    if (line.kind === "journey" && line.by === null && (boundary === undefined || boundary === boundary_sha256) &&
+        (act === "payment_recovered" || act === "reported" && (payment_expectation || payment_failure || payment_observed_through !== undefined))) {
+      const prior = seen.get(line.id);
+      if (prior) {
+        if (!isDeepStrictEqual(prior, line)) return null;
+        continue;
+      }
+      seen.set(line.id, line);
+      if (act === "reported" && typeof boundary_sha256 === "string" && payment_observed_through !== undefined) {
+        const older = newest.get(boundary_sha256);
+        // The historical writer already required strictly increasing generation and earliest timestamp.
+        // Preserve older overlapping history, while refusing a signed row moved behind a newer row.
+        if (older && !(Number(older.data.generation) < Number(line.data.generation) &&
+            Date.parse(String(older.data.observed_at)) < Date.parse(String(line.data.observed_at)))) return null;
+        newest.set(boundary_sha256, line);
+      }
+    }
+    distinct.push(line);
+  }
+  return distinct;
+}
+type ReportIdentity = Pick<JourneyMonitor["request"], "target" | "environment" | "commit" | "deploy" | "rehearsal">;
+const matchesReportSite = (row: ReadLine, site: ReportIdentity) => row.trusted && row.kind === "journey" && row.by === null &&
+  row.data.act === "reported" && row.target === site.target && row.environment === site.environment &&
+  row.commit === site.commit && row.data.deploy === site.deploy && row.data.scope !== "offline_simulation" &&
+  (site.rehearsal || (row.data.scope !== "rehearsal" && row.data.rehearsal !== true));
+
+export function reportAdmissionMatches(row: ReadLine | undefined, site: ReportIdentity, pin: ReportPin): boolean {
+  return !!row && matchesReportSite(row, site) && row.data.boundary_sha256 === pin.boundary_sha256 &&
+    row.data.generation === pin.generation && row.data.sha256 === pin.sha256 && row.data.observed_at === pin.observed_at &&
+    row.data.payment_observed_through === pin.payment_observed_through &&
+    Date.parse(pin.payment_observed_through ?? pin.observed_at) <= Date.parse(row.at) && Date.parse(row.at) <= Date.now();
+}
 type ReportSite = LiveSite & { provider_id?: string; deploy: string; commit: string; not_before: string };
 export function journeyRequest(repoDir: string, site: ReportSite, max_age_s: number, env: NodeJS.ProcessEnv, record = shipRecordDir(repoDir, env)) {
   const journal = readShipJournal(record);
@@ -199,22 +242,37 @@ export function readJourneyReport(repoDir: string, monitor: JourneyMonitor, env:
 }
 
 export function admitReport<T>(root: string, monitor: Pick<JourneyMonitor, "request" | "current">,
-    pin: ReportPin, record: boolean, result: T, payment_failure?: ReturnType<typeof import("./after_ship.ts").paymentFinding>): T | null {
+    pin: ReportPin, record: boolean, result: T, payment_failure?: ReturnType<typeof import("./after_ship.ts").paymentFinding>,
+    incidentScope?: PaymentIncidentScope): T | null {
   try {
     const { request } = monitor;
     const check = () => {
       const journal = readShipJournal(root);
-      if (!journal.complete || !monitor.current()) return null;
-      const previous = journal.lines.findLast(l => l.kind === "journey" && l.by === null &&
+      if (!journal.complete || !monitor.current() || (incidentScope &&
+          !isDeepStrictEqual(paymentDeployScope(journal.lines, request), incidentScope))) return null;
+      const lines = pin.payment_observed_through === undefined ? journal.lines : paymentJournalLines(journal.lines, pin.boundary_sha256);
+      if (!lines) return null;
+      const previous = lines.findLast(l => l.kind === "journey" && l.by === null &&
         l.data["act"] === "reported" && l.data["boundary_sha256"] === pin.boundary_sha256);
-      const age = Date.now() - Date.parse(pin.observed_at);
-      if (age < 0 || age >= request.max_age_s * 1000) return null;
-      if (previous && previous.data["sha256"] !== pin.sha256 &&
-          !(Number(previous.data["generation"]) < pin.generation && Date.parse(String(previous.data["observed_at"])) < Date.parse(pin.observed_at))) return null;
+      const nowMs = Date.now(), observed = Date.parse(pin.observed_at), age = nowMs - observed;
+      if (!Number.isFinite(age) || age < 0 || age >= request.max_age_s * 1000) return null;
+      const through = pin.payment_observed_through;
+      if (through !== undefined && !(observed <= Date.parse(through) && Date.parse(through) <= nowMs)) return null;
+      if (previous && (!matchesReportSite(previous, request) ||
+          (previous.data.sha256 === pin.sha256 && !reportAdmissionMatches(previous, request, pin)))) return null;
+      if (previous && previous.data.sha256 !== pin.sha256) {
+        const priorThrough = previous.data.payment_observed_through, priorObserved = Date.parse(String(previous.data.observed_at));
+        // The paired journal keeps the earliest and latest times, without assigning them to publishers.
+        // Disjoint windows establish that both sources advanced even if they reported in a different order.
+        const priorLatest = through === undefined && priorThrough === undefined ? priorObserved
+          : through !== undefined && typeof priorThrough === "string" ? Date.parse(priorThrough) : NaN;
+        if (!(Number(previous.data.generation) < pin.generation && priorObserved <= priorLatest && priorLatest < observed)) return null;
+      }
       if (record && previous?.data["sha256"] !== pin.sha256) {
         const now = new Date();
         appendShip(root, { id: newShipId(now), kind: "journey", at: now.toISOString(), target: request.target,
-          environment: request.environment, commit: request.commit, by: null, data: { act: "reported", ...pin, ...(payment_failure ? { payment_failure } : {}) } });
+          environment: request.environment, commit: request.commit, by: null, data: { act: "reported", deploy: request.deploy, ...pin,
+            ...(payment_failure ? { payment_failure } : {}), ...(incidentScope ? { incident_scope: incidentScope } : {}) } });
       }
       return result;
     };
@@ -594,6 +652,50 @@ export async function checkBuildJourneys(repoDir: string, at: string, env: NodeJ
 }
 
 const NOBODY = "the app did not answer";
+/** Use the active watch and its exact production owner. A counter can hold delivery without assigning a fault. */
+async function watchLiveErrors(repoDir: string, site: LiveSite & { build: string; deploy: string },
+    owned: () => Promise<boolean>, installed: () => boolean, env: NodeJS.ProcessEnv): Promise<string | null> {
+  const target = productionPolicy(repoDir).targets.find(t => t.name === site.target);
+  if (!target?.errors) return null;
+  const spec = target.errors, raw = (env.LOKI_JOURNEYS_EVERY ?? "").trim();
+  const cadence = (/^\d{1,5}$/.test(raw) ? Number(raw) : JOURNEYS_EVERY) * 60_000;
+  const windowMs = (spec.window_s ?? 300) * 1000, allowed = spec.max_new ?? 0;
+  if (!cadence || windowMs === 0) return null;
+  const unknown = `The production error count for ${site.target} could not be compared. Review the monitor.`;
+  if (!Number.isFinite(windowMs) || windowMs < 0 || !Number.isSafeInteger(allowed) || allowed < 0) return unknown;
+  const { deliverState, lastSwitch } = await import("./merge_policy.ts");
+  const root = shipRecordDir(repoDir, env), journal = readShipJournal(root);
+  const activation = lastSwitch(journal.lines)?.id;
+  const current = () => !!activation && deliverState(repoDir, env, new Date(), activation).targets.includes(site.target) &&
+    !readRecords(root).unreadable && installed();
+  if (!journal.complete || !current()) return OWNER_CHANGED;
+  const latest = (lines: ReadLine[]) => lines.findLast(l => l.kind === "journey" && l.by === null &&
+    l.target === site.target && l.environment === "production" && l.commit === site.build &&
+    l.data.act === "error_count" && l.data.deploy === site.deploy && l.data.setup === site.setup && l.data.activation === activation);
+  const previous = latest(journal.lines), interval = Math.max(cadence, windowMs);
+  const age = previous ? Date.now() - Date.parse(previous.at) : Infinity;
+  const exceeded = `Production errors on ${site.target} exceeded the configured allowance. Review the live build.`;
+  if (!(age >= 0)) return unknown;
+  if (age < interval) return previous?.data.result === "exceeded" ? exceeded : previous?.data.result === "unknown" ? unknown : null;
+  const count = await readCount(target, "production", env, root);
+  const now = new Date();
+  if (!current() || !await owned()) return OWNER_CHANGED;
+  return withGate(shipFile(root) + ".gate", () => {
+    const fresh = readShipJournal(root);
+    if (!fresh.complete || !current() || latest(fresh.lines)?.id !== previous?.id) return OWNER_CHANGED;
+    const before = previous?.data.count;
+    const elapsed = previous ? now.getTime() - Date.parse(previous.at) : Infinity;
+    const result = count === null ? "unknown" : !previous ? "baseline" :
+      typeof before !== "number" || count < before || elapsed < interval || elapsed > 2 * interval ? "unknown" :
+      exceededErrorAllowance(spec, before, count, elapsed) ? "exceeded" : "within";
+    appendShip(root, { id: newShipId(now), kind: "journey", at: now.toISOString(), target: site.target,
+      environment: "production", commit: site.build, by: null, data: {
+        act: "error_count", deploy: site.deploy, setup: site.setup, activation, count, result,
+      } });
+    return result === "exceeded" ? exceeded : result === "unknown" ? unknown : null;
+  });
+}
+
 /** Runs the check of each confirmed journey against `url` and keeps what was seen. An agent session stores nothing: it could name any address. */
 export async function checkJourneys(repoDir: string, a: Partial<LiveSite> & { monitor?: JourneyMonitor | null; observations?: Map<string, JourneyResult>; deploy?: string; currentDeployment?: () => boolean; confirmOwner?: () => Promise<boolean>; [BOOTED]?: true; at: string; url: string; /** with at live: the build that is there */ build?: string | null; prove?: boolean; /** caller-supplied address, never a source of merge evidence */ observeOnly?: boolean }, env: NodeJS.ProcessEnv = process.env): Promise<JourneysAnswer> {
   if (sessionProblem(env) || (a.at !== "live" && !COMMIT.test(a.at)))
@@ -604,7 +706,18 @@ export async function checkJourneys(repoDir: string, a: Partial<LiveSite> & { mo
   };
   const report = a.monitor && a.at === "live" && !a.observeOnly && !a.rehearsal ? readJourneyReport(repoDir, a.monitor, env) : null;
   if (a.monitor !== undefined && !report) return unavailable();
+  const site = a.monitor?.request;
+  const exactPreview = a.environment === "preview" && a.at === "live" && !!report && !!site && !site.rehearsal &&
+    site.environment === "preview" && site.target === a.target && site.setup === a.setup && site.deploy === a.deploy && site.commit === a.build;
+  if (report && (a.environment === "preview" || site?.environment === "preview") && !exactPreview) return unavailable();
   if (a.confirmOwner && !await a.confirmOwner()) return unavailable(OWNER_CHANGED);
+  if (a.at === "live" && a.environment === "production" && !a.rehearsal && !a.observeOnly &&
+      a.build && COMMIT.test(a.build) && a.deploy && a.target && a.setup && /^[0-9a-f]{64}$/.test(a.setup) &&
+      a.confirmOwner && a.currentDeployment) {
+    const hold = await watchLiveErrors(repoDir, { target: a.target, environment: a.environment, setup: a.setup,
+      build: a.build, deploy: a.deploy }, a.confirmOwner, a.currentDeployment, env);
+    if (hold) return unavailable(hold);
+  }
   let observed = 0, attempted = 0;
   const notes: string[] = [];
   const lines = signedLines(repoDir, env);
@@ -705,21 +818,31 @@ export async function checkJourneys(repoDir: string, a: Partial<LiveSite> & { mo
     s.at[a.at] = a.at === "live" ? { ...result, target: a.target ?? "" } : shown?.ok === true ? { ...result, proven: true } : result;
     if (a.at === "live") a.observations?.set(confirmation, result);
     if (a.at === "live" && a.build && COMMIT.test(a.build) && a.target && a.deploy &&
-        (a.environment === "production" || a.environment === "staging") && a.setup && /^[0-9a-f]{64}$/.test(a.setup) &&
+        (a.environment === "production" || a.environment === "staging" || (a.environment === "preview" && exactPreview)) && a.setup && /^[0-9a-f]{64}$/.test(a.setup) &&
         a.observations && a.currentDeployment?.() && confirmationCurrent(repoDir, j.id, confirmation, env)) {
       const now = new Date();
-      appendShip(shipRecordDir(repoDir, env), { id: newShipId(now), kind: "journey", at: now.toISOString(),
+      const root = shipRecordDir(repoDir, env), journal = readShipJournal(root);
+      const scope = journal.complete ? paymentDeployScope(journal.lines, { deploy: a.deploy, target: a.target, environment: a.environment, commit: a.build }) : undefined;
+      const incident = scope && paymentIncidentOrigin(repoDir, scope.host, scope.repo) ? { incident_scope: scope } : {};
+      appendShip(root, { id: newShipId(now), kind: "journey", at: now.toISOString(),
         target: a.target, environment: a.environment, commit: a.build, by: null, data: { act: "watched", id: j.id,
-          confirmation, setup: a.setup, deploy: a.deploy, seen, ok: result.ok, ...(report ? { report: report.pin } : {}) } });
+          confirmation, setup: a.setup, deploy: a.deploy, seen, ok: result.ok, ...incident, ...(report ? { report: report.pin } : {}) } });
     }
     writeResults(repoDir, env, { ...all, [j.id]: s });
     if (attempt && commit) recordCases(repoDir, env, j.id, confirmation, commit,
       { attempt, measured: sha256(JSON.stringify(s.at[commit])), seen });
   }
   if (a.observeOnly) {
+    // a confirmed journey that changed or left the file was not run above; say so, or the count below reads as all of them
+    const file = readFile(repoDir);
+    if (file.bad) return { observed, confirmed: attempted, shown_to_fail: 0, passing: 0, may: false, reasons: [UNREADABLE] };
+    const left = [...lines].filter(([id, line]) => {
+      const j = file.journeys.find((x) => x.id === id);
+      return isConfirm(line) && (!j || stateOf(repoDir, j, line).state === "changed");
+    }).map(([id]) => `${id}: not run, its definition or check changed since it was confirmed.`);
     return { observed, confirmed: attempted, shown_to_fail: 0, passing: 0, may: false, reasons: [
       `${observed} of ${attempted} confirmed journeys passed at the supplied address. This is diagnostic only. Run the check without --url to collect evidence.`,
-      ...(attempted ? notes : [NONE_CONFIRMED]),
+      ...(attempted ? notes : left.length ? [] : [NONE_CONFIRMED]), ...left,
     ] };
   }
   const answer = journeysAnswer(repoDir, a.at, env, a.observations);
@@ -778,4 +901,166 @@ export async function removeJourney(repoDir: string, id: string, by: string, env
 
 export async function proposeJourneys(_repoDir: string, _deps: { call: ProveOptions["call"]; url: string; brief: string }, _env: NodeJS.ProcessEnv = process.env): Promise<{ ok: boolean; say: string; added: string[] }> {
   return { ok: false, say: NOT_PROPOSING, added: [] };
+}
+
+// Links from a journey to what serves it. What a record shows is worked out on each read and never written; what a person states is one signed line each,
+// appended under journeys/ of the repository's record, so no reader of the ship record meets it. A correction is a new line that names the row it replaces.
+
+export interface JourneyLinksState { repo: string; journeys: { id: string; words: string }[]; links: LinkView[]; stale: string[]; findings: JourneyFinding[]; /** false: a record could not be read, so what is missing here is not known */ complete: boolean; say: string }
+export interface JourneyLinkStatement { journey: string; type: string; id: string; kind: string; corrects?: string | null; withdrawn?: boolean }
+
+export const LINK_TYPES: readonly LinkEnd[] = ["service", "contract", "artifact", "effect", "incident", "person"];
+export const LINK_KINDS: readonly LinkKind[] = ["serves", "depends_on", "affected", "prevented"];
+const linkDir = (repoDir: string, env: NodeJS.ProcessEnv): string => join(shipRecordDir(repoDir, env), "journeys");
+const text = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 300 && !/[\u0000-\u001f\u007f]/.test(v);
+
+function statedLinks(repoDir: string, repo: string, env: NodeJS.ProcessEnv): { rows: LinkRow[]; complete: boolean } {
+  const journal = readShipJournal(linkDir(repoDir, env));
+  const rows: LinkRow[] = [];
+  let complete = journal.complete;
+  for (const l of journal.lines) {
+    const v = l.data["link"] as Partial<JourneyLinkStatement> | undefined;
+    if (!l.trusted || l.by === null || !v || !text(v.journey) || !text(v.id) || !LINK_TYPES.includes(v.type as LinkEnd) || !LINK_KINDS.includes(v.kind as LinkKind)) {
+      complete = false;
+      continue;
+    }
+    rows.push({ id: l.id, from: { type: "journey", id: v.journey, repo }, to: { type: v.type as LinkEnd, id: v.id, repo }, kind: v.kind as LinkKind,
+      source: { type: "person", record: null }, author: l.by, date: l.at, corrects: text(v.corrects) ? v.corrects : null, withdrawn: v.withdrawn === true });
+  }
+  return { rows, complete };
+}
+
+export function journeyLinks(repoDir: string, env: NodeJS.ProcessEnv = process.env): JourneyLinksState {
+  const repo = repoId(repoDir).key, file = readFile(repoDir), recordDir = shipRecordDir(repoDir, env);
+  const journal = readShipJournal(recordDir), records = readRecords(recordDir), stated = statedLinks(repoDir, repo, env);
+  const byId = new Map(file.journeys.map((j) => [j.id, j]));
+  const complete = !file.bad && journal.complete && !records.unreadable && stated.complete;
+
+  // What the records show. One row for each edge; a later record of the same edge takes its place, so a person's correction keeps naming it.
+  const derived = new Map<string, LinkRow>();
+  const add = (journey: string, type: LinkEnd, id: string, kind: LinkKind, source: LinkSource, author: string | null, date: string): void => {
+    const key = `d:${source.type}:${journey}:${kind}:${type}:${id}`;
+    const at: LinkRef = { type, id, repo };
+    derived.set(key, { id: key, from: { type: "journey", id: journey, repo }, to: at, kind, source, author, date, corrects: null, withdrawn: false });
+  };
+  const confirmations = signedLines(repoDir, env, journal.lines);
+  for (const j of file.journeys) {
+    const line = confirmations.get(j.id);
+    if (stateOf(repoDir, j, line).state !== "confirmed" || !line) continue;
+    const source: LinkSource = { type: "person", record: line.id };
+    if (line.by) add(j.id, "person", line.by, "serves", source, line.by, line.at);
+    for (const route of j.routes) add(j.id, "contract", route, "depends_on", source, line.by, line.at);
+    for (const path of j.coverage?.files ?? []) add(j.id, "artifact", path, "depends_on", source, line.by, line.at);
+  }
+
+  // Checks of a payment incident team stay with that team: their lines make no link here. They still count as evidence that a journey was looked at.
+  const passed = new Map<string, number>(); // journey and service to the first passing check
+  const moved = new Map<string, number>(); // service to the newest move
+  const shipped = new Set<string>(); // commits that reached production
+  for (const l of journal.lines) {
+    if (!l.trusted) continue;
+    const service = l.target && l.environment ? `${l.environment}:${l.target}` : null;
+    if (isMove(l) && l.data["rehearsal"] !== true && l.data["scope"] !== "rehearsal" && l.data["scope"] !== "offline_simulation") {
+      if (l.environment === "production" && l.commit) shipped.add(l.commit);
+      if (service && (l.kind !== "deploy" || l.data["end"] === "accepted")) moved.set(service, Math.max(moved.get(service) ?? 0, Date.parse(l.at)));
+    }
+    const id = l.data["id"];
+    if (l.kind !== "journey" || l.by !== null || typeof id !== "string" || !byId.has(id) || !service) continue;
+    if (l.data["ok"] === true && (l.data["act"] === "watched" || l.data["act"] === "monitored")) {
+      const key = JSON.stringify([id, service]);
+      passed.set(key, Math.min(passed.get(key) ?? Infinity, Date.parse(l.at)));
+    }
+    if (l.data["act"] === "watched" && l.data["incident_scope"] === undefined) {
+      add(id, "service", service, "serves", { type: "delivery", record: l.id }, null, l.at);
+      if (l.commit) add(id, "artifact", `commit:${l.commit}`, "serves", { type: "delivery", record: l.id }, null, l.at);
+    }
+  }
+
+  // Broken by a change: two looks at what is live failed and the delivery record names the journeys.
+  const broke: { journey: string; service: string | null; before: number; at: string; say: string; key: string }[] = [];
+  for (const r of records) {
+    const look = r.live_fail;
+    if (!look?.confirmed_at) continue;
+    for (const id of look.ids) {
+      if (!byId.has(id)) continue;
+      add(id, "artifact", r.pr_url, "affected", { type: "delivery", record: r.change }, null, look.confirmed_at);
+      broke.push({ journey: id, service: look.environment ? `${look.environment}:${look.target}` : null, before: Date.parse(r.opened_at), at: look.confirmed_at, say: clean(r.title), key: r.change });
+    }
+  }
+  // A recorded incident touches a journey only where that journey's own check failed on exactly that commit and target.
+  for (const i of journal.lines) {
+    if (i.kind !== "incident" || !i.trusted || !i.commit || !i.target) continue;
+    for (const l of journal.lines) {
+      const id = l.data["id"];
+      if (l.kind !== "journey" || !l.trusted || l.by !== null || l.data["act"] !== "watched" || l.data["ok"] !== false || l.data["incident_scope"] !== undefined ||
+          l.commit !== i.commit || l.target !== i.target || l.environment !== i.environment || typeof id !== "string" || !byId.has(id) ||
+          (i.data["deploy"] !== undefined && l.data["deploy"] !== i.data["deploy"])) continue;
+      add(id, "incident", i.id, "affected", { type: "incident", record: i.id }, i.by, i.at);
+      broke.push({ journey: id, service: `${l.environment}:${l.target}`, before: Date.parse(i.at), at: i.at, say: "A recorded incident.", key: i.id });
+    }
+  }
+  // Prevented: a check that had passed before failed on a build ahead of production, the same build never passed it later, and that build never reached production.
+  for (const [n, l] of journal.lines.entries()) {
+    const { id, act, ok, confirmation, incident_scope } = l.data;
+    if (l.kind !== "journey" || !l.trusted || l.by !== null || (act !== "rehearsed" && act !== "monitored") || ok !== false || l.environment === "production" ||
+        !l.commit || shipped.has(l.commit) || incident_scope !== undefined || typeof id !== "string" || !byId.has(id)) continue;
+    const same = (x: ReadLine): boolean => x.kind === "journey" && x.trusted && x.by === null && x.data["confirmation"] === confirmation && x.data["ok"] === true;
+    if (!journal.lines.slice(0, n).some(same) || journal.lines.slice(n + 1).some((x) => same(x) && x.commit === l.commit)) continue;
+    add(id, "artifact", `commit:${l.commit}`, "prevented", { type: "delivery", record: l.id }, null, l.at);
+  }
+
+  const all = withCorrections([...derived.values(), ...stated.rows]);
+  const standing = standingLinks(all);
+  const title = (id: string): string => clean(byId.get(id)?.words ?? id);
+  const findings = new Map<string, JourneyFinding>();
+  const found = (what: JourneyFindingKind, key: string, journey: string, at: string, detail: string): void => {
+    findings.set(`${what}:${journey}:${key}`, { id: `${repo}:${what}:${journey}:${key}`, what, journey, title: title(journey), at, detail });
+  };
+
+  const stale: string[] = [];
+  for (const l of standing) {
+    let why: string | null = null;
+    if (!file.bad && !byId.has(l.from.id)) why = "Its journey is no longer in the repository.";
+    else if (l.to.type === "service" && (moved.get(l.to.id) ?? 0) > Date.parse(l.date)) why = `${l.to.id} has moved since this link was last seen to hold.`;
+    if (why) { stale.push(l.id); found("stale_link", l.id, l.from.id, l.date, why); }
+  }
+  for (const b of broke) {
+    if (b.service === null || !Number.isFinite(b.before)) continue;
+    if ((passed.get(JSON.stringify([b.journey, b.service])) ?? Infinity) < b.before) continue;
+    if (stated.rows.some((l) => l.from.id === b.journey && l.to.type === "service" && l.to.id === b.service && !l.withdrawn && Date.parse(l.date) < b.before && !stated.rows.some((r) => r.corrects === l.id && Date.parse(r.date) < b.before))) continue;
+    found("missed_dependency", b.key, b.journey, b.at, `${b.service} broke this journey and nothing linked the two beforehand. ${b.say}`);
+  }
+  for (const l of standing) {
+    if (l.kind === "prevented" && l.source.type === "delivery") found("prevented_regression", l.to.id, l.from.id, l.date, "A check that had passed before failed on this build, and it did not reach production.");
+  }
+
+  const say = !complete ? "Some records could not be read, so links and counts may be missing."
+    : all.length === 0 ? "Nothing is linked to a journey yet." : `${standing.length} links stand, ${stale.length} stale.`;
+  return { repo, journeys: file.journeys.map((j) => ({ id: j.id, words: clean(j.words) })), links: all, stale, findings: [...findings.values()], complete, say };
+}
+
+/** A person states, corrects or withdraws one link. Nothing is rewritten: each is one more signed line. */
+export function stateJourneyLink(repoDir: string, a: JourneyLinkStatement, by: string, env: NodeJS.ProcessEnv = process.env): { ok: boolean; say: string; id?: string } {
+  const session = sessionProblem(env);
+  if (session) return { ok: false, say: session };
+  const who = personOf(by, env);
+  if (who.startsWith("error:")) return { ok: false, say: who.slice(6).trim() };
+  try {
+    const now = journeyLinks(repoDir, env);
+    const old = a.corrects ? now.links.find((l) => l.id === a.corrects) : undefined;
+    if (a.corrects && (!old || old.corrected_by !== null || old.withdrawn)) return { ok: false, say: "That link is not there to correct. Read the links again." };
+    if (a.withdrawn && !old) return { ok: false, say: "Name the link to withdraw." };
+    const link: JourneyLinkStatement = a.withdrawn && old ? { journey: old.from.id, type: old.to.type, id: old.to.id, kind: old.kind, corrects: old.id, withdrawn: true }
+      : { journey: a.journey, type: a.type, id: a.id, kind: a.kind, corrects: old?.id ?? null, withdrawn: false };
+    if (!link.withdrawn) {
+      if (!now.journeys.some((j) => j.id === link.journey)) return { ok: false, say: "There is no such journey in this repository." };
+      if (old && old.from.id !== link.journey) return { ok: false, say: "A correction stays with its journey." };
+      if (!LINK_TYPES.includes(link.type as LinkEnd) || !LINK_KINDS.includes(link.kind as LinkKind) || !text(link.id)) return { ok: false, say: "Name what is linked, its type and how." };
+    }
+    const at = new Date(), id = newShipId(at), dir = ensureSub(shipRecordDir(repoDir, env), "journeys");
+    appendShip(dir, { id, kind: "journey", at: at.toISOString(), target: null, environment: null, commit: null, by: who, data: { act: "link", link, ids: actIds(env), trace_id: null } });
+    return { ok: true, say: link.withdrawn ? `${who} withdrew a link.` : `${who} recorded a link.`, id };
+  } catch (e) {
+    return { ok: false, say: (e as Error).message };
+  }
 }

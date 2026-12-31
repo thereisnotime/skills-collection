@@ -17,6 +17,69 @@
 # Plants for the deploy and clone legs (not run yet): front.ts deployGoal without the `program` branch; front.ts without workspaceDeployRefusal; index.ts
 # cloneMissing without the `e.path` test; index.ts without the call of cloneMissing.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+offline_env=()
+if _min_offline; then
+    offline_env=(GIT_ALLOW_PROTOCOL=file BUN_INSTALL_AUTO=disable npm_config_offline=true PIP_NO_INDEX=1
+        "LOKI_OFFLINE_DEPENDENCIES_ROOT=${LOKI_OFFLINE_DEPENDENCIES_ROOT:-}" "npm_config_cache=$npm_config_cache")
+fi
+
+if [ "${1:-}" = "--reopen-linked" ]; then
+    need bun
+    env -i HOME="$HOME" TMPDIR="$T" PATH="$PATH" \
+        ${offline_env[@]+"${offline_env[@]}"} \
+        LOKI_ENTERPRISE_SIMULATION="${LOKI_ENTERPRISE_SIMULATION:-}" \
+        LOKI_ENTERPRISE_MERGE_INPUT="${LOKI_ENTERPRISE_MERGE_INPUT:-}" \
+        LOKI_ENTERPRISE_INSTALLATION_INPUT="${LOKI_ENTERPRISE_INSTALLATION_INPUT:-}" \
+        LOKI_ENTERPRISE_SERVING_INPUT="${LOKI_ENTERPRISE_SERVING_INPUT:-}" \
+        LOKI_ENTERPRISE_WORKER_TRUST_SHA256="${LOKI_ENTERPRISE_WORKER_TRUST_SHA256:-}" \
+        LOKI_ENTERPRISE_LINKED_ORDER_REPORT="${LOKI_ENTERPRISE_LINKED_ORDER_REPORT:-}" \
+        LOKI_ENTERPRISE_OUTCOME_REPORT="${LOKI_ENTERPRISE_OUTCOME_REPORT:-}" \
+        LOKI_ENTERPRISE_RECHECK_REPORT="${LOKI_ENTERPRISE_RECHECK_REPORT:-}" \
+        LOKI_ENTERPRISE_TRUST_SHA256="${LOKI_ENTERPRISE_TRUST_SHA256:-}" \
+        LOKI_ENTERPRISE_OBSERVER_PIN="${LOKI_ENTERPRISE_OBSERVER_PIN:-}" \
+        bun --no-install --no-env-file "$ROOT/tests/min/fixtures/workspace-cancellation.ts" "$T" --reopen-linked
+    exit $?
+fi
+
+# bash tests/min/workspace.sh --cancellation --containers: the same subject against a real Postgres and a real broker in
+# containers this run starts and removes. Needs Docker; REHEARSAL_RUNS sets the runs per configuration (10).
+if [ "${1:-}" = "--cancellation" ] && [ "${2:-}" = "--containers" ]; then
+    need git
+    need bun
+    need docker
+    started=()
+    _rehearsal_down() {
+        local id
+        for id in ${started[@]+"${started[@]}"}; do docker rm -f -v "$id" >/dev/null || echo "workspace: could not remove container $id" >&2; done
+    }
+    trap '_rehearsal_down; _min_cleanup' EXIT
+    secret="synthetic$RANDOM$RANDOM"
+    pg="$(docker create -e POSTGRES_PASSWORD="$secret" -p 127.0.0.1::5432 postgres:17-alpine)" || { echo "workspace: Postgres did not start" >&2; exit 2; }
+    started+=("$pg")
+    docker start "$pg" >/dev/null || { echo "workspace: Postgres did not start" >&2; exit 2; }
+    mq="$(docker create -p 127.0.0.1::6379 redis:7-alpine redis-server --appendonly yes)" || { echo "workspace: Redis did not start" >&2; exit 2; }
+    started+=("$mq")
+    docker start "$mq" >/dev/null || { echo "workspace: Redis did not start" >&2; exit 2; }
+    up=""
+    for _ in $(seq 1 120); do
+        # -h: the server that first creates the database listens on its socket only.
+        if docker exec "$pg" pg_isready -q -h 127.0.0.1 && [ "$(docker exec "$mq" redis-cli ping 2>/dev/null)" = PONG ]; then up=1; break; fi
+        sleep 0.5
+    done
+    [ -n "$up" ] || { echo "workspace: the containers were not ready in 60 s" >&2; exit 2; }
+    pg_at="$(docker port "$pg" 5432/tcp | head -n 1)"
+    mq_at="$(docker port "$mq" 6379/tcp | head -n 1)"
+    echo "  $(docker exec "$pg" postgres --version); $(docker exec "$mq" redis-server --version | cut -d' ' -f1-3)"
+    if env -i HOME="$HOME" TMPDIR="$T" PATH="$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+        GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
+        REHEARSAL_PG="postgres://postgres:$secret@$pg_at/postgres" REHEARSAL_REDIS="redis://$mq_at" REHEARSAL_RUNS="${REHEARSAL_RUNS:-}" \
+        bun --no-install --no-env-file "$ROOT/tests/min/fixtures/workspace-cancellation.ts" "$T" --containers; then
+        ok "cancellation rehearsal on Postgres and Redis: one refund and no shipment, one ordinary shipment, each missing change fails"
+    else
+        bad "cancellation rehearsal on Postgres and Redis"
+    fi
+    finish; exit $?
+fi
 
 if [ "${1:-}" = "--cancellation" ]; then
     need git
@@ -35,10 +98,34 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 # Add --broker for a private Redis Streams exercise. Never connect to an existing server.
 broker=""
 if [ "${1:-}" = "--cancellation" ] && [ "${2:-}" = "--broker" ]; then broker=--broker; fi
+cancel_report=""
+if [ "$broker" = "--broker" ]; then cancel_report="${LOKI_ENTERPRISE_CANCELLATION_REPORT:-}"; fi
 # Fixed dates keep the example commit IDs reproducible. The program signing key is new on every run.
 if env -i HOME="$HOME" TMPDIR="$T" PATH="$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+    ${offline_env[@]+"${offline_env[@]}"} \
     GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
     GIT_AUTHOR_DATE=2001-01-01T00:00:00Z GIT_COMMITTER_DATE=2001-01-01T00:00:00Z \
+    LOKI_ENTERPRISE_CANCELLATION_REPORT="$cancel_report" \
+    LOKI_ENTERPRISE_SIMULATION="${LOKI_ENTERPRISE_SIMULATION:-}" \
+    LOKI_ENTERPRISE_LINKED_ORDER_REPORT="${LOKI_ENTERPRISE_LINKED_ORDER_REPORT:-}" \
+    LOKI_ENTERPRISE_MERGE_INPUT="${LOKI_ENTERPRISE_MERGE_INPUT:-}" \
+    LOKI_ENTERPRISE_OUTCOME_REPORT="${LOKI_ENTERPRISE_OUTCOME_REPORT:-}" \
+    LOKI_ENTERPRISE_INSTALLATION_INPUT="${LOKI_ENTERPRISE_INSTALLATION_INPUT:-}" \
+    LOKI_ENTERPRISE_SERVING_INPUT="${LOKI_ENTERPRISE_SERVING_INPUT:-}" \
+    LOKI_ENTERPRISE_WORKER_TRUST_SHA256="${LOKI_ENTERPRISE_WORKER_TRUST_SHA256:-}" \
+    LOKI_ENTERPRISE_JOURNAL_KEY_FILE="${LOKI_ENTERPRISE_JOURNAL_KEY_FILE:-}" \
+    LOKI_ENTERPRISE_OBSERVER_KEY_FILE="${LOKI_ENTERPRISE_OBSERVER_KEY_FILE:-}" \
+    LOKI_ENTERPRISE_OBSERVER_PIN="${LOKI_ENTERPRISE_OBSERVER_PIN:-}" \
+    LOKI_ENTERPRISE_TRUST_SHA256="${LOKI_ENTERPRISE_TRUST_SHA256:-}" \
+    LOKI_ENTERPRISE_CUSTOMER_POLICY="${LOKI_ENTERPRISE_CUSTOMER_POLICY:-}" \
+    LOKI_ENTERPRISE_CUSTOMER_SHA256="${LOKI_ENTERPRISE_CUSTOMER_SHA256:-}" \
+    LOKI_ENTERPRISE_CUSTOMER_HEAD="${LOKI_ENTERPRISE_CUSTOMER_HEAD:-}" \
+    LOKI_ENTERPRISE_CUSTOMER_BASE_POLICY="${LOKI_ENTERPRISE_CUSTOMER_BASE_POLICY:-}" \
+    LOKI_ENTERPRISE_CUSTOMER_BASE_SHA256="${LOKI_ENTERPRISE_CUSTOMER_BASE_SHA256:-}" \
+    LOKI_ENTERPRISE_CUSTOMER_BASE_HEAD="${LOKI_ENTERPRISE_CUSTOMER_BASE_HEAD:-}" \
+    LOKI_ENTERPRISE_REQUEST_SHA256="${LOKI_ENTERPRISE_REQUEST_SHA256:-}" \
+    LOKI_ENTERPRISE_INVOCATION_ID="${LOKI_ENTERPRISE_INVOCATION_ID:-}" \
+    LOKI_ENTERPRISE_TRACE_ID="${LOKI_ENTERPRISE_TRACE_ID:-}" \
     bun --no-install --no-env-file "$ROOT/tests/min/fixtures/workspace-cancellation.ts" "$T" "$broker"; then
     if [ "$broker" = "--broker" ]; then
         ok "cancellation: recovered the pending message after a Redis crash, one refund, no cancelled shipment, one ordinary shipment"
@@ -81,7 +168,20 @@ chmod +x "$T/bin/gh"
 export PATH="$T/bin:$PATH"
 
 export T ROOT
-out="$(bun "$ROOT/tests/min/fixtures/workspace.ts" 2>&1)"
+# Three parts side by side: in one process the legs took 178 to 233 s on a busy machine, past the 150 s each part is held to.
+parts=(joint events rest)
+part_pids=()
+for p in "${parts[@]}"; do
+    mkdir -p "$T/home-$p"
+    HOME="$T/home-$p" LOKI_WS_PART="$p" bun "$ROOT/tests/min/fixtures/workspace.ts" >"$T/ws-$p.log" 2>&1 &
+    part_pids+=($!)
+done
+for p in "${part_pids[@]}"; do wait "$p" || true; done
+out=""
+for p in "${parts[@]}"; do
+    grep -q "^INFO: DONE $p in " "$T/ws-$p.log" || { bad "workspace fixture part $p did not complete"; grep -vE '^(PASS|FAIL|INFO)' "$T/ws-$p.log" | tail -15 | sed 's/^/    /'; }
+    out="$out$(cat "$T/ws-$p.log")"$'\n'
+done
 while IFS= read -r l; do
     case "$l" in
         "PASS: "*) ok "${l#PASS: }" ;;
@@ -114,7 +214,13 @@ acme/docs
 [ "$golden" = "$want" ] && ok "infer output is byte-identical to origin/main (golden)" || bad "infer golden differs: $golden"
 # Known holes on the Hub (routes/holes.ts): scans, state, organisations and held repositories, decisions by a person, the rule, the report, the queue (fixtures/control-holes.ts).
 mkdir -p "$T/holes"
-res="$(bun "$ROOT/tests/min/fixtures/control-holes.ts" "$ROOT" "$T/holes" 2>&1)"
+res="$(bun "$ROOT/tests/min/fixtures/control-holes.ts" "$ROOT" "$T/holes" 2>&1)"; holes_rc=$?
+[ "$holes_rc" = 0 ] || bad "control-holes exited $holes_rc"
+_min_enterprise_gate FEEDBACK "$holes_rc" "$res" \
+    "duplicate_redacted|FEEDBACK_CHECK duplicate_redacted" "rejected_no_run|FEEDBACK_CHECK rejected_no_run" \
+    "approved_incident|FEEDBACK_CHECK approved_incident" \
+    "redacted_example|PASS a consented payment report creates one redacted example linked to its signed release" \
+    "approved_followup|PASS a hosted feedback follow-up earns credit only through the same approved work and current signed payment boundary"
 while IFS= read -r l; do
     case "$l" in
         "PASS "*) ok "holes: ${l#PASS }" ;;
@@ -122,5 +228,36 @@ while IFS= read -r l; do
     esac
 done <<< "$res"
 grep -q '^PASS ' <<< "$res" || bad "holes: the driver printed no legs: $res"
+# Signing in to a company tool server, the door the Hub tool routes use (fixtures/tool-sign-in.ts).
+res="$(bun "$ROOT/tests/min/fixtures/tool-sign-in.ts" "$ROOT" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in
+        "  PASS: "*) ok "tool sign-in: ${l#  PASS: }" ;;
+        "  FAIL: "*) bad "tool sign-in: ${l#  FAIL: }" ;;
+    esac
+done <<< "$res"
+grep -qx 'SIGNIN-DONE' <<< "$res" || bad "tool sign-in: the driver did not finish: $res"
+# The steps of an incident of GET /v1/proposals (server/incident_steps.ts; fixtures/incident-steps.ts).
+mkdir -p "$T/incident-steps"
+res="$(bun "$ROOT/tests/min/fixtures/incident-steps.ts" "$ROOT" "$T/incident-steps" 2>&1)"; steps_rc=$?
+[ "$steps_rc" = 0 ] || bad "incident-steps exited $steps_rc"
+while IFS= read -r l; do
+    case "$l" in
+        "PASS "*) ok "incident steps: ${l#PASS }" ;;
+        "FAIL "*) bad "incident steps: ${l#FAIL }" ;;
+    esac
+done <<< "$res"
+grep -q '^PASS ' <<< "$res" || bad "incident steps: the driver printed no legs: $res"
+# Recovery nobody measured returns to Needs you, and a person confirms it (fixtures/incident-returns.ts).
+mkdir -p "$T/incident-returns"
+res="$(bun "$ROOT/tests/min/fixtures/incident-returns.ts" "$ROOT" "$T/incident-returns" 2>&1)"; returns_rc=$?
+[ "$returns_rc" = 0 ] || bad "incident-returns exited $returns_rc"
+while IFS= read -r l; do
+    case "$l" in
+        "PASS "*) ok "incident returns: ${l#PASS }" ;;
+        "FAIL "*) bad "incident returns: ${l#FAIL }" ;;
+    esac
+done <<< "$res"
+grep -q '^PASS ' <<< "$res" || bad "incident returns: the driver printed no legs: $res"
 
 finish

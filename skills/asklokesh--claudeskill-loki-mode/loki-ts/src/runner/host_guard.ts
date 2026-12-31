@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { REPO_ROOT } from "../util/paths.ts";
-import { envWithPwd } from "./worker_proc.ts";
+import { envWithPwd, killWithChildren } from "./worker_proc.ts";
 import { permissionPolicyMode } from "../providers/claude_flags.ts";
 import { allowFor, appendDenial, fenceDenied, fenceEnabled, harnessOutputs } from "../util/config_fence.ts";
 import { credentialStorePaths, ownedTempDir } from "../util/credential_env.ts";
@@ -197,7 +197,7 @@ const RAW_RULES: Array<[string, (c: string) => boolean]> = [
   ["pattern", (c) => inOrder(c, ["curl", "wget"], ["|"], ["sh"])],
   ["pattern", (c) => inOrder(c, ["rm "], LOKI_STATE) || c.includes("> .loki/council/") || c.includes("> .loki/config.yaml")],
   ["pattern", (c) => c.includes(".loki/polic") || inOrder(c, ["loki"], ["policy"], ["approve"]) || inOrder(c, ["check.js"], ["--approve"])], // policy self-protection (validate-bash.sh _policy_guard): a superset of its path and approve patterns; an ordinary "approve" stays in-process
-  ["pattern", (c) => inOrder(c, ["loki", "internal"], ["deploy", "ship", "policy"], ["to", "yes", "approve", "accept", "secrets", "database", "rollback", "incident", "down", "allow", "none"])], // the same guard's _PERSON_ONLY pattern, widened
+  ["pattern", (c) => inOrder(c, ["loki", "internal"], ["deploy", "ship", "policy"], ["to", "yes", "approve", "accept", "secrets", "database", "rollback", "reconcile-data", "recovery", "incident", "down", "allow", "none"])], // the same guard's _PERSON_ONLY pattern, widened
   ["pattern", (c) => c.includes("parts-off.json") || (inOrder(c, ["doctor"], ["--off", "--on"]) && inOrder(c, ["loki", "internal"]))], // its doctor alternative and its parts-off.json path
   ["pattern", (c) => inOrder(c, ["app-proof"], ["accept"]) && inOrder(c, ["loki", "internal"])], // _PERSON_ONLY's app-proof accept alternative (the script only looks at a segment that also names loki or internal)
   ["pattern", (c) => { const m = FORK_HEAD.exec(c); return m !== null && inOrder(c.slice(m.index + m[0].length), ["|"], ["&"]); }],
@@ -295,7 +295,7 @@ export async function runHostGuardScript(input: unknown, cwd: string, compiled: 
       stderr: "ignore",
     });
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; proc.kill(9); }, hookTimeoutSeconds() * 1000);
+    const timer = setTimeout(() => { timedOut = true; killWithChildren(proc); }, hookTimeoutSeconds() * 1000);
     proc.stdin.write(JSON.stringify(input));
     proc.stdin.end();
     let stdout: string;

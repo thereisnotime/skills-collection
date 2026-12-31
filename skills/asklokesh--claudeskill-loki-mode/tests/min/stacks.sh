@@ -6,7 +6,7 @@
 #   (The sample's one test is the old one, which passes without the change as well, so a run that could test reads
 #   NOT PROVEN with that reason; VERIFIED needs a check that fails without the change, util/label_gate.ts.)
 #   real tool on PATH:   the tests run and pass through the real mvn / gradle / dotnet.
-#                        Needs the tool and its package registry; otherwise it prints SKIP, and
+#                        Runs in a separate tool and registry profile from offline enterprise. Missing coverage prints SKIP, and
 #                        LOKI_STACKS_REQUIRE=1 (set it on a machine that has all three tools) turns a
 #                        SKIP into a failure.
 #   tool missing:        a PATH with no mvn / gradle / dotnet / javac: the outcome is not VERIFIED and
@@ -43,6 +43,16 @@ need bun
 need git
 need python3
 cd "$ROOT" || exit 2
+
+# `--matrix`: the stack rehearsal (fixtures/stack-matrix.ts), every supported runner through a correct fix, a wrong fix and a missing dependency, plus
+# unsupported runners; ends with a table. Needs npm and the language tools; a missing tool reads "not run" (LOKI_STACKS_REQUIRE=1 fails on it).
+if [ "${1:-}" = --matrix ]; then
+    need npm
+    echo "TEST: stack rehearsal (correct fix, wrong fix, missing dependency) on the stub provider"
+    mkdir -p "$T/matrix"
+    bun "$ROOT/tests/min/fixtures/stack-matrix.ts" "$ROOT" "$T/matrix"
+    exit $?
+fi
 
 echo "TEST: zero-config Maven, Gradle and .NET verification on the stub provider"
 
@@ -158,15 +168,17 @@ REALPATH_ENV="$PATH"
 # ---------------------------------------------------------------- real tool legs
 for spec in maven:mvn gradle:gradle dotnet:dotnet; do
     stack="${spec%%:*}"; tool="${spec##*:}"
-    if ! command -v "$tool" >/dev/null 2>&1; then
-        skip_or_fail "$stack real tool" "$tool is not on PATH"
+    if [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ] || [ -n "${LOKI_OFFLINE_DEPENDENCIES_ROOT:-}" ]; then
+        skip_or_fail "$stack-real-tool" "requires a separate tool and package-registry profile"
+    elif ! command -v "$tool" >/dev/null 2>&1; then
+        skip_or_fail "$stack-real-tool" "$tool is not on PATH"
     elif ! network_for "$stack"; then
-        skip_or_fail "$stack real tool" "$tool is present but its package registry is unreachable"
+        skip_or_fail "$stack-real-tool" "$tool is present but its package registry is unreachable"
     else
         new_repo "$stack" "real-$stack"
         run_loki "$stack" "real-$stack" "$FIX/bin:$REALPATH_ENV"
         case "$stack" in
-            gradle) DIAG_RERUN='gradle --version | head -8; PATH="'"$REALPATH_ENV"'" gradle cleanTest test --tests demo.CalcTest -i --console=plain -I /tmp/loki-gradle-init/test-logging.init.gradle; cat /tmp/loki-gradle-init/test-logging.init.gradle; ls build/test-results/test; head -c 1500 build/test-results/test/*.xml' ;;
+            gradle) DIAG_RERUN='gradle --version | head -8; PATH="'"$REALPATH_ENV"'" gradle cleanTest test --tests demo.CalcTest -i --console=plain; ls build/test-results/test; head -c 1500 build/test-results/test/*.xml' ;;
             dotnet) DIAG_RERUN='dotnet --info | head -20; PATH="'"$REALPATH_ENV"'" dotnet test Calc.Tests/Calc.Tests.csproj --filter FullyQualifiedName~CalculatorTests --nologo --logger "console;verbosity=normal"' ;;
             *) DIAG_RERUN="" ;;
         esac
@@ -188,7 +200,7 @@ if [ -f "$T/missing-maven/repo/.loki/state/repo-profile.json" ]; then
     NT="$(python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); print(sum(1 for c in p["commands"] if c.get("kind")=="test"))' "$T/missing-maven/repo/.loki/state/repo-profile.json")"
     [ "$NT" = 0 ] && ok "maven tool missing: the persisted repo profile holds no test row (baseline and brief unchanged)" || bad "maven tool missing: repo-profile.json holds $NT test row(s)"
 else
-    echo "  SKIP: persisted-profile check: no repo-profile.json was written by this run"
+    bad "maven tool missing: no repo-profile.json was written by this run"
 fi
 DOC="$(cd "$T/missing-maven/repo" && PATH="$FIX/bin:$CLEAN" ${TO[@]+"${TO[@]}"} "$BASH_BIN" "$ROOT/bin/loki" doctor --repo 2>&1)"
 case "$DOC" in *"mvn -B test"*"Apache Maven"*) ok "doctor --repo shows the maven command and how to install Maven" ;; *) bad "doctor --repo does not show 'mvn -B test' and 'Apache Maven'"; printf '%s\n' "$DOC" | tail -20 | sed 's/^/    | /' ;; esac
@@ -323,6 +335,19 @@ jq_eq "maven, gradle, dotnet and none are detected from files" '[d["stackMaven"]
 jq_eq "a .cs test gets the dotnet runner only when the repo has it" '[d["cs"], d["csNoRunner"]]' '["dotnet", null]'
 jq_eq "C# and Java test files are test files, a source file is not" '[d["isCs"], d["isJava"], d["notTest"]]' '[true, true, false]'
 jq_eq "the dotnet install hint names the SDK" '".NET SDK" in d["hint"]' 'true'
+# A settings save that rewrites loki.yaml wraps long scalars and escapes quotes; the command read back is the one that was set.
+YW="$(bun -e '
+import { yamlKey } from "./loki-ts/src/util/yaml_key.ts";
+const folded = String.raw`verify:
+  test_command: bash ci/test.sh --reporter dot
+    --timeout 5
+`;
+const quoted = String.raw`verify:
+  test_command: "bash ci/test.sh -k \"a b\" # all"
+`;
+console.log([folded, quoted].map((t) => yamlKey(t, "verify", "test_command")).join(" | "));
+' 2>&1)"
+[ "$YW" = 'bash ci/test.sh --reporter dot --timeout 5 | bash ci/test.sh -k "a b" # all' ] && ok "yaml: a folded scalar is joined and a quoted one keeps its escaped quotes and its #" || bad "yaml folded/quoted scalar gave: $YW"
 
 # ---------------------------------------------------------------- unsupported stack leg (FR05)
 new_repo ruby "unsupported-ruby"
@@ -383,6 +408,7 @@ case "$(printf '%s' "$PROFILE" | python3 -I -c 'import json,sys; d=json.loads(sy
 pj_eq "untestable: null with mvnw committed, null with a committed verify.test_command" '[d["whyMvnw"], d["whyCfg"]]' '[null, null]'
 pj_eq "untestable: ruby has no runner Loki can use" '"no test runner Loki can use" in d["whyRuby"]' 'true'
 pj_eq "untestable: a JS repo with no tests is null (the Wall harness can still verify)" 'd["whyJs"]' 'null'
+if sk="$(bun tests/min/fixtures/start-kinds.ts 2>&1)"; then ok "untestable: the start line names the checks Loki runs by kind of file"; else bad "start line by kind of file"; printf '%s\n' "$sk" | grep -v '^PASS' | head -8 | sed 's/^/    | /'; fi
 
 # ================================================================ REPO-GUIDES (project_model/guides.ts) =========================================
 # Loki follows the repository's own instructions for running its tests (LOKI_E10_REPO_GUIDES), and a test command cannot write the user's XDG dirs
@@ -605,6 +631,13 @@ console.log(out.join(" | "));' 2>&1 | tail -1)"
 NLW="tsx=npx --no-install tsx --test ./tests/a.test.ts | suite=npx --no-install tsx --test tests/**/*.test.ts | ran=0:--test ./tests/a.test.ts | imp=node --import tsx --test ./tests/a.test.ts | hop=npx --no-install tsx --test ./tests/a.test.ts | bare=node --test ./tests/a.test.ts | baresuite=node --test | shell=node --test ./tests/a.test.ts | off=node --test ./tests/a.test.ts"
 [ "$NLO" = "$NLW" ] && ok "declared node launcher: a node:test file and the node full suite run through the launcher the package's test script names (tsx, node --import, through a run hop); a bare node --test, a shell construct and =0 keep the default ($NLO)" || bad "declared node launcher: got '$NLO' want '$NLW'"
 
+# Gradle's init script is a file only this account can write, one per process, gone at its end; a file someone else left at a fixed path is never used. Plant: stack_tools.ts gradleInitScript back to join(tmpdir(), "loki-gradle-init").
+mkdir -p "$T/gi/loki-gradle-init" && printf 'throw new Error()\n' >"$T/gi/loki-gradle-init/test-logging.init.gradle" && chmod 0444 "$T/gi/loki-gradle-init/test-logging.init.gradle"
+gi="$(cd "$ROOT/loki-ts" && TMPDIR="$T/gi" bun --no-env-file -e '
+import { readFileSync, statSync } from "node:fs"; import { dirname } from "node:path";
+const { gradleInitScript } = await import("./src/util/stack_tools.ts"); const a = gradleInitScript(), b = gradleInitScript();
+console.log([a === b, a.includes("loki-gradle-init/"), readFileSync(a, "utf8").includes("afterTest"), (statSync(dirname(a)).mode & 0o777).toString(8), (statSync(a).mode & 0o777).toString(8)].join(" "));' 2>&1)"
+[ "$gi $(ls "$T/gi" | tr '\n' ' ')" = "true false true 700 600 loki-gradle-init " ] && ok "gradle: the init script lies in a private folder of this process and is removed at its end" || bad "gradle init script: $gi $(ls "$T/gi" | tr '\n' ' ')"
 # COMMANDS-TIMED: a time is said only from Loki's own run on the same commit, and only of a run that ended. Plant: tookS without the revision test.
 TK="$T/took"; mkdir -p "$TK/.loki/state" "$TK/none/.loki/state"
 TKO="$(cd "$ROOT" && TK="$TK" bun --no-env-file --config=/dev/null -e '
@@ -615,5 +648,42 @@ const write = (dir: string, s: number | null, suites: unknown[]) => fs.writeFile
 write(d, 40, [run("pytest -q", 190, false), run("go test ./...", 300, true)]); write(d + "/none", null, []);
 console.log([m.tookS(d, "aaa", "pytest -q"), m.tookS(d, "bbb", "pytest -q"), m.tookS(d, "aaa", "go test ./..."), m.profileBrief(d).includes("npm test (validated on the untouched tree) (took about 40 s in"), m.profileBrief(d + "/none") === "Repo commands (from the repo\x27s manifests, do not rediscover):\ntest: npm test"].map(String).join(" "));' 2>&1 | tail -1)"
 [ "$TKO" = "190 null null true true" ] && ok "commands timed: a suite measured on the revision is timed, another revision and a cut run are not, the brief says the time and is unchanged without one" || bad "commands timed: got '$TKO' want '190 null null true true'"
+
+# The closing reports of CTest, XCTest, Swift Testing and bazel test (util/check_result.ts toolSummary). Unit level, no tool needed.
+sc="$(bun "$ROOT/tests/min/fixtures/suite-counts.ts" "$ROOT" 2>&1)" && [[ "$sc" == *"PASS "* ]] || bad "suite counts: the driver did not finish"
+while IFS= read -r l; do case "$l" in PASS\ *) ok "suite counts: ${l#PASS }" ;; *) [ -n "$l" ] && bad "suite counts: ${l#FAIL }" ;; esac; done <<< "$sc"
+
+# RUSTUP-WORDS: a cargo that rustup cannot start, in rustup's own words, through the calls verify makes: runCheck (the check's reason), notRunReason on the stripped
+# output (the base run, as wall.ts calls it) and classifyCheck (the full suite). The stand-in cargo prints the message and exits as rustup or the shell would.
+RW="$T/rustup-words"; mkdir -p "$RW/bin" "$RW/repo" "$RW/empty"
+printf '#!/bin/sh\nd="$(dirname "$0")"\ncat "$d/msg" >&2\nexit "$(cat "$d/code")"\n' > "$RW/bin/cargo"; chmod +x "$RW/bin/cargo"
+RWO="$(cd "$ROOT" && RW="$RW" PATH="$RW/bin:$PATH" bun --no-env-file --config=/dev/null -e '
+const fs = await import("node:fs"), d = process.env.RW!;
+const v = await import("./loki-ts/src/engine10/stages/verify.ts"), cr = await import("./loki-ts/src/util/check_result.ts");
+const ctx = { repoDir: d + "/repo", baseSha: "", emit: () => {}, outputs: () => ({}) } as never;
+const check = async (path?: string) => v.runCheck(ctx, "cargo:t", "cargo", ["test"], new AbortController().signal, [] as never, { kind: "test", ...(path ? { path } : {}) });
+const see = async (msg: string, code = 1) => { fs.writeFileSync(d + "/bin/msg", msg); fs.writeFileSync(d + "/bin/code", String(code)); const c = await check(), out = cr.stripAnsi(msg), s = cr.classifyCheck({ kind: "test", ok: false, out }); return [c.result + " " + c.reason, cr.notRunReason(code, undefined, { cmd: "cargo", out }), s.result + " " + (s.reason ?? "")]; };
+const res = (n: string, ok: boolean, got: unknown) => console.log(ok ? "OK " + n : "NO " + n + ": " + JSON.stringify(got));
+const all = (fix: string) => ["not_run cargo could not be started (run: " + fix + ")", "cargo could not start, so no test ran (run: " + fix + ")", "not_run cargo could not be started (run: " + fix + ")"];
+const is = async (n: string, msg: string, fix: string) => { const got = await see(msg); res(n, JSON.stringify(got) === JSON.stringify(all(fix)), got); };
+const tc = "1.99.0-x86_64-unknown-linux-gnu", q = String.fromCharCode(39), esc = String.fromCharCode(27), absent = "toolchain " + q + tc + q + " is not installed\nhelp: run `rustup toolchain install` to install it\n";
+await is("a pinned toolchain that is not installed", "error: " + absent, "rustup toolchain install " + tc);
+await is("a toolchain without the cargo component", "error: " + q + "cargo" + q + " is not installed for the toolchain " + q + tc + q + ".\n", "rustup component add cargo --toolchain " + tc);
+await is("a missing cargo component with no toolchain name", "error: " + q + "cargo" + q + " is not installed for the toolchain\n", "rustup component add cargo");
+await is("no default toolchain", "error: rustup could not choose a version of cargo to run, because one wasn" + q + "t specified explicitly, and no default is configured.\n", "rustup default stable");
+await is("no override and no default", "error: no override and no default toolchain set\n", "rustup default stable");
+await is("colour, current rustup", esc + "[1m" + esc + "[91merror" + esc + "[0m: " + absent, "rustup toolchain install " + tc);
+await is("colour, older rustup with a terminfo reset", esc + "[1m" + esc + "[31merror: " + esc + "(B" + esc + "[m" + absent, "rustup toolchain install " + tc);
+for (const name of ["-v", "a;reboot", "$(id)"]) { const got = await see("error: toolchain " + q + name + q + " is not installed\n"); res("a toolchain named " + name + " is not repeated", got.every((x) => x.startsWith("not_run cargo could not") || x.startsWith("cargo could not")) && got.every((x) => !x.includes(name) && !x.includes("toolchain install")), got); }
+const ran = ["error: " + absent + "error: test failed, to rerun pass `--test cli`\n", "running 1 test\nerror: " + absent, "checking the hint\nerror: " + absent].map((out) => cr.classifyCheck({ kind: "test", ok: false, out }).result);
+res("a failing test that prints the words of rustup still fails", ran.every((x) => x === "fail"), ran);
+const note = "(install it: Rust with rustup from https://rustup.rs, then run: rustup default stable)";
+const gone = await see("bash: line 1: cargo: command not found\n", 127);
+res("a shell that finds no cargo keeps the install note and (not installed)", gone[0] === "not_run cargo could not be started (not installed) " + note && gone[1] === "cargo could not start, so no test ran " + note, gone);
+const none = await check(d + "/empty");
+res("no cargo on PATH keeps the install note", none.result === "not_run" && none.reason === "cargo not found on PATH " + note, none);
+' 2>&1)"
+[ "$(printf '%s\n' "$RWO" | grep -c '^OK ')" = 13 ] || bad "rustup words: the driver did not pass 13 cases: $(printf '%s\n' "$RWO" | grep -v '^OK ' | tail -8)"
+while IFS= read -r l; do case "$l" in "OK "*) ok "rustup words: ${l#OK }" ;; "NO "*) bad "rustup words: ${l#NO }" ;; esac; done <<< "$RWO"
 
 finish

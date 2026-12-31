@@ -24,123 +24,29 @@ fi
 _LOKI_CONFIG_MAP_SOURCED=1
 
 #===============================================================================
-# 2a. Canonical mapping array (47 keys)
+# 2a. Canonical mapping array
 #
-# Copied verbatim from parse_simple_yaml's set_from_yaml calls in the removed
-# autonomy/run.sh, so env-var names matched the legacy loop. model.compaction_interval is EXCLUDED
-# (no runtime consumer). This is the YAML/config-file surface ONLY; the
-# settings.json schema (_load_json_settings) stays separate by design.
+# Taken from parse_simple_yaml's set_from_yaml calls in the removed
+# autonomy/run.sh, so env-var names matched the legacy loop. A key with no reader moves to
+# LOKI_CONFIG_IGNORED. model.compaction_interval is EXCLUDED (no runtime consumer). This is the
+# YAML/config-file surface ONLY; the settings.json schema (_load_json_settings) stays separate by design.
 #===============================================================================
 LOKI_CONFIG_MAP=(
-    # core
-    "core.max_retries:LOKI_MAX_RETRIES"
-    "core.base_wait:LOKI_BASE_WAIT"
-    "core.max_wait:LOKI_MAX_WAIT"
-    "core.skip_prereqs:LOKI_SKIP_PREREQS"
     # dashboard
-    "dashboard.enabled:LOKI_DASHBOARD"
     "dashboard.port:LOKI_DASHBOARD_PORT"
-    # resources
-    "resources.check_interval:LOKI_RESOURCE_CHECK_INTERVAL"
-    "resources.cpu_threshold:LOKI_RESOURCE_CPU_THRESHOLD"
-    "resources.mem_threshold:LOKI_RESOURCE_MEM_THRESHOLD"
     # security
-    "security.staged_autonomy:LOKI_STAGED_AUTONOMY"
-    "security.max_parallel_agents:LOKI_MAX_PARALLEL_AGENTS"
-    "security.sandbox_mode:LOKI_SANDBOX_MODE"
     "security.allowed_paths:LOKI_ALLOWED_PATHS"
     "security.blocked_commands:LOKI_BLOCKED_COMMANDS"
-    # phases
-    "phases.unit_tests:LOKI_PHASE_UNIT_TESTS"
-    "phases.api_tests:LOKI_PHASE_API_TESTS"
-    "phases.e2e_tests:LOKI_PHASE_E2E_TESTS"
-    "phases.security:LOKI_PHASE_SECURITY"
-    "phases.integration:LOKI_PHASE_INTEGRATION"
-    "phases.code_review:LOKI_PHASE_CODE_REVIEW"
-    "phases.web_research:LOKI_PHASE_WEB_RESEARCH"
-    "phases.performance:LOKI_PHASE_PERFORMANCE"
-    "phases.accessibility:LOKI_PHASE_ACCESSIBILITY"
-    "phases.regression:LOKI_PHASE_REGRESSION"
-    "phases.uat:LOKI_PHASE_UAT"
     # completion
     # completion.uncertainty
     # model (model.planning/development/fast are T1-only; verified env vars)
     "model.planning:LOKI_MODEL_PLANNING"
     "model.development:LOKI_MODEL_DEVELOPMENT"
     "model.fast:LOKI_MODEL_FAST"
-    # parallel
-    "parallel.enabled:LOKI_PARALLEL_MODE"
-    "parallel.max_worktrees:LOKI_MAX_WORKTREES"
-    "parallel.max_sessions:LOKI_MAX_PARALLEL_SESSIONS"
-    "parallel.testing:LOKI_PARALLEL_TESTING"
-    "parallel.docs:LOKI_PARALLEL_DOCS"
-    "parallel.blog:LOKI_PARALLEL_BLOG"
-    "parallel.auto_merge:LOKI_AUTO_MERGE"
     # complexity
     "complexity.tier:LOKI_COMPLEXITY"
-    # github
-    "github.import:LOKI_GITHUB_IMPORT"
-    "github.pr:LOKI_GITHUB_PR"
-    "github.sync:LOKI_GITHUB_SYNC"
-    "github.repo:LOKI_GITHUB_REPO"
-    "github.labels:LOKI_GITHUB_LABELS"
-    "github.milestone:LOKI_GITHUB_MILESTONE"
-    "github.assignee:LOKI_GITHUB_ASSIGNEE"
-    "github.limit:LOKI_GITHUB_LIMIT"
-    "github.pr_label:LOKI_GITHUB_PR_LABEL"
     # notifications
     "notifications.enabled:LOKI_NOTIFY_DESKTOP"
-)
-
-# Annotations for `config example|schema` generation. Maps a nested.path to a
-# one-line human comment. Only used by the generators; absence is harmless.
-LOKI_CONFIG_COMMENTS=(
-    "core.max_retries:Max retry attempts for rate limits and transient failures"
-    "core.base_wait:Base wait time in seconds for exponential backoff"
-    "core.max_wait:Maximum wait time in seconds"
-    "core.skip_prereqs:Skip prerequisite checks (not recommended)"
-    "dashboard.enabled:Enable web dashboard"
-    "dashboard.port:Dashboard port"
-    "resources.check_interval:Check resources every N seconds"
-    "resources.cpu_threshold:CPU percentage threshold to warn"
-    "resources.mem_threshold:Memory percentage threshold to warn"
-    "security.staged_autonomy:Require approval before execution (staged autonomy)"
-    "security.max_parallel_agents:Limit concurrent agent spawning"
-    "security.sandbox_mode:Run in sandboxed container (requires Docker)"
-    "security.allowed_paths:Comma-separated paths agents can modify (empty = all)"
-    "security.blocked_commands:Comma-separated blocked shell commands"
-    "phases.unit_tests:Enable unit test phase"
-    "phases.api_tests:Enable API test phase"
-    "phases.e2e_tests:Enable end-to-end test phase"
-    "phases.security:Enable security phase"
-    "phases.integration:Enable integration phase"
-    "phases.code_review:Enable code review phase"
-    "phases.web_research:Enable web research phase"
-    "phases.performance:Enable performance phase"
-    "phases.accessibility:Enable accessibility phase"
-    "phases.regression:Enable regression phase"
-    "phases.uat:Enable UAT phase"
-    "model.planning:Model for the planning tier"
-    "model.development:Model for the development tier"
-    "model.fast:Model for the fast tier"
-    "parallel.enabled:Enable git worktree-based parallelism"
-    "parallel.max_worktrees:Maximum parallel worktrees"
-    "parallel.max_sessions:Maximum concurrent sessions"
-    "parallel.testing:Run testing stream in parallel"
-    "parallel.docs:Run documentation stream in parallel"
-    "parallel.blog:Run blog stream if site has blog"
-    "parallel.auto_merge:Auto-merge completed features"
-    "complexity.tier:Force complexity tier: auto, simple, moderate, complex, enterprise"
-    "github.import:Import open issues as tasks"
-    "github.pr:Create PR when feature complete"
-    "github.sync:Sync status back to issues"
-    "github.repo:Override repo detection (owner/repo)"
-    "github.labels:Filter by labels (comma-separated)"
-    "github.milestone:Filter by milestone"
-    "github.assignee:Filter by assignee"
-    "github.limit:Max issues to import"
-    "github.pr_label:Label for PRs (empty = no label)"
-    "notifications.enabled:Enable desktop notifications"
 )
 
 #===============================================================================
@@ -149,7 +55,7 @@ LOKI_CONFIG_COMMENTS=(
 # YAML/JSON are bound to LOKI_CONFIG_MAP (only mapped nested.path keys are read),
 # so a typo or unadvertised key in those formats is simply ignored. The .env
 # format reads keys directly, so without a membership check ANY LOKI_* key would
-# be accepted -- a typo (LOKI_MAX_RETRIE) or unadvertised key would silently pass
+# be accepted -- a misspelled name or unadvertised key would silently pass
 # `config validate` and (for the loader) be exported. To bring .env to parity, an
 # .env LOKI_ key is accepted only if it is either:
 #   (a) a config-map env var ("${LOKI_CONFIG_MAP[@]##*:}"), OR
@@ -160,17 +66,62 @@ LOKI_CONFIG_COMMENTS=(
 # deployments. Each entry below cites its consumer; do NOT add a var here without
 # one.
 # Removed settings that an existing config file may still hold: accepted and ignored with one line, so the file
-# still validates. Each entry is <yaml key prefix>|<env var prefix>|<why it does nothing>.
+# still validates. Each entry is <yaml key>|<env var>|<why it does nothing>. A yaml key also covers what is nested
+# under it; an env var is a glob, so only one ending in * covers longer names (one row per key otherwise, so a
+# misspelling stays unknown). A yaml key of - is a setting that never had one.
 LOKI_CONFIG_IGNORED=(
-    "completion.council|LOKI_COUNCIL_|the completion council was removed with the legacy loop; nothing reads it"
-    "completion|LOKI_COMPLETION_PROMISE|the completion section (promise, max_iterations, uncertainty) belonged to the removed legacy loop; a Loki 10 run ends at its verdict"
-    "completion|LOKI_MAX_ITERATIONS|the completion section (promise, max_iterations, uncertainty) belonged to the removed legacy loop; a Loki 10 run ends at its verdict"
-    "completion|LOKI_UNCERTAINTY_|the completion section (promise, max_iterations, uncertainty) belonged to the removed legacy loop; a Loki 10 run ends at its verdict"
-    "completion.perpetual_mode|LOKI_PERPETUAL_MODE|perpetual mode belonged to the removed legacy loop; a Loki 10 run ends at its verdict"
-    "model.prompt_repetition|LOKI_PROMPT_REPETITION|prompt repetition was read only by the removed legacy loop; nothing reads it"
-    "model.confidence_routing|LOKI_CONFIDENCE_ROUTING|confidence routing was read only by the removed legacy loop, which never acted on it; nothing reads it"
-    "model.autonomy_mode|LOKI_AUTONOMY_MODE|autonomy modes belonged to the removed legacy loop; nothing reads this"
-    "security.audit_log|LOKI_AUDIT_LOG|the dashboard audit log was removed; a run's record is .loki/runs/<id>/events.jsonl and its receipt"
+    "core.max_retries|LOKI_MAX_RETRIES|retry settings were read only by the removed legacy loop; nothing reads it"
+    "core.base_wait|LOKI_BASE_WAIT|retry settings were read only by the removed legacy loop; nothing reads it"
+    "core.max_wait|LOKI_MAX_WAIT|retry settings were read only by the removed legacy loop; nothing reads it"
+    "dashboard.enabled|LOKI_DASHBOARD|no config file turns the dashboard on or off; set LOKI_DASHBOARD=true in the environment"
+    "notifications.sound|LOKI_NOTIFY_SOUND|an older config template wrote it; no sound setting is read"
+    "completion.council|LOKI_COUNCIL_*|the completion council was removed with the legacy loop; nothing reads it"
+    "completion|LOKI_COMPLETION_PROMISE*|the completion section (promise, max_iterations, uncertainty) belonged to the removed legacy loop; a Loki 10 run ends at its verdict"
+    "completion|LOKI_MAX_ITERATIONS*|the completion section (promise, max_iterations, uncertainty) belonged to the removed legacy loop; a Loki 10 run ends at its verdict"
+    "completion|LOKI_UNCERTAINTY_*|the completion section (promise, max_iterations, uncertainty) belonged to the removed legacy loop; a Loki 10 run ends at its verdict"
+    "completion.perpetual_mode|LOKI_PERPETUAL_MODE*|perpetual mode belonged to the removed legacy loop; a Loki 10 run ends at its verdict"
+    "model.prompt_repetition|LOKI_PROMPT_REPETITION*|prompt repetition was read only by the removed legacy loop; nothing reads it"
+    "model.confidence_routing|LOKI_CONFIDENCE_ROUTING*|confidence routing was read only by the removed legacy loop, which never acted on it; nothing reads it"
+    "model.autonomy_mode|LOKI_AUTONOMY_MODE*|autonomy modes belonged to the removed legacy loop; nothing reads this"
+    "security.audit_log|LOKI_AUDIT_LOG*|the dashboard audit log was removed; a run's record is .loki/runs/<id>/events.jsonl and its receipt"
+    "core.skip_prereqs|LOKI_SKIP_PREREQS|the prerequisite check it skipped belonged to the removed legacy loop; nothing reads it"
+    "resources.check_interval|LOKI_RESOURCE_CHECK_INTERVAL|resource monitoring belonged to the removed legacy loop; nothing reads it"
+    "resources.cpu_threshold|LOKI_RESOURCE_CPU_THRESHOLD|resource monitoring belonged to the removed legacy loop; nothing reads it"
+    "resources.mem_threshold|LOKI_RESOURCE_MEM_THRESHOLD|resource monitoring belonged to the removed legacy loop; nothing reads it"
+    "security.staged_autonomy|LOKI_STAGED_AUTONOMY|staged autonomy belonged to the removed legacy loop; nothing reads it"
+    "security.max_parallel_agents|LOKI_MAX_PARALLEL_AGENTS|the limit on concurrent agents belonged to the removed legacy loop; nothing reads it"
+    "security.sandbox_mode|LOKI_SANDBOX_MODE|the sandbox switch belonged to the removed legacy loop; nothing reads it (to isolate a run use loki start --isolation container)"
+    "phases.unit_tests|LOKI_PHASE_UNIT_TESTS|phase switches belonged to the removed legacy loop; nothing reads it"
+    "phases.api_tests|LOKI_PHASE_API_TESTS|phase switches belonged to the removed legacy loop; nothing reads it"
+    "phases.e2e_tests|LOKI_PHASE_E2E_TESTS|phase switches belonged to the removed legacy loop; nothing reads it"
+    "phases.security|LOKI_PHASE_SECURITY|phase switches belonged to the removed legacy loop; nothing reads it"
+    "phases.integration|LOKI_PHASE_INTEGRATION|phase switches belonged to the removed legacy loop; nothing reads it"
+    "phases.code_review|LOKI_PHASE_CODE_REVIEW|phase switches belonged to the removed legacy loop; nothing reads it"
+    "phases.web_research|LOKI_PHASE_WEB_RESEARCH|phase switches belonged to the removed legacy loop; nothing reads it"
+    "phases.performance|LOKI_PHASE_PERFORMANCE|phase switches belonged to the removed legacy loop; nothing reads it"
+    "phases.accessibility|LOKI_PHASE_ACCESSIBILITY|phase switches belonged to the removed legacy loop; nothing reads it"
+    "phases.regression|LOKI_PHASE_REGRESSION|phase switches belonged to the removed legacy loop; nothing reads it"
+    "phases.uat|LOKI_PHASE_UAT|phase switches belonged to the removed legacy loop; nothing reads it"
+    "parallel.enabled|LOKI_PARALLEL_MODE|worktree parallelism belonged to the removed legacy loop; nothing reads it"
+    "parallel.max_worktrees|LOKI_MAX_WORKTREES|worktree parallelism belonged to the removed legacy loop; nothing reads it"
+    "parallel.max_sessions|LOKI_MAX_PARALLEL_SESSIONS|worktree parallelism belonged to the removed legacy loop; nothing reads it"
+    "parallel.testing|LOKI_PARALLEL_TESTING|worktree parallelism belonged to the removed legacy loop; nothing reads it"
+    "parallel.docs|LOKI_PARALLEL_DOCS|worktree parallelism belonged to the removed legacy loop; nothing reads it"
+    "parallel.blog|LOKI_PARALLEL_BLOG|worktree parallelism belonged to the removed legacy loop; nothing reads it"
+    "parallel.auto_merge|LOKI_AUTO_MERGE|worktree parallelism belonged to the removed legacy loop; nothing reads it"
+    "github.import|LOKI_GITHUB_IMPORT|the GitHub issue settings belonged to the removed legacy loop; nothing reads it"
+    "github.pr|LOKI_GITHUB_PR|the GitHub issue settings belonged to the removed legacy loop; nothing reads it"
+    "github.sync|LOKI_GITHUB_SYNC|the GitHub issue settings belonged to the removed legacy loop; nothing reads it"
+    "github.repo|LOKI_GITHUB_REPO|the GitHub issue settings belonged to the removed legacy loop; nothing reads it"
+    "github.labels|LOKI_GITHUB_LABELS|the GitHub issue settings belonged to the removed legacy loop; nothing reads it"
+    "github.milestone|LOKI_GITHUB_MILESTONE|the GitHub issue settings belonged to the removed legacy loop; nothing reads it"
+    "github.assignee|LOKI_GITHUB_ASSIGNEE|the GitHub issue settings belonged to the removed legacy loop; nothing reads it"
+    "github.limit|LOKI_GITHUB_LIMIT|the GitHub issue settings belonged to the removed legacy loop; nothing reads it"
+    "github.pr_label|LOKI_GITHUB_PR_LABEL|the GitHub issue settings belonged to the removed legacy loop; nothing reads it"
+    "-|LOKI_SPAWN_TIMEOUT|agent spawning belonged to the removed legacy loop; nothing reads it"
+    "-|LOKI_SPAWN_RETRIES|agent spawning belonged to the removed legacy loop; nothing reads it"
+    "-|LOKI_BLIND_VALIDATION|blind validation belonged to the removed legacy loop; nothing reads it"
+    "-|LOKI_ADVERSARIAL_TESTING|adversarial testing belonged to the removed legacy loop; nothing reads it"
 )
 
 # The ignored entry for a dotted YAML key or a LOKI_ env name, or nothing.
@@ -178,7 +129,17 @@ loki_config_ignored_reason() {
     local key="$1" entry yk ek
     for entry in "${LOKI_CONFIG_IGNORED[@]}"; do
         yk="${entry%%|*}"; ek="${entry#*|}"; ek="${ek%%|*}"
-        case "$key" in "$yk"|"$yk".*|"$ek"*) printf '%s\n' "${entry##*|}"; return 0 ;; esac
+        [ "$yk" != - ] || yk="$ek" # no YAML key: the placeholder itself must not match one
+        case "$key" in "$yk"|"$yk".*|$ek) printf '%s\n' "${entry##*|}"; return 0 ;; esac
+    done
+    return 1
+}
+
+# Return 0 if a removed setting was nested under this section name, so the section left empty is not a typo.
+loki_config_ignored_section() {
+    local section="$1" entry
+    for entry in "${LOKI_CONFIG_IGNORED[@]}"; do
+        case "${entry%%|*}" in "$section".*) return 0 ;; esac
     done
     return 1
 }
@@ -191,10 +152,6 @@ LOKI_ENV_EXTRA_ALLOWLIST=(
     LOKI_BUDGET_LIMIT        # e10ext/budget_cap.ts (cost cap)
     LOKI_PROVIDER            # engine10/supervisor.ts (provider select)
     LOKI_MAX_TIER            # util/claude_model.ts, providers/claude.sh (tier cap)
-    LOKI_BLIND_VALIDATION    # autonomy/loki config show (consumer was run.sh)
-    LOKI_ADVERSARIAL_TESTING # autonomy/loki config show (consumer was run.sh)
-    LOKI_SPAWN_TIMEOUT       # no consumer since run.sh was removed
-    LOKI_SPAWN_RETRIES       # no consumer since run.sh was removed
 )
 
 # Return 0 if an .env LOKI_ key is a recognized var (config-map member OR an
@@ -262,12 +219,21 @@ loki_validate_value() {
     return 0
 }
 
+# Only mikefarah yq speaks the syntax used here. Another `yq` on PATH (the jq
+# wrapper) is treated as absent so the fallback parsers run.
+loki_config_yq_ok() {
+    local v
+    v="$(yq --version 2>/dev/null || true)"
+    case "$v" in *mikefarah*) return 0 ;; esac
+    return 1
+}
+
 # YAML scalar extractor for the no-yq fallback. Resolves a FULL nested dotted
 # path (e.g. completion.council.enabled) by descending indentation, so keys
 # that share a last segment (dashboard.enabled vs notifications.enabled) never
 # collide. Prints the scalar value (one line) or nothing if the path is absent.
 # Pure awk so it is portable across GNU and BSD (POSIX classes, no \s, no sed
-# quirks). Mirrors what `yq eval ".$path // \"\""` would return for scalars.
+# quirks). Mirrors what `yq eval ".$path | select(. != null)"` returns for scalars.
 loki_yaml_fallback_extract() {
     local file="$1" dotted_path="$2"
     [ -f "$file" ] || return 0
@@ -303,8 +269,10 @@ loki_yaml_fallback_extract() {
                         if (qi > 0) val = substr(rest2, 1, qi - 1)
                         else val = rest2
                     } else {
-                        # Unquoted: drop a trailing comment, then trailing space.
-                        sub(/[[:space:]]*#.*$/, "", val)
+                        # Unquoted: a comment starts at "#" only after a space
+                        # or as the whole value. Then drop trailing space.
+                        if (val ~ /^#/) val = ""
+                        sub(/[[:space:]]+#.*$/, "", val)
                         sub(/[[:space:]]+$/, "", val)
                     }
                     print val
@@ -512,6 +480,8 @@ loki_parse_env_file() {
         key="${key%"${key##*[![:space:]]}"}"
         # Trim leading whitespace on value (a quoted value preserves inner spaces).
         val="${val#"${val%%[![:space:]]*}"}"
+        # Trim trailing whitespace and the CR of a CRLF file.
+        val="${val%"${val##*[![:space:]]}"}"
         # Strip one layer of matching surrounding quotes.
         if [[ "$val" == \"*\" && ${#val} -ge 2 ]]; then
             val="${val:1:${#val}-2}"
@@ -549,12 +519,12 @@ loki_parse_yaml_file() {
     local override="${2:-1}"
     local mapping yaml_path env_var value
     local have_yq=0
-    command -v yq >/dev/null 2>&1 && have_yq=1
+    loki_config_yq_ok && have_yq=1
     for mapping in "${LOKI_CONFIG_MAP[@]}"; do
         yaml_path="${mapping%%:*}"
         env_var="${mapping##*:}"
         if [ "$have_yq" = "1" ]; then
-            value="$(yq eval ".$yaml_path // \"\"" "$file" 2>/dev/null || true)"
+            value="$(yq eval ".$yaml_path | select(. != null)" "$file" 2>/dev/null || true)"
         else
             # No-yq fallback: resolve the FULL nested dotted path by indentation
             # so same-last-segment keys (dashboard.enabled vs notifications.enabled)
@@ -584,12 +554,12 @@ loki_parse_json_file() {
     local file="$1"
     local override="${2:-1}"
 
-    if command -v yq >/dev/null 2>&1; then
+    if loki_config_yq_ok; then
         local mapping yaml_path env_var value
         for mapping in "${LOKI_CONFIG_MAP[@]}"; do
             yaml_path="${mapping%%:*}"
             env_var="${mapping##*:}"
-            value="$(yq eval -p=json ".$yaml_path // \"\"" "$file" 2>/dev/null || true)"
+            value="$(yq eval -p=json ".$yaml_path | select(. != null)" "$file" 2>/dev/null || true)"
             if [ "$value" = "null" ]; then value=""; fi
             if [ -z "$value" ]; then continue; fi
             if [[ "$value" != *'${'* ]] && loki_value_looks_secret "$value"; then
@@ -615,7 +585,8 @@ loki_parse_json_file() {
     done
     local emitted
     emitted="$(_LOKI_CFG_JSON="$file" _LOKI_CFG_MAP="$map_str" python3 -c '
-import json, os, sys
+import sys; sys.path = [p for p in sys.path if p] # modules come from Python, not the working folder
+import json, os
 
 def get_nested(d, key):
     cur = d
@@ -663,6 +634,26 @@ for line in os.environ.get("_LOKI_CFG_MAP", "").splitlines():
     done <<< "$emitted"
 }
 
+# A YAML or JSON load reads only mapped keys, so name the removed settings the file still holds.
+loki_config_note_ignored() {
+    local file="$1" fmt="$2" keys="" key reason entry rc=0
+    keys="$(loki_config_unknown_keys "$file" "$fmt")" || rc=$?
+    # No parser for the whole key set: look up each removed key in the YAML directly.
+    if [ "$rc" = 2 ] && [ "$fmt" = yaml ]; then
+        for entry in "${LOKI_CONFIG_IGNORED[@]}"; do
+            key="${entry%%|*}"
+            [ "$key" != "-" ] || continue
+            [ -z "$(loki_yaml_fallback_extract "$file" "$key" || true)" ] || keys+="$key"$'\n'
+        done
+    fi
+    while IFS= read -r key; do
+        [ -n "$key" ] || continue
+        if reason="$(loki_config_ignored_reason "$key")"; then
+            printf 'loki: config: %s is ignored: %s\n' "$key" "$reason" >&2
+        fi
+    done <<< "$keys"
+}
+
 #===============================================================================
 # 4 (top). loki_apply_config_file <path> [override]
 #===============================================================================
@@ -703,8 +694,8 @@ loki_apply_config_file() {
     fmt="$(loki_detect_config_format "$path")"
     case "$fmt" in
         env)  loki_parse_env_file "$path" "$override" ;;
-        yaml) loki_parse_yaml_file "$path" "$override" ;;
-        json) loki_parse_json_file "$path" "$override" ;;
+        yaml) loki_config_note_ignored "$path" yaml; loki_parse_yaml_file "$path" "$override" ;;
+        json) loki_config_note_ignored "$path" json; loki_parse_json_file "$path" "$override" ;;
         *)
             printf 'loki: config: cannot detect format for %s (expected .env/.yaml/.yml/.json or recognizable content)\n' "$path" >&2
             return 1
@@ -752,63 +743,10 @@ loki_maybe_apply_config_file() {
 }
 
 #===============================================================================
-# 6. Generators: config example / schema (from LOKI_CONFIG_MAP, never drift)
+# 6. Generator: config schema (from LOKI_CONFIG_MAP, never drifts)
 #===============================================================================
 
-# Look up the comment for a path (LOKI_CONFIG_COMMENTS). Echoes "" if absent.
-_loki_config_comment_for() {
-    local want="$1"
-    local entry
-    for entry in "${LOKI_CONFIG_COMMENTS[@]}"; do
-        if [ "${entry%%:*}" = "$want" ]; then
-            printf '%s' "${entry#*:}"
-            return 0
-        fi
-    done
-    printf ''
-}
-
-# Emit an annotated nested YAML skeleton generated from LOKI_CONFIG_MAP.
-loki_config_generate_example() {
-    printf '# Loki Mode Configuration File (generated by: loki config example)\n'
-    printf '# Copy to .loki/config.yaml, or pass with: loki start --config <path>\n'
-    printf '# Precedence: CLI flags > --config file > ambient env > auto .loki/config.yaml > defaults\n'
-    printf '# Secrets: never inline. Reference an env var with ${VAR_NAME}.\n'
-    printf '\n'
-    local mapping path top sub leaf comment
-    local cur_top="" cur_sub=""
-    for mapping in "${LOKI_CONFIG_MAP[@]}"; do
-        path="${mapping%%:*}"
-        # Split into up to 3 segments: top.[sub.]leaf
-        local IFS_save="$IFS"
-        IFS='.' read -r p1 p2 p3 <<< "$path"
-        IFS="$IFS_save"
-        if [ -n "$p3" ]; then
-            top="$p1"; sub="$p2"; leaf="$p3"
-        else
-            top="$p1"; sub=""; leaf="$p2"
-        fi
-        comment="$(_loki_config_comment_for "$path")"
-        if [ "$top" != "$cur_top" ]; then
-            cur_top="$top"; cur_sub=""
-            printf '%s:\n' "$top"
-        fi
-        if [ -n "$sub" ]; then
-            if [ "$sub" != "$cur_sub" ]; then
-                cur_sub="$sub"
-                printf '  %s:\n' "$sub"
-            fi
-            [ -n "$comment" ] && printf '    # %s\n' "$comment"
-            printf '    %s:\n' "$leaf"
-        else
-            cur_sub=""
-            [ -n "$comment" ] && printf '  # %s\n' "$comment"
-            printf '  %s:\n' "$leaf"
-        fi
-    done
-}
-
-# Emit a machine-readable key -> LOKI_ENV_VAR table.
+# Emit a machine-readable key -> env var table.
 loki_config_generate_schema() {
     printf '# key\tenv_var\n'
     local mapping
@@ -835,6 +773,7 @@ loki_config_generate_schema() {
 # Exit status is the SIGNAL, not just the stdout:
 #   0  checked; any unknown keys are on stdout (empty stdout = genuinely clean)
 #   2  COULD NOT CHECK (no usable parser). Callers must NOT read this as clean.
+#   3  the file does not parse, or its top level is not a mapping.
 #
 # The earlier version returned 0 on both, so `config validate` printed "OK" and
 # exit 0 for a YAML file full of bogus keys on a host with no parser. That is an
@@ -853,20 +792,21 @@ loki_config_unknown_keys() {
     # either parser the walk no-ops and YAML validates as it did before -- a
     # missing parser must not invent a verdict.
     local scratch_json=""
-    if [ "$fmt" = "yaml" ] && ! python3 -c "import yaml" >/dev/null 2>&1; then
-        command -v yq >/dev/null 2>&1 || return 2
+    if [ "$fmt" = "yaml" ] && ! python3 -c "import sys; sys.path = [p for p in sys.path if p]; import yaml" >/dev/null 2>&1; then
+        loki_config_yq_ok || return 2
         scratch_json="$(mktemp "${TMPDIR:-/tmp}/loki-cfg-uk.XXXXXX")" || return 2
         if ! yq eval -o=json '.' "$file" > "$scratch_json" 2>/dev/null; then
-            rm -f "$scratch_json"; return 2
+            rm -f "$scratch_json"; return 3
         fi
-        file="$scratch_json"; fmt="json"
+        file="$scratch_json"; fmt="yamljson"
     fi
 
-    local map_str="" mapping
+    local map_str="" mapping py_rc=0
     for mapping in "${LOKI_CONFIG_MAP[@]}"; do map_str+="${mapping%%:*}"$'\n'; done
 
     _LOKI_UK_FILE="$file" _LOKI_UK_FMT="$fmt" _LOKI_UK_MAP="$map_str" python3 -c '
-import json, os, sys
+import sys; sys.path = [p for p in sys.path if p] # modules come from Python, not the working folder
+import json, os
 
 path = os.environ["_LOKI_UK_FILE"]
 fmt = os.environ["_LOKI_UK_FMT"]
@@ -890,20 +830,32 @@ ALLOW = {"version", "template", "created", "name", "description"}
 try:
     if fmt == "json":
         with open(path) as f:
-            data = json.load(f)
+            docs = [json.load(f)]
+    elif fmt == "yamljson":
+        # yq output: one JSON value per YAML document.
+        with open(path) as f:
+            text = f.read().strip()
+        docs, pos = [], 0
+        while pos < len(text):
+            doc, pos = json.JSONDecoder().raw_decode(text, pos)
+            docs.append(doc)
+            while pos < len(text) and text[pos].isspace():
+                pos += 1
     else:
         try:
             import yaml
         except ImportError:
             sys.exit(0)
         with open(path) as f:
-            data = yaml.safe_load(f)
+            docs = list(yaml.safe_load_all(f))
 except Exception:
-    # A malformed file is out of scope here -- the parsers report it.
-    sys.exit(0)
+    sys.exit(3)
 
-if not isinstance(data, dict):
-    sys.exit(0)
+# An empty YAML document is fine; a JSON null is not a mapping.
+if fmt != "json":
+    docs = [d for d in docs if d is not None]
+if not all(isinstance(d, dict) for d in docs):
+    sys.exit(3)
 
 unknown = []
 
@@ -918,16 +870,18 @@ def walk(node, prefix):
             continue
         unknown.append(dotted)
 
-walk(data, "")
+for data in docs:
+    walk(data, "")
 for u in unknown:
     print(u)
-' 2>/dev/null
-    # Always succeed: this helper reports keys on stdout, and a parser that
+' 2>/dev/null || py_rc=$?
+    # Apart from 3, succeed: this helper reports keys on stdout, and a parser that
     # cannot run must degrade to "nothing to report" rather than failing the
-    # caller. The `[ -n ... ] && rm` form would return non-zero on the common
-    # empty-scratch path and discard the captured output, so clean up with an
-    # unconditional rm on a possibly-empty path instead.
-    rm -f "${scratch_json:-/dev/null}" 2>/dev/null
+    # caller. The scratch path is usually empty: `rm -f ""` removes nothing and
+    # succeeds. It must never name a stand-in path: run as root, `rm` of
+    # /dev/null removes the device from the machine.
+    rm -f -- "${scratch_json:-}" 2>/dev/null || true
+    [ "$py_rc" != 3 ] || return 3
     return 0
 }
 
@@ -974,6 +928,7 @@ loki_config_validate_file() {
                         key="${line%%=*}"; val="${line#*=}"
                         key="${key#"${key%%[![:space:]]*}"}"; key="${key%"${key##*[![:space:]]}"}"
                         val="${val#"${val%%[![:space:]]*}"}"
+                        val="${val%"${val##*[![:space:]]}"}"
                         if [[ "$val" == \"*\" && ${#val} -ge 2 ]]; then val="${val:1:${#val}-2}";
                         elif [[ "$val" == \'*\' && ${#val} -ge 2 ]]; then val="${val:1:${#val}-2}"; fi
                         printf '%s\t%s\n' "$key" "$val"
@@ -981,11 +936,11 @@ loki_config_validate_file() {
                     ;;
                 (yaml)
                     local mapping yaml_path env_var value have_yq=0
-                    if command -v yq >/dev/null 2>&1; then have_yq=1; fi
+                    if loki_config_yq_ok; then have_yq=1; fi
                     for mapping in "${LOKI_CONFIG_MAP[@]}"; do
                         yaml_path="${mapping%%:*}"; env_var="${mapping##*:}"
                         if [ "$have_yq" = 1 ]; then
-                            value="$(yq eval ".$yaml_path // \"\"" "$f" 2>/dev/null || true)"
+                            value="$(yq eval ".$yaml_path | select(. != null)" "$f" 2>/dev/null || true)"
                         else
                             # Full nested-path resolution (no same-last-segment collision).
                             value="$(loki_yaml_fallback_extract "$f" "$yaml_path" || true)"
@@ -1029,6 +984,10 @@ loki_config_validate_file() {
                 printf 'loki: config validate: UNKNOWN-KEY CHECK SKIPPED for %s -- no usable %s parser (need python3 with pyyaml, or yq). Unrecognized keys were NOT looked for.\n' \
                     "$path" "$fmt" >&2
             fi
+            if [ "$_uk_rc" -eq 3 ]; then
+                printf 'loki: config validate: ERROR %s is not valid %s with a mapping at the top level\n' "$path" "$fmt" >&2
+                rc=1
+            fi
             if [ -n "$unknown_keys" ]; then
                 local ukey _ign
                 while IFS= read -r ukey; do
@@ -1037,6 +996,7 @@ loki_config_validate_file() {
                         printf 'loki: config validate: %s is ignored: %s\n' "$ukey" "$_ign" >&2
                         continue
                     fi
+                    loki_config_ignored_section "$ukey" && continue
                     printf 'loki: config validate: ERROR unknown key %s (not a recognized config key -- typo?)\n' "$ukey" >&2
                     rc=1
                 done <<UNKNOWN_KEYS
@@ -1106,11 +1066,11 @@ UNKNOWN_KEYS
 # Print-only JSON emit (env_var<TAB>value) without export. Used by validate.
 _loki_cfg_json_emit() {
     local file="$1"
-    if command -v yq >/dev/null 2>&1; then
+    if loki_config_yq_ok; then
         local mapping yaml_path env_var value
         for mapping in "${LOKI_CONFIG_MAP[@]}"; do
             yaml_path="${mapping%%:*}"; env_var="${mapping##*:}"
-            value="$(yq eval -p=json ".$yaml_path // \"\"" "$file" 2>/dev/null || true)"
+            value="$(yq eval -p=json ".$yaml_path | select(. != null)" "$file" 2>/dev/null || true)"
             if [ "$value" = "null" ]; then value=""; fi
             if [ -z "$value" ]; then continue; fi
             printf '%s\t%s\n' "$env_var" "$value"
@@ -1121,7 +1081,8 @@ _loki_cfg_json_emit() {
     local map_str="" mapping
     for mapping in "${LOKI_CONFIG_MAP[@]}"; do map_str+="$mapping"$'\n'; done
     _LOKI_CFG_JSON="$file" _LOKI_CFG_MAP="$map_str" python3 -c '
-import json, os, sys
+import sys; sys.path = [p for p in sys.path if p] # modules come from Python, not the working folder
+import json, os
 def get_nested(d, key):
     cur = d
     for p in key.split("."):

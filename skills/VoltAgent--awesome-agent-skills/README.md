@@ -1534,7 +1534,6 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[blader/humanizer](https://github.com/blader/humanizer)** - Remove signs of AI-generated writing from text, making it sound more natural and human
 - **[MohamedAbdallah-14/unslop](https://github.com/MohamedAbdallah-14/unslop)** - Removes named AI writing tells (tricolons, em-dash pileups, hedging stacks, sycophancy openers, stock vocab like "delve"/"crucial"). Split lint/rewrite modes for auditing your own text without auto-rewriting. Five intensity levels, MIT
 - **[appeeky/aso-skills](https://github.com/appeeky/aso-skills)** - 30+ App Store Optimization skills for keyword research, metadata optimization, competitor analysis, creative optimization, and mobile growth strategies via Appeeky API
-- **[degausai/wonda](https://github.com/degausai/wonda)** - AI content creation: images, video, music, audio, editing, publishing
 - **[gitroomhq/postiz-agent](https://github.com/gitroomhq/postiz-agent)** - Schedule social media posts across 28+ platforms programmatically
 - **[heygen-com/hyperframes](https://github.com/heygen-com/hyperframes)** - Write videos as HTML and render them to MP4: launch films, explainers, captions, charts and 450+ ready-made blocks, by HeyGen
 - **[taisly/agent](https://github.com/taisly/agent)** - Codex plugin, Agent Skill, CLI, and MCP server for publishing approved short-form videos to TikTok, Instagram Reels, YouTube Shorts, X, and Facebook through Taisly
@@ -1557,7 +1556,6 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[ilyautov/humanizer-ru](https://github.com/ilyautov/humanizer-ru/tree/main/skills/humanizer-ru)** - Removes 64 AI-writing markers from Russian text, with scanner
 - **[vanshyadav1408/linkedin-outreach](https://github.com/vanshyadav1408/Omentir/tree/main/plugins/omentir/skills/linkedin-outreach)** - LinkedIn prospecting, scoring, and outreach drafts through Omentir MCP
 - **[socai-io/jev-social](https://github.com/socai-io/jev-social/tree/v0.1.10/skills/jev-social)** - Route local social research through Jev and socai CLI
-- **[explorium-ai/vibe-prospecting](https://github.com/explorium-ai/vibeprospecting-plugin/tree/main/skills/vibe-prospecting)** - B2B prospecting enrichment and GTM data workflows
 - **[nagameTW/formosa-humanizer](https://github.com/nagameTW/formosa-humanizer)** - Removes AI-writing markers from Taiwan Traditional Chinese text
 - **[Upload-Post/upload-post-skill](https://github.com/Upload-Post/upload-post-skill)** - Publish and schedule social media posts through one API
 - **[AbubakrChan/product-launch-motion](https://github.com/AbubakrChan/product-launch-motion)** - Website URL to 60 fps launch video with music.
@@ -1611,13 +1609,15 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[PopostAI/popost](https://github.com/PopostAI/popost/tree/main/skills/popost)** - Remake viral social videos and carousels with editable projects
 - **[Virlo-AI/openshortform](https://github.com/Virlo-AI/openshortform)** - Audit short videos and research trends across social platforms
 - **[danfeistar/house-skills-kit](https://github.com/danfeistar/house-skills-kit)** - Role-based real estate workflows and calculators for Chinese teams
-- **[kaitoInfra/twitterapi-io](https://github.com/kaitoInfra/twitterapi-io/tree/main/skills/twitterapi-io)** - X/Twitter search, profiles, followers, trends and posting, no OAuth
 - **[zhouxiaoka/autoclip](https://github.com/zhouxiaoka/autoclip/tree/main/skills/autoclip)** - Cut long videos into vertical short clips locally via CLI/MCP
 - **[naheel0/dev-skills](https://github.com/naheel0/dev-skills)** - Plan, draft, humanize and audit dev.to posts
 - **[Harmix/open-stanley](https://github.com/Harmix/open-stanley)** - Drafts LinkedIn and X posts in your voice from meetings
 - **[ParthJadhav/app-store-screenshots](https://github.com/ParthJadhav/app-store-screenshots)** - Designs localized App Store and Google Play screenshot sets
 - **[Sequenzy/sequenzy-email-marketing](https://github.com/Sequenzy/skills/tree/main/skills/sequenzy-email-marketing)** - Manage Sequenzy campaigns, sequences, subscribers, and transactional email
 - **[openclips/skills](https://github.com/openclips/skills)** - Multi-model video ads, reels, and carousels with Brand Memory
+- **[HopLittleBunny/write-like-me](https://github.com/HopLittleBunny/write-like-me/tree/main/skills/write-like-me)** - Drafts posts and emails from an editable writing profile
+- **[conorbronsdon/avoid-ai-writing](https://github.com/conorbronsdon/avoid-ai-writing)** - Audits and rewrites text to remove AI writing patterns
+- **[zhangxun-ai/hongyan](https://github.com/zhangxun-ai/hongyan-mcp/blob/main/SKILL.md)** - Compare public creator engagement through the optional Hongyan browser extension
 
 </details>
 
@@ -1717,6 +1717,8 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[JimmyLv/bibigpt-skill](https://github.com/JimmyLv/bibigpt-skill)** - Summarize YouTube, Bilibili and podcasts with timestamped notes
 - **[wondelai/skills](https://github.com/wondelai/skills)** - Wondel.ai Skills: product, marketing, design and code methods from books
 - **[saorsa-labs/x0x](https://github.com/saorsa-labs/x0x)** - Lets all your AIs talk to each other
+- **[atharva557/teach-me-everything](https://github.com/atharva557/teach-me-everything)** - Turn any topic or notes into an interactive study book
+- **[Rabbithole-llc/claude-skills](https://github.com/Rabbithole-llc/claude-skills)** - Seven human-in-the-loop business operations skills for Claude and Claude Code
 
 </details>
 
@@ -1872,7 +1874,6 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[buddy/buddy](https://github.com/buddy/buddy-plugin/tree/main/skills/buddy)** - Deploy apps, run pipelines and expose ports with Buddy
 - **[orwa-mahmoud/nightshift](https://github.com/orwa-mahmoud/nightshift)** - Punch list, clock-out gate and receipts for long agent runs
 - **[momentic-ai/skills](https://github.com/momentic-ai/skills)** - Write, run, and repair Momentic browser and mobile E2E tests
-- **[awss1i/checking-a-page](https://github.com/awss1i/assay/tree/main/plugins/assay/skills/checking-a-page)** - Check a web page by driving every control in Chromium
 - **[DeadInternetStudios/100x-engineer-skill](https://github.com/DeadInternetStudios/100x-engineer-skill)** - Agentic engineering with formal verification and independent model review.
 - **[hlibsuslov/telegram-bot-ui](https://github.com/hlibsuslov/telegram-bot-ui)** - Design Telegram bot keyboards, widgets and Mini Apps
 - **[anysearch-ai/anysearch](https://github.com/anysearch-ai/anysearch-skill/blob/main/SKILL.md)** - Search web and domain sources with parallel queries
@@ -1884,7 +1885,6 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[abdiraimov-otabek/dashboard-design-skill](https://github.com/abdiraimov-otabek/dashboard-design-skill)** - Clean, honest dashboard UI for web and SwiftUI
 - **[CHSZLab/aae](https://github.com/CHSZLab/AgenticAlgorithmEngineering)** - Hypothesis-driven performance optimization with verified patches and PDF reports
 - **[HKTITAN/skills](https://github.com/HKTITAN/skills)** - UI craft, design tokens, SVG, sound and launch film skills
-- **[OyadotAI/oya-browser](https://github.com/OyadotAI/oya-browser/tree/main/skills/oya-browser)** - Real Chrome browser automation and Playwright playbooks for coding agents
 - **[anasfik/FlutterGuard](https://github.com/anasfik/FlutterGuard/tree/main/skill)** - Static security audit of released Flutter APKs on Android
 - **[off-grid-ai/skills](https://github.com/off-grid-ai/skills)** - 49 skills for testing, design review, refactoring and deploys
 - **[hyper-elements/hyper-elements](https://github.com/hyper-elements/hyper-elements/tree/main/skills/hyper-elements)** - Write emails, pages, PDFs and images as React components
@@ -1924,7 +1924,6 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[mikaozhao-dot/hardfence](https://github.com/mikaozhao-dot/hardfence)** - Add local guardrails for agent tools and file changes
 - **[TranNhatPhi/ptechstack](https://github.com/TranNhatPhi/ptechstack)** - Compile agent skills and load workflow context on demand
 - **[romene-dev/echo](https://github.com/romene-dev/echo)** - Great engineers' and designers' principles review your code and designs
-- **[441777523/setup-gemini-hub](https://github.com/441777523/gemini-local-master-hub/tree/main/skills/setup-gemini-hub)** - Interactive setup and agent scanner for Gemini Local Master Hub
 - **[nia-teams/agent-bridge](https://github.com/nia-teams/agent-bridge)** - Connect local AI coding CLIs to multi-user team chats.
 - **[komako-workshop/stringers](https://github.com/komako-workshop/stringers/tree/main/skills/stringers)** - Research mobile apps and run local App Store preflight
 - **[meta-quest/agentic-tools](https://github.com/meta-quest/agentic-tools)** - 44 Meta Quest and Horizon OS skills with metavr CLI
@@ -1947,6 +1946,22 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[abhijeeth12/igotchu](https://github.com/abhijeeth12/igotchu)** - Evidence-gated security, SEO, and production-readiness audit skill
 - **[LumioGames/LumioAgentSpec](https://github.com/LumioGames/LumioAgentSpec)** - Spec-driven agent workflows with independent adversarial code review
 - **[pnetcloud/plex](https://github.com/pnetcloud/plex-ai)** - Coordinate coding agents across Codex, Claude Code and Antigravity
+- **[froala/froala-ai-assist](https://github.com/froala/froala-skills/tree/master/skills/froala-ai-assist)** - Integrate AI-assisted editing with secure backend connections.
+- **[froala/froala-custom-plugins](https://github.com/froala/froala-skills/tree/master/skills/froala-custom-plugins)** - Build custom Froala editor plugins, commands, and buttons.
+- **[froala/froala-document-features](https://github.com/froala/froala-skills/tree/master/skills/froala-document-features)** - Implement Word, Markdown, Track Changes, and collaboration features.
+- **[froala/froala-error-diagnosis](https://github.com/froala/froala-skills/tree/master/skills/froala-error-diagnosis)** - Diagnose editor initialization, configuration, and plugin issues.
+- **[froala/froala-filestack-integration](https://github.com/froala/froala-skills/tree/master/skills/froala-filestack-integration)** - Integrate Filestack file pickers and media uploads.
+- **[froala/froala-initialization-and-sdks](https://github.com/froala/froala-skills/tree/master/skills/froala-initialization-and-sdks)** - Initialize Froala across JavaScript frameworks and SDKs.
+- **[froala/froala-methods-and-events](https://github.com/froala/froala-skills/tree/master/skills/froala-methods-and-events)** - Use editor methods, events, and content APIs.
+- **[froala/froala-migrate](https://github.com/froala/froala-skills/tree/master/skills/froala-migrate)** - Migrate existing rich text editor integrations to Froala.
+- **[froala/froala-upgrade](https://github.com/froala/froala-skills/tree/master/skills/froala-upgrade)** - Upgrade Froala versions and resolve compatibility issues.
+- **[froala/froala-uploads-and-storage](https://github.com/froala/froala-skills/tree/master/skills/froala-uploads-and-storage)** - Implement secure uploads with server SDKs and cloud storage.
+- **[sao-coding/sightline](https://github.com/sao-coding/sightline/tree/main/skills/sightline)** - Screenshot Windows windows, map coordinates, measure process resources
+- **[kokonut-labs/kokonutui](https://github.com/kokonut-labs/kokonutui/tree/main/plugins/kokonutui/skills/kokonutui)** - Find and install React UI and AI chat components
+- **[aw3703/llm-json-healer](https://github.com/aw3703/batchin-public/tree/main/skills/llm-json-healer)** - Repair malformed JSON locally in Python or TypeScript
+- **[aw3703/zdr-secret-guard](https://github.com/aw3703/batchin-public/tree/main/skills/zdr-secret-guard)** - Redact secrets locally before sending model requests
+- **[n24q02m/crg-review-pr](https://github.com/n24q02m/claude-plugins/tree/main/plugins/crg/skills/review-pr)** - Call-graph blast-radius PR review skill using local AST graphs
+- **[vibeview/vibeview-agent](https://github.com/vibeview/skills/tree/main/skills/vibeview-agent)** - Run and test apps on cloud phones and real TVs
 
 </details>
 
@@ -2124,6 +2139,13 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[kiselas/motion-kit](https://github.com/kiselas/every-frame-is-code)** - Code-drawn films, explainers and vertical shorts rendered to MP4
 - **[Dsadd4/AgentFigureGallery](https://github.com/Dsadd4/AgentFigureGallery)** - Self-evolving visual taste memory for scientific plotting
 - **[KINGSTON-115/pid-tuning](https://github.com/KINGSTON-115/llm-pid-tuner/tree/dev/skills/pid-tuning)** - Analyze PID response logs and check proposed gain changes
+- **[gnawbit/tabretake](https://github.com/gnawbit/tabretake)** - Records repeatable demo GIFs and vertical videos
+- **[fournarin/claymation](https://github.com/fournarin/claymation/tree/main/skills/claymation)** - Make stop-motion clay scenes, loops and games in Three.js
+- **[grayslawson/exile-mcp](https://github.com/grayslawson/exile-mcp/tree/main/skills)** - Five skills for Path of Exile 2 crafting and trade
+- **[yihui-dev/skillry-skills](https://github.com/yihui-dev/skillry-skills)** - Create motion graphics, videos, slide decks, and visuals
+- **[gxlarson/splytters](https://github.com/gxlarson/splytters/tree/main/skills/splytters)** - Embedding-based adversarial, overlap, balanced, and curriculum data splits for Python
+- **[popnow-ai/popnow-skills](https://github.com/popnow-ai/popnow-skills)** - AI video, image, music, and speech generation with USD quotes
+- **[birdeye-so/birdeye-data-ai](https://github.com/birdeye-so/birdeye-data-ai/tree/main/packages/birdeye-skills)** - Official Birdeye Data skills for token and wallet research
 
 </details>
 

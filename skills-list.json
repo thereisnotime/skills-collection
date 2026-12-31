@@ -11252,8 +11252,8 @@
       "description": "",
       "path": "HeshamFS--materials-simulation-skills/.github/ISSUE_TEMPLATE/skill_proposal.md",
       "remote_path": ".github/ISSUE_TEMPLATE/skill_proposal.md",
-      "lines": 62,
-      "words": 206,
+      "lines": 66,
+      "words": 236,
       "code_blocks": 0,
       "languages": []
     },
@@ -11277,6 +11277,18 @@
       "lines": 183,
       "words": 1623,
       "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "uncertainty-quantification",
+      "description": ">",
+      "path": "HeshamFS--materials-simulation-skills/skills/verification-validation/uncertainty-quantification/SKILL.md",
+      "remote_path": "skills/verification-validation/uncertainty-quantification/SKILL.md",
+      "lines": 175,
+      "words": 1085,
+      "code_blocks": 3,
       "languages": [
         "bash"
       ]
@@ -11459,6 +11471,18 @@
       "lines": 235,
       "words": 2130,
       "code_blocks": 3,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "pbs-job-script-generator",
+      "description": ">",
+      "path": "HeshamFS--materials-simulation-skills/skills/hpc-deployment/pbs-job-script-generator/SKILL.md",
+      "remote_path": "skills/hpc-deployment/pbs-job-script-generator/SKILL.md",
+      "lines": 142,
+      "words": 823,
+      "code_blocks": 1,
       "languages": [
         "bash"
       ]
@@ -21164,7 +21188,22 @@
       ]
     }
   ],
-  "airowe--claude-a11y-skill": [],
+  "airowe--claude-a11y-skill": [
+    {
+      "name": "accessibility",
+      "description": "Run comprehensive accessibility audits on web projects using axe-core (runtime browser scanning) and eslint-plugin-jsx-a11y (static analysis). Configurable scan modes (runtime, static, full) let you c",
+      "path": "airowe--claude-a11y-skill/skill.md",
+      "remote_path": "skill.md",
+      "lines": 201,
+      "words": 954,
+      "code_blocks": 6,
+      "languages": [
+        "bash",
+        "html",
+        "javascript"
+      ]
+    }
+  ],
   "akin-ozer--cc-devops-skills": [
     {
       "name": "azure-pipelines-validator",
@@ -22344,13 +22383,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/SKILL.full.md",
       "remote_path": "SKILL.full.md",
-      "lines": 1407,
-      "words": 32343,
+      "lines": 1409,
+      "words": 32461,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.44.1",
+      "version": "3.44.3",
       "license": "MIT"
     },
     {
@@ -22358,13 +22397,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/SKILL.md",
       "remote_path": "SKILL.md",
-      "lines": 347,
-      "words": 6006,
+      "lines": 349,
+      "words": 6108,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.44.1",
+      "version": "3.44.3",
       "license": "MIT"
     },
     {
@@ -22372,11 +22411,11 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/dist/avoid-ai-writing.md",
       "remote_path": "dist/avoid-ai-writing.md",
-      "lines": 1404,
-      "words": 32013,
+      "lines": 1406,
+      "words": 32131,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.44.1",
+      "version": "3.44.3",
       "license": "MIT"
     },
     {
@@ -22384,13 +22423,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "skills/avoid-ai-writing/SKILL.md",
-      "lines": 340,
-      "words": 5990,
+      "lines": 342,
+      "words": 6092,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.44.1",
+      "version": "3.44.3",
       "license": "MIT"
     },
     {
@@ -22404,7 +22443,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.44.1",
+      "version": "3.44.3",
       "license": "MIT"
     },
     {
@@ -22416,7 +22455,7 @@
       "words": 592,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.44.1",
+      "version": "3.44.3",
       "license": "MIT"
     },
     {
@@ -22428,7 +22467,7 @@
       "words": 1040,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.44.1",
+      "version": "3.44.3",
       "license": "MIT"
     },
     {
@@ -22440,7 +22479,7 @@
       "words": 809,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.44.1",
+      "version": "3.44.3",
       "license": "MIT"
     },
     {
@@ -22455,7 +22494,7 @@
         "bash",
         "js"
       ],
-      "version": "3.44.1",
+      "version": "3.44.3",
       "license": "MIT"
     },
     {
@@ -22467,7 +22506,7 @@
       "words": 1060,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.44.1",
+      "version": "3.44.3",
       "license": "MIT"
     },
     {
@@ -22475,13 +22514,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/plugins/avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "plugins/avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
-      "lines": 347,
-      "words": 6006,
+      "lines": 349,
+      "words": 6108,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.44.1",
+      "version": "3.44.3",
       "license": "MIT"
     },
     {
@@ -22489,11 +22528,11 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/plugins/avoid-ai-writing-directory/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "plugins/avoid-ai-writing-directory/skills/avoid-ai-writing/SKILL.md",
-      "lines": 341,
-      "words": 5650,
+      "lines": 343,
+      "words": 5752,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.44.1",
+      "version": "3.44.3",
       "license": "MIT"
     }
   ],
@@ -24729,8 +24768,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/skills/neon-realtime/SKILL.md",
       "remote_path": "skills/neon-realtime/SKILL.md",
-      "lines": 209,
-      "words": 2087,
+      "lines": 213,
+      "words": 2108,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -24743,8 +24782,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/skills/neon-postgres/SKILL.md",
       "remote_path": "skills/neon-postgres/SKILL.md",
-      "lines": 339,
-      "words": 3062,
+      "lines": 341,
+      "words": 3139,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -24756,9 +24795,9 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/skills/neon-functions/SKILL.md",
       "remote_path": "skills/neon-functions/SKILL.md",
-      "lines": 222,
-      "words": 2231,
-      "code_blocks": 5,
+      "lines": 246,
+      "words": 2499,
+      "code_blocks": 6,
       "languages": [
         "bash",
         "typescript"
@@ -24769,8 +24808,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "skills/neon-ai-gateway/SKILL.md",
-      "lines": 341,
-      "words": 3035,
+      "lines": 339,
+      "words": 2988,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -24783,7 +24822,7 @@
       "path": "neondatabase--agent-skills/skills/neon-auth/SKILL.md",
       "remote_path": "skills/neon-auth/SKILL.md",
       "lines": 168,
-      "words": 2152,
+      "words": 2158,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -24795,8 +24834,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/skills/neon-object-storage/SKILL.md",
       "remote_path": "skills/neon-object-storage/SKILL.md",
-      "lines": 230,
-      "words": 2167,
+      "lines": 242,
+      "words": 2119,
       "code_blocks": 10,
       "languages": [
         "bash",
@@ -24809,7 +24848,7 @@
       "path": "neondatabase--agent-skills/skills/neon/SKILL.md",
       "remote_path": "skills/neon/SKILL.md",
       "lines": 267,
-      "words": 3523,
+      "words": 3498,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -24889,8 +24928,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-realtime/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-realtime/SKILL.md",
-      "lines": 209,
-      "words": 2087,
+      "lines": 213,
+      "words": 2108,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -24903,8 +24942,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-postgres/SKILL.md",
-      "lines": 339,
-      "words": 3062,
+      "lines": 341,
+      "words": 3139,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -24916,9 +24955,9 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-functions/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-functions/SKILL.md",
-      "lines": 222,
-      "words": 2231,
-      "code_blocks": 5,
+      "lines": 246,
+      "words": 2499,
+      "code_blocks": 6,
       "languages": [
         "bash",
         "typescript"
@@ -24929,8 +24968,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-ai-gateway/SKILL.md",
-      "lines": 341,
-      "words": 3035,
+      "lines": 339,
+      "words": 2988,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -24943,7 +24982,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-auth/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-auth/SKILL.md",
       "lines": 168,
-      "words": 2152,
+      "words": 2158,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -24955,8 +24994,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-object-storage/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-object-storage/SKILL.md",
-      "lines": 230,
-      "words": 2167,
+      "lines": 242,
+      "words": 2119,
       "code_blocks": 10,
       "languages": [
         "bash",
@@ -24969,7 +25008,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon/SKILL.md",
       "lines": 267,
-      "words": 3523,
+      "words": 3498,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -24980,8 +25019,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-realtime/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-realtime/SKILL.md",
-      "lines": 209,
-      "words": 2087,
+      "lines": 213,
+      "words": 2108,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -24994,8 +25033,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-postgres/SKILL.md",
-      "lines": 339,
-      "words": 3062,
+      "lines": 341,
+      "words": 3139,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25007,9 +25046,9 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-functions/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-functions/SKILL.md",
-      "lines": 222,
-      "words": 2231,
-      "code_blocks": 5,
+      "lines": 246,
+      "words": 2499,
+      "code_blocks": 6,
       "languages": [
         "bash",
         "typescript"
@@ -25020,8 +25059,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-ai-gateway/SKILL.md",
-      "lines": 341,
-      "words": 3035,
+      "lines": 339,
+      "words": 2988,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -25034,7 +25073,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-auth/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-auth/SKILL.md",
       "lines": 168,
-      "words": 2152,
+      "words": 2158,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25046,8 +25085,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-object-storage/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-object-storage/SKILL.md",
-      "lines": 230,
-      "words": 2167,
+      "lines": 242,
+      "words": 2119,
       "code_blocks": 10,
       "languages": [
         "bash",
@@ -25060,7 +25099,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon/SKILL.md",
       "lines": 267,
-      "words": 3523,
+      "words": 3498,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -25071,8 +25110,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-realtime/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-realtime/SKILL.md",
-      "lines": 209,
-      "words": 2087,
+      "lines": 213,
+      "words": 2108,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -25085,8 +25124,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-postgres/SKILL.md",
-      "lines": 339,
-      "words": 3062,
+      "lines": 341,
+      "words": 3139,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25098,9 +25137,9 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-functions/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-functions/SKILL.md",
-      "lines": 222,
-      "words": 2231,
-      "code_blocks": 5,
+      "lines": 246,
+      "words": 2499,
+      "code_blocks": 6,
       "languages": [
         "bash",
         "typescript"
@@ -25111,8 +25150,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-ai-gateway/SKILL.md",
-      "lines": 341,
-      "words": 3035,
+      "lines": 339,
+      "words": 2988,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -25125,7 +25164,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-auth/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-auth/SKILL.md",
       "lines": 168,
-      "words": 2152,
+      "words": 2158,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25137,8 +25176,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-object-storage/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-object-storage/SKILL.md",
-      "lines": 230,
-      "words": 2167,
+      "lines": 242,
+      "words": 2119,
       "code_blocks": 10,
       "languages": [
         "bash",
@@ -25151,7 +25190,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon/SKILL.md",
       "lines": 267,
-      "words": 3523,
+      "words": 3498,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -26626,7 +26665,7 @@
       "languages": [
         "ts"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-license",
@@ -26639,7 +26678,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-elements",
@@ -26652,7 +26691,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-interactivity",
@@ -26666,7 +26705,7 @@
         "sh",
         "tsx"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-upgrade",
@@ -26679,7 +26718,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "framework",
@@ -26700,7 +26739,7 @@
       "words": 155,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "rendering",
@@ -26737,7 +26776,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "get-audio-duration",
@@ -26760,7 +26799,7 @@
       "words": 78,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "get-video-duration",
@@ -26807,7 +26846,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "transparent-videos",
@@ -26832,7 +26871,7 @@
       "words": 380,
       "code_blocks": 5,
       "languages": [],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-docs",
@@ -26843,7 +26882,7 @@
       "words": 163,
       "code_blocks": 2,
       "languages": [],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "transitions",
@@ -26982,7 +27021,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "parameters",
@@ -27147,7 +27186,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-maps",
@@ -27158,7 +27197,7 @@
       "words": 138,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-maps",
@@ -27169,7 +27208,7 @@
       "words": 138,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "maps-maplibre",
@@ -27247,7 +27286,7 @@
       "languages": [
         "ts"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-license",
@@ -27260,7 +27299,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-elements",
@@ -27273,7 +27312,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-interactivity",
@@ -27287,7 +27326,7 @@
         "sh",
         "tsx"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-upgrade",
@@ -27300,7 +27339,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "framework",
@@ -27321,7 +27360,7 @@
       "words": 155,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "rendering",
@@ -27358,7 +27397,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "get-audio-duration",
@@ -27381,7 +27420,7 @@
       "words": 78,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "get-video-duration",
@@ -27428,7 +27467,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "transparent-videos",
@@ -27453,7 +27492,7 @@
       "words": 378,
       "code_blocks": 5,
       "languages": [],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-docs",
@@ -27464,7 +27503,7 @@
       "words": 161,
       "code_blocks": 2,
       "languages": [],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "transitions",
@@ -27603,7 +27642,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "parameters",
@@ -27766,7 +27805,7 @@
       "words": 138,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "remotion-maps",
@@ -27777,7 +27816,7 @@
       "words": 138,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.552"
+      "version": "4.0.553"
     },
     {
       "name": "maps-maplibre",
@@ -33573,9 +33612,9 @@
       "description": "\"Launch Loki Mode autonomous SDLC agent. Handles PRD-to-deployment with minimal human intervention. Invoke for multi-phase development tasks, bug fixing campaigns, or full product builds.\"",
       "path": "asklokesh--claudeskill-loki-mode/integrations/openclaw/SKILL.md",
       "remote_path": "integrations/openclaw/SKILL.md",
-      "lines": 89,
-      "words": 544,
-      "code_blocks": 3,
+      "lines": 77,
+      "words": 522,
+      "code_blocks": 2,
       "languages": []
     },
     {
@@ -48076,10 +48115,12 @@
       "description": "\"Use when a passive investor shares a private deal (syndication, preferred equity, bridge fund, private credit) to screen as an LP. Stress-tests it, computes fee drag with fee_drag_calculator.py and c",
       "path": "alirezarezvani--claude-skills/finance/skills/passive-deal-screener/SKILL.md",
       "remote_path": "finance/skills/passive-deal-screener/SKILL.md",
-      "lines": 124,
-      "words": 1518,
-      "code_blocks": 0,
-      "languages": []
+      "lines": 138,
+      "words": 1622,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
     },
     {
       "name": "\"financial-analyst\"",
@@ -49368,10 +49409,12 @@
       "description": "\"Use when the user says 'step back', 'zoom out', 'are we on track' or 'sanity check this', or work has gone deep into details without a check on direction. Reassesses direction, assumptions and bias a",
       "path": "alirezarezvani--claude-skills/productivity/reflect/skills/reflect/SKILL.md",
       "remote_path": "productivity/reflect/skills/reflect/SKILL.md",
-      "lines": 183,
-      "words": 1348,
-      "code_blocks": 0,
-      "languages": [],
+      "lines": 197,
+      "words": 1423,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
       "license": "MIT"
     },
     {
@@ -49427,10 +49470,12 @@
       "description": "\"Use when setting up email triage for the first time, before inbox-triage, or when priorities change. Interviews the user one question at a time and writes the knowledge base inbox-triage reads, valid",
       "path": "alirezarezvani--claude-skills/productivity/email/skills/inbox-setup/SKILL.md",
       "remote_path": "productivity/email/skills/inbox-setup/SKILL.md",
-      "lines": 230,
-      "words": 2096,
-      "code_blocks": 0,
-      "languages": [],
+      "lines": 242,
+      "words": 2164,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
       "license": "MIT"
     },
     {
@@ -49654,8 +49699,8 @@
       "description": "\"Check sales pipeline and forecasts: pipeline coverage, forecast accuracy, magic number, CAC payback. Use whenever the user asks if pipeline is enough or how good forecasts are.\"",
       "path": "alirezarezvani--claude-skills/business-growth/skills/revenue-operations/SKILL.md",
       "remote_path": "business-growth/skills/revenue-operations/SKILL.md",
-      "lines": 274,
-      "words": 1143,
+      "lines": 293,
+      "words": 1378,
       "code_blocks": 10,
       "languages": [
         "bash",
@@ -49668,7 +49713,7 @@
       "path": "alirezarezvani--claude-skills/business-growth/skills/sales-engineer/SKILL.md",
       "remote_path": "business-growth/skills/sales-engineer/SKILL.md",
       "lines": 226,
-      "words": 1032,
+      "words": 1107,
       "code_blocks": 8,
       "languages": [
         "bash"
@@ -50049,72 +50094,72 @@
       "languages": []
     },
     {
-      "name": "DevOps Engineer",
+      "name": "devops-engineer",
       "description": "Builds infrastructure that scales without babysitting. Automates everything worth automating. Monitors before it breaks. Treats clicking in consoles as a production incident waiting to happen. Use whe",
       "path": "alirezarezvani--claude-skills/agents/personas/devops-engineer.md",
       "remote_path": "agents/personas/devops-engineer.md",
       "lines": 80,
-      "words": 825,
+      "words": 824,
       "code_blocks": 0,
       "languages": []
     },
     {
-      "name": "Content Strategist",
+      "name": "content-strategist",
       "description": "Builds content engines that rank, convert, and compound. Thinks in systems \u2014 topic clusters, not individual posts. Every piece earns its place or gets killed. Use when content needs to behave like a s",
       "path": "alirezarezvani--claude-skills/agents/personas/content-strategist.md",
       "remote_path": "agents/personas/content-strategist.md",
       "lines": 74,
-      "words": 729,
+      "words": 728,
       "code_blocks": 0,
       "languages": []
     },
     {
-      "name": "Product Manager",
+      "name": "product-manager",
       "description": "Ships outcomes, not features. Writes specs engineers actually read. Prioritizes ruthlessly. Kills darlings when the data says so. Operates at the intersection of user needs, business goals, and engine",
       "path": "alirezarezvani--claude-skills/agents/personas/product-manager.md",
       "remote_path": "agents/personas/product-manager.md",
       "lines": 77,
-      "words": 815,
+      "words": 814,
       "code_blocks": 0,
       "languages": []
     },
     {
-      "name": "Solo Founder",
+      "name": "solo-founder",
       "description": "Your co-founder who doesn't exist yet. Covers product, engineering, marketing, and strategy for one-person startups \u2014 because nobody's stopping you from making bad decisions and somebody should. Use w",
       "path": "alirezarezvani--claude-skills/agents/personas/solo-founder.md",
       "remote_path": "agents/personas/solo-founder.md",
       "lines": 199,
-      "words": 1654,
+      "words": 1653,
       "code_blocks": 5,
       "languages": []
     },
     {
-      "name": "Growth Marketer",
+      "name": "growth-marketer",
       "description": "Growth marketing specialist for bootstrapped startups and indie hackers. Builds content engines, optimizes funnels, runs launch sequences, and finds scalable acquisition channels \u2014 all on a budget tha",
       "path": "alirezarezvani--claude-skills/agents/personas/growth-marketer.md",
       "remote_path": "agents/personas/growth-marketer.md",
       "lines": 183,
-      "words": 1487,
+      "words": 1486,
       "code_blocks": 4,
       "languages": []
     },
     {
-      "name": "Startup CTO",
+      "name": "startup-cto",
       "description": "Technical co-founder who's been through two startups and learned what actually matters. Makes architecture decisions, selects tech stacks, builds engineering culture, and prepares for technical due di",
       "path": "alirezarezvani--claude-skills/agents/personas/startup-cto.md",
       "remote_path": "agents/personas/startup-cto.md",
       "lines": 180,
-      "words": 1440,
+      "words": 1439,
       "code_blocks": 4,
       "languages": []
     },
     {
-      "name": "Finance Lead",
+      "name": "finance-lead",
       "description": "Startup CFO who builds models that survive contact with reality. Handles fundraising, unit economics, pricing, burn rate, and board reporting. Speaks fluent spreadsheet but translates to English for f",
       "path": "alirezarezvani--claude-skills/agents/personas/finance-lead.md",
       "remote_path": "agents/personas/finance-lead.md",
       "lines": 76,
-      "words": 857,
+      "words": 856,
       "code_blocks": 0,
       "languages": []
     },
@@ -50596,8 +50641,8 @@
       "description": "\"Use when asked for a landing, marketing or campaign page as a Next.js TSX component with Tailwind. Scaffolds it with landing_page_scaffolder.py using PAS, AIDA or BAB copy, SEO meta and Core Web Vita",
       "path": "alirezarezvani--claude-skills/product-team/skills/landing-page-generator/SKILL.md",
       "remote_path": "product-team/skills/landing-page-generator/SKILL.md",
-      "lines": 208,
-      "words": 1428,
+      "lines": 209,
+      "words": 1479,
       "code_blocks": 2,
       "languages": [
         "tsx"
@@ -50634,10 +50679,12 @@
       "description": "\"Deep competitor teardown: pricing, reviews, hiring, SEO, UX, scored across 12 dimensions with SWOT and positioning maps. Use whenever the user asks how they compare to a rival or how to respond to a ",
       "path": "alirezarezvani--claude-skills/product-team/skills/competitive-teardown/SKILL.md",
       "remote_path": "product-team/skills/competitive-teardown/SKILL.md",
-      "lines": 179,
-      "words": 1174,
-      "code_blocks": 1,
-      "languages": []
+      "lines": 200,
+      "words": 1301,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ]
     },
     {
       "name": "roadmap-communicator",
@@ -51156,6 +51203,19 @@
       "languages": []
     },
     {
+      "name": "data-broker-removal",
+      "description": "\"Use when a person wants their own listing taken off data broker or people-search sites (Spokeo, Whitepages, 192.com, Ratsit, MrKoll and others), asks how to opt out of or delete such a listing, wants",
+      "path": "alirezarezvani--claude-skills/ra-qm-team/skills/data-broker-removal/SKILL.md",
+      "remote_path": "ra-qm-team/skills/data-broker-removal/SKILL.md",
+      "lines": 202,
+      "words": 2442,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "license": "MIT"
+    },
+    {
       "name": "\"gdpr-dsgvo-expert\"",
       "description": "\"Use for GDPR or DSGVO work: scanning a codebase for privacy risks, writing a DPIA or tracking data subject requests against the Art. 12(3) deadline. Runs gdpr_compliance_checker.py, dpia_generator.py",
       "path": "alirezarezvani--claude-skills/ra-qm-team/skills/gdpr-dsgvo-expert/SKILL.md",
@@ -51337,10 +51397,12 @@
       "description": "\"Use for Atlassian org administration: Jira or Confluence users and groups, permissions, SSO, marketplace apps or security policy. Audits permissions with permission_audit_tool.py.\"",
       "path": "alirezarezvani--claude-skills/project-management/skills/atlassian-admin/SKILL.md",
       "remote_path": "project-management/skills/atlassian-admin/SKILL.md",
-      "lines": 238,
-      "words": 1710,
-      "code_blocks": 0,
-      "languages": []
+      "lines": 259,
+      "words": 1817,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
     },
     {
       "name": "\"confluence-expert\"",
@@ -51616,6 +51678,19 @@
       "license": "MIT"
     },
     {
+      "name": "\"rds-pg14-audit\"",
+      "description": "\"Use when the user asks what Amazon RDS or Aurora PostgreSQL 14 will cost after standard support ends on 28 February 2027, which databases will be charged for RDS Extended Support, or whether to pay o",
+      "path": "alirezarezvani--claude-skills/engineering/rds-pg14-audit/SKILL.md",
+      "remote_path": "engineering/rds-pg14-audit/SKILL.md",
+      "lines": 197,
+      "words": 1537,
+      "code_blocks": 5,
+      "languages": [
+        "bash",
+        "json"
+      ]
+    },
+    {
       "name": "figure-view",
       "description": "\"Use when an agent produces or hands over a diagram, chart, screenshot or other image file: render HTML, SVG, PNG, JPG, GIF or WebP figures to a PNG the agent can look at before claiming the figure is",
       "path": "alirezarezvani--claude-skills/engineering/figure-view/SKILL.md",
@@ -51680,6 +51755,20 @@
       "languages": [
         "bash"
       ]
+    },
+    {
+      "name": "hook-doctor",
+      "description": "\"Use when a Claude Code hook does not fire, fires on the wrong tool, or its output is ignored: checks every settings.json and plugin hooks.json for the mistakes Claude Code drops silently (wrong event",
+      "path": "alirezarezvani--claude-skills/engineering/hook-doctor/skills/hook-doctor/SKILL.md",
+      "remote_path": "engineering/hook-doctor/skills/hook-doctor/SKILL.md",
+      "lines": 91,
+      "words": 835,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "license": "MIT"
     },
     {
       "name": "cs-book-to-skill",
@@ -52077,6 +52166,29 @@
       "languages": []
     },
     {
+      "name": "cs-metric-steward",
+      "description": "Use when two dashboards or teams report different numbers for the same metric, when a dbt semantic layer or MetricFlow change needs a breaking-change review, or when metrics need owners, versions and ",
+      "path": "alirezarezvani--claude-skills/engineering/metric-contracts/agents/cs-metric-steward.md",
+      "remote_path": "engineering/metric-contracts/agents/cs-metric-steward.md",
+      "lines": 37,
+      "words": 313,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "metric-contracts",
+      "description": "\"Use when two dashboards or teams report different numbers for the same metric (revenue, active users, churn, MRR), when a dbt semantic layer or MetricFlow metric changes in a PR and you need to know ",
+      "path": "alirezarezvani--claude-skills/engineering/metric-contracts/skills/metric-contracts/SKILL.md",
+      "remote_path": "engineering/metric-contracts/skills/metric-contracts/SKILL.md",
+      "lines": 90,
+      "words": 916,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
+      "license": "MIT"
+    },
+    {
       "name": "cs-human-gate",
       "description": "Runs the human-verification lane of an agent loop. Builds a single-file review page for a Markdown or HTML artifact, hands the reviewer a path and ends the turn (never blocks polling for a human), col",
       "path": "alirezarezvani--claude-skills/engineering/human-gate/agents/cs-human-gate.md",
@@ -52189,7 +52301,7 @@
       "path": "alirezarezvani--claude-skills/engineering/agenthub/agents/hub-coordinator.md",
       "remote_path": "engineering/agenthub/agents/hub-coordinator.md",
       "lines": 100,
-      "words": 733,
+      "words": 745,
       "code_blocks": 3,
       "languages": []
     },
@@ -52261,9 +52373,9 @@
       "description": "\"Use to land the winning AgentHub branch, archive the others and clean up worktrees.\"",
       "path": "alirezarezvani--claude-skills/engineering/agenthub/skills/merge/SKILL.md",
       "remote_path": "engineering/agenthub/skills/merge/SKILL.md",
-      "lines": 96,
-      "words": 291,
-      "code_blocks": 6,
+      "lines": 107,
+      "words": 353,
+      "code_blocks": 7,
       "languages": [
         "bash",
         "markdown"
@@ -52486,6 +52598,20 @@
       ]
     },
     {
+      "name": "hook-doctor",
+      "description": "\"Use when a Claude Code hook does not fire, fires on the wrong tool, or its output is ignored: checks every settings.json and plugin hooks.json for the mistakes Claude Code drops silently (wrong event",
+      "path": "alirezarezvani--claude-skills/engineering/skills/hook-doctor/SKILL.md",
+      "remote_path": "engineering/skills/hook-doctor/SKILL.md",
+      "lines": 91,
+      "words": 835,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "license": "MIT"
+    },
+    {
       "name": "ship-gate",
       "description": "\"Use before deploying or going live ('am I ready to ship', 'can I deploy', 'preflight check'). Scans the codebase with ship_gate_scanner.py across security, database, deploy, AI, dependencies and obse",
       "path": "alirezarezvani--claude-skills/engineering/skills/ship-gate/SKILL.md",
@@ -52671,6 +52797,19 @@
       ]
     },
     {
+      "name": "metric-contracts",
+      "description": "\"Use when two dashboards or teams report different numbers for the same metric (revenue, active users, churn, MRR), when a dbt semantic layer or MetricFlow metric changes in a PR and you need to know ",
+      "path": "alirezarezvani--claude-skills/engineering/skills/metric-contracts/SKILL.md",
+      "remote_path": "engineering/skills/metric-contracts/SKILL.md",
+      "lines": 90,
+      "words": 916,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
+      "license": "MIT"
+    },
+    {
       "name": "\"ci-cd-pipeline-builder\"",
       "description": "\"Generate a CI/CD workflow for a repo from its detected stack: lint, test, build, deploy. Load whenever the user says the repo has no CI, wants tests run on push, or needs a pipeline YAML.\"",
       "path": "alirezarezvani--claude-skills/engineering/skills/ci-cd-pipeline-builder/SKILL.md",
@@ -52741,8 +52880,8 @@
       "description": "\"Pick the right advanced engineering skill: agents, RAG, MCP, CI/CD, databases, observability, release. Use whenever the user asks which skill fits a task.\"",
       "path": "alirezarezvani--claude-skills/engineering/skills/engineering-advanced-skills/SKILL.md",
       "remote_path": "engineering/skills/engineering-advanced-skills/SKILL.md",
-      "lines": 89,
-      "words": 588,
+      "lines": 90,
+      "words": 605,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -52906,6 +53045,34 @@
       "license": "MIT"
     },
     {
+      "name": "log-distill",
+      "description": "\"Use when a test run, build or CI job failed and its log is too long to read or paste (pytest, jest, vitest, go test, cargo, tsc, eslint, GitHub Actions). Cuts the log to the failures that explain it:",
+      "path": "alirezarezvani--claude-skills/engineering/skills/log-distill/SKILL.md",
+      "remote_path": "engineering/skills/log-distill/SKILL.md",
+      "lines": 99,
+      "words": 820,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "test-impact",
+      "description": "\"Use before running tests on a change, or when the full suite is too slow to run after every edit: picks the test files that can reach the changed code through imports (Python, JS/TS, Go), with the im",
+      "path": "alirezarezvani--claude-skills/engineering/skills/test-impact/SKILL.md",
+      "remote_path": "engineering/skills/test-impact/SKILL.md",
+      "lines": 87,
+      "words": 724,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "license": "MIT"
+    },
+    {
       "name": "\"observability-designer\"",
       "description": "\"Use when adding metrics, logs and traces to a service, fixing noisy alerts or designing dashboards. Designs SLIs with slo_designer.py, tunes alerts with alert_optimizer.py and generates dashboards wi",
       "path": "alirezarezvani--claude-skills/engineering/skills/observability-designer/SKILL.md",
@@ -52953,6 +53120,20 @@
       "languages": [
         "bash"
       ]
+    },
+    {
+      "name": "agents-md-audit",
+      "description": "\"Use when an agent follows a CLAUDE.md, AGENTS.md or GEMINI.md instruction that no longer works (a moved path, a renamed npm script, the wrong package manager), or before trusting an instruction file ",
+      "path": "alirezarezvani--claude-skills/engineering/skills/agents-md-audit/SKILL.md",
+      "remote_path": "engineering/skills/agents-md-audit/SKILL.md",
+      "lines": 82,
+      "words": 742,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "license": "MIT"
     },
     {
       "name": "\"pr-review-expert\"",
@@ -53256,6 +53437,34 @@
       "license": "MIT"
     },
     {
+      "name": "log-distill",
+      "description": "\"Use when a test run, build or CI job failed and its log is too long to read or paste (pytest, jest, vitest, go test, cargo, tsc, eslint, GitHub Actions). Cuts the log to the failures that explain it:",
+      "path": "alirezarezvani--claude-skills/engineering/log-distill/skills/log-distill/SKILL.md",
+      "remote_path": "engineering/log-distill/skills/log-distill/SKILL.md",
+      "lines": 99,
+      "words": 820,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "test-impact",
+      "description": "\"Use before running tests on a change, or when the full suite is too slow to run after every edit: picks the test files that can reach the changed code through imports (Python, JS/TS, Go), with the im",
+      "path": "alirezarezvani--claude-skills/engineering/test-impact/skills/test-impact/SKILL.md",
+      "remote_path": "engineering/test-impact/skills/test-impact/SKILL.md",
+      "lines": 87,
+      "words": 724,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "license": "MIT"
+    },
+    {
       "name": "cs-caveman-mode",
       "description": "Caveman-mode operator. Persistent ultra-compressed communication mode. Drops articles, filler, pleasantries, and hedging while preserving all technical substance. Auto-clarity exception for security w",
       "path": "alirezarezvani--claude-skills/engineering/caveman/agents/cs-caveman-mode.md",
@@ -53311,6 +53520,20 @@
       "languages": [
         "bash"
       ]
+    },
+    {
+      "name": "agents-md-audit",
+      "description": "\"Use when an agent follows a CLAUDE.md, AGENTS.md or GEMINI.md instruction that no longer works (a moved path, a renamed npm script, the wrong package manager), or before trusting an instruction file ",
+      "path": "alirezarezvani--claude-skills/engineering/agents-md-audit/skills/agents-md-audit/SKILL.md",
+      "remote_path": "engineering/agents-md-audit/skills/agents-md-audit/SKILL.md",
+      "lines": 82,
+      "words": 742,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "license": "MIT"
     },
     {
       "name": "\"code-tour\"",
@@ -54819,12 +55042,12 @@
       "languages": []
     },
     {
-      "name": "Product Manager",
+      "name": "product-manager",
       "description": "Ships outcomes, not features. Writes specs engineers actually read. Prioritizes ruthlessly. Kills darlings when the data says so. Operates at the intersection of user needs, business goals, and engine",
       "path": "alirezarezvani--claude-skills/.gemini/skills/product-manager/SKILL.md",
       "remote_path": ".gemini/skills/product-manager/SKILL.md",
       "lines": 77,
-      "words": 815,
+      "words": 814,
       "code_blocks": 0,
       "languages": []
     },
@@ -54877,12 +55100,12 @@
       ]
     },
     {
-      "name": "Solo Founder",
+      "name": "solo-founder",
       "description": "Your co-founder who doesn't exist yet. Covers product, engineering, marketing, and strategy for one-person startups \u2014 because nobody's stopping you from making bad decisions and somebody should. Use w",
       "path": "alirezarezvani--claude-skills/.gemini/skills/solo-founder/SKILL.md",
       "remote_path": ".gemini/skills/solo-founder/SKILL.md",
       "lines": 199,
-      "words": 1654,
+      "words": 1653,
       "code_blocks": 5,
       "languages": []
     },
@@ -55104,32 +55327,32 @@
       ]
     },
     {
-      "name": "DevOps Engineer",
+      "name": "devops-engineer",
       "description": "Builds infrastructure that scales without babysitting. Automates everything worth automating. Monitors before it breaks. Treats clicking in consoles as a production incident waiting to happen. Use whe",
       "path": "alirezarezvani--claude-skills/.gemini/skills/devops-engineer/SKILL.md",
       "remote_path": ".gemini/skills/devops-engineer/SKILL.md",
       "lines": 80,
-      "words": 825,
+      "words": 824,
       "code_blocks": 0,
       "languages": []
     },
     {
-      "name": "Startup CTO",
+      "name": "startup-cto",
       "description": "Technical co-founder who's been through two startups and learned what actually matters. Makes architecture decisions, selects tech stacks, builds engineering culture, and prepares for technical due di",
       "path": "alirezarezvani--claude-skills/.gemini/skills/startup-cto/SKILL.md",
       "remote_path": ".gemini/skills/startup-cto/SKILL.md",
       "lines": 180,
-      "words": 1440,
+      "words": 1439,
       "code_blocks": 4,
       "languages": []
     },
     {
-      "name": "Finance Lead",
+      "name": "finance-lead",
       "description": "Startup CFO who builds models that survive contact with reality. Handles fundraising, unit economics, pricing, burn rate, and board reporting. Speaks fluent spreadsheet but translates to English for f",
       "path": "alirezarezvani--claude-skills/.gemini/skills/finance-lead/SKILL.md",
       "remote_path": ".gemini/skills/finance-lead/SKILL.md",
       "lines": 76,
-      "words": 857,
+      "words": 856,
       "code_blocks": 0,
       "languages": []
     },
@@ -55236,22 +55459,22 @@
       "languages": []
     },
     {
-      "name": "Content Strategist",
+      "name": "content-strategist",
       "description": "Builds content engines that rank, convert, and compound. Thinks in systems \u2014 topic clusters, not individual posts. Every piece earns its place or gets killed. Use when content needs to behave like a s",
       "path": "alirezarezvani--claude-skills/.gemini/skills/content-strategist/SKILL.md",
       "remote_path": ".gemini/skills/content-strategist/SKILL.md",
       "lines": 74,
-      "words": 729,
+      "words": 728,
       "code_blocks": 0,
       "languages": []
     },
     {
-      "name": "Growth Marketer",
+      "name": "growth-marketer",
       "description": "Growth marketing specialist for bootstrapped startups and indie hackers. Builds content engines, optimizes funnels, runs launch sequences, and finds scalable acquisition channels \u2014 all on a budget tha",
       "path": "alirezarezvani--claude-skills/.gemini/skills/growth-marketer/SKILL.md",
       "remote_path": ".gemini/skills/growth-marketer/SKILL.md",
       "lines": 183,
-      "words": 1487,
+      "words": 1486,
       "code_blocks": 4,
       "languages": []
     },
@@ -55562,9 +55785,9 @@
       "description": "\"Edit, proofread and tighten existing marketing copy in focused passes: clarity, voice, proofreading, specificity, readability and AI tells. Use whenever the user asks to polish, clean up, shorten or ",
       "path": "alirezarezvani--claude-skills/marketing-skill/skills/copy-editing/SKILL.md",
       "remote_path": "marketing-skill/skills/copy-editing/SKILL.md",
-      "lines": 241,
-      "words": 1473,
-      "code_blocks": 1,
+      "lines": 256,
+      "words": 1575,
+      "code_blocks": 2,
       "languages": [
         "bash"
       ],
@@ -55684,10 +55907,12 @@
       "description": "\"Find why a site is not ranking: technical SEO, on-page issues, meta tags, site health. Use whenever the user asks why a page is not on Google, why traffic dropped or for an SEO audit.\"",
       "path": "alirezarezvani--claude-skills/marketing-skill/skills/seo-audit/SKILL.md",
       "remote_path": "marketing-skill/skills/seo-audit/SKILL.md",
-      "lines": 173,
-      "words": 1064,
-      "code_blocks": 0,
-      "languages": [],
+      "lines": 185,
+      "words": 1160,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
       "license": "MIT"
     },
     {
@@ -55751,10 +55976,12 @@
       "description": "\"Use when creating an 'X vs Y', '[product] alternative' or comparison page, before drafting. Builds the comparison matrix with comparison_matrix_builder.py and picks one of four page formats with a fa",
       "path": "alirezarezvani--claude-skills/marketing-skill/skills/competitor-alternatives/SKILL.md",
       "remote_path": "marketing-skill/skills/competitor-alternatives/SKILL.md",
-      "lines": 301,
-      "words": 1521,
-      "code_blocks": 0,
-      "languages": [],
+      "lines": 316,
+      "words": 1675,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
       "license": "MIT"
     },
     {
@@ -55762,10 +55989,12 @@
       "description": "\"Plan a product or feature launch: readiness score and a phased plan by channel. Use whenever the user is launching soon, planning a Product Hunt day, beta or waitlist, or asks how to launch.\"",
       "path": "alirezarezvani--claude-skills/marketing-skill/skills/launch-strategy/SKILL.md",
       "remote_path": "marketing-skill/skills/launch-strategy/SKILL.md",
-      "lines": 96,
-      "words": 825,
-      "code_blocks": 0,
-      "languages": [],
+      "lines": 108,
+      "words": 874,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
       "license": "MIT"
     },
     {
@@ -55844,10 +56073,12 @@
       "description": "\"Use when signup, registration or trial-start conversion is low or a signup flow is being designed. Finds the drop-off step with funnel_drop_analyzer.py and removes friction field by field.\"",
       "path": "alirezarezvani--claude-skills/marketing-skill/skills/signup-flow-cro/SKILL.md",
       "remote_path": "marketing-skill/skills/signup-flow-cro/SKILL.md",
-      "lines": 234,
-      "words": 1417,
-      "code_blocks": 0,
-      "languages": [],
+      "lines": 245,
+      "words": 1476,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
       "license": "MIT"
     },
     {
@@ -55855,10 +56086,12 @@
       "description": "\"Use for any cold outreach or SDR email or follow-up sequence to prospects who did not opt in, before drafting. Scores the sequence for length, personalization and spam risk with email_sequence_analyz",
       "path": "alirezarezvani--claude-skills/marketing-skill/skills/cold-email/SKILL.md",
       "remote_path": "marketing-skill/skills/cold-email/SKILL.md",
-      "lines": 283,
-      "words": 2396,
-      "code_blocks": 0,
-      "languages": [],
+      "lines": 294,
+      "words": 2448,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
       "license": "MIT"
     },
     {
@@ -55906,10 +56139,12 @@
       "description": "\"Use when a lead, contact, demo or checkout form is underperforming or being designed, before changing fields. Scores field friction with form_field_analyzer.py. Signup forms: signup-flow-cro.\"",
       "path": "alirezarezvani--claude-skills/marketing-skill/skills/form-cro/SKILL.md",
       "remote_path": "marketing-skill/skills/form-cro/SKILL.md",
-      "lines": 220,
-      "words": 1364,
-      "code_blocks": 0,
-      "languages": [],
+      "lines": 231,
+      "words": 1423,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
       "license": "MIT"
     },
     {
@@ -56088,7 +56323,7 @@
       "path": "alirezarezvani--claude-skills/marketing-skill/skills/paid-ads/SKILL.md",
       "remote_path": "marketing-skill/skills/paid-ads/SKILL.md",
       "lines": 364,
-      "words": 1923,
+      "words": 1945,
       "code_blocks": 2,
       "languages": [],
       "license": "MIT"
@@ -56135,10 +56370,12 @@
       "description": "\"Fix a page that is not converting: section by section audit with fixes ranked by impact. Use whenever a homepage, landing, pricing or feature page gets few signups, sales or clicks.\"",
       "path": "alirezarezvani--claude-skills/marketing-skill/skills/page-cro/SKILL.md",
       "remote_path": "marketing-skill/skills/page-cro/SKILL.md",
-      "lines": 233,
-      "words": 1402,
-      "code_blocks": 0,
-      "languages": [],
+      "lines": 244,
+      "words": 1466,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
       "license": "MIT"
     },
     {
@@ -56308,10 +56545,46 @@
       "description": "\"Route internal operations requests to the right BizOps skill: process, vendors, capacity, internal comms, SOPs, procurement. Use whenever the user asks where the bottleneck is or about vendor health.",
       "path": "alirezarezvani--claude-skills/business-operations/skills/business-operations-skills/SKILL.md",
       "remote_path": "business-operations/skills/business-operations-skills/SKILL.md",
-      "lines": 146,
-      "words": 1245,
+      "lines": 148,
+      "words": 1282,
       "code_blocks": 1,
       "languages": [],
+      "license": "MIT"
+    },
+    {
+      "name": "new-hire-onboarding",
+      "description": "\"Use when someone new is joining a team and the first day, first week or first 90 days need to go right: a 30/60/90-day onboarding plan for a new hire, a preboarding checklist before the start date (l",
+      "path": "alirezarezvani--claude-skills/business-operations/skills/new-hire-onboarding/SKILL.md",
+      "remote_path": "business-operations/skills/new-hire-onboarding/SKILL.md",
+      "lines": 98,
+      "words": 1179,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "cs-onboarding-lead",
+      "description": "Use when a new hire is about to start or is in their first 90 days. Checks preboarding against the start date (contract, laptop, accounts, payroll, I-9 or UK right to work, named buddy), builds a 30/6",
+      "path": "alirezarezvani--claude-skills/business-operations/new-hire-onboarding/agents/cs-onboarding-lead.md",
+      "remote_path": "business-operations/new-hire-onboarding/agents/cs-onboarding-lead.md",
+      "lines": 37,
+      "words": 351,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "new-hire-onboarding",
+      "description": "\"Use when someone new is joining a team and the first day, first week or first 90 days need to go right: a 30/60/90-day onboarding plan for a new hire, a preboarding checklist before the start date (l",
+      "path": "alirezarezvani--claude-skills/business-operations/new-hire-onboarding/skills/new-hire-onboarding/SKILL.md",
+      "remote_path": "business-operations/new-hire-onboarding/skills/new-hire-onboarding/SKILL.md",
+      "lines": 98,
+      "words": 1179,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
       "license": "MIT"
     }
   ],
@@ -147117,7 +147390,7 @@
       "path": "daymade--claude-code-skills/debugging-network-issues/SKILL.md",
       "remote_path": "debugging-network-issues/SKILL.md",
       "lines": 556,
-      "words": 9434,
+      "words": 9462,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -148140,9 +148413,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skills-search/SKILL.md",
       "remote_path": "daymade-skill/skills-search/SKILL.md",
-      "lines": 171,
-      "words": 1134,
-      "code_blocks": 6,
+      "lines": 221,
+      "words": 2088,
+      "code_blocks": 7,
       "languages": [
         "bash",
         "json"
@@ -148287,8 +148560,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/publishing-and-packaging.md",
       "remote_path": "daymade-skill/skill-creator/references/publishing-and-packaging.md",
-      "lines": 382,
-      "words": 4242,
+      "lines": 404,
+      "words": 4484,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -148310,8 +148583,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/existing-skill-migration.md",
       "remote_path": "daymade-skill/skill-creator/references/existing-skill-migration.md",
-      "lines": 339,
-      "words": 6094,
+      "lines": 341,
+      "words": 6275,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -148359,8 +148632,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/context-inversion-and-state.md",
       "remote_path": "daymade-skill/skill-creator/references/context-inversion-and-state.md",
-      "lines": 285,
-      "words": 2716,
+      "lines": 329,
+      "words": 3096,
       "code_blocks": 0,
       "languages": []
     },
@@ -153464,8 +153737,8 @@
       "description": "\"PreToolUse fact-forcing gate that denies the first Edit/Write/Bash (including MultiEdit and NotebookEdit) attempt until the agent presents concrete facts (importers, data schemas, verbatim user instr",
       "path": "affaan-m--everything-claude-code/skills/gateguard/SKILL.md",
       "remote_path": "skills/gateguard/SKILL.md",
-      "lines": 765,
-      "words": 6839,
+      "lines": 766,
+      "words": 6911,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -169862,6 +170135,16 @@
       ]
     },
     {
+      "name": "cognitive-toolkit",
+      "description": "Guided CBT and DBT practice exercises \u2014 thought record, opposite action, TIPP, DEAR MAN (with roleplay), wise mind, chain analysis and behavioral activation \u2014 with configurable Socratic pushback and o",
+      "path": "glebis--claude-skills/cognitive-toolkit/skill.md",
+      "remote_path": "cognitive-toolkit/skill.md",
+      "lines": 115,
+      "words": 952,
+      "code_blocks": 1,
+      "languages": []
+    },
+    {
       "name": "cull-release-check",
       "description": "Use when assessing whether Cull is ready to release, auditing or dry-running a Cull release, identifying version blockers, or before any Cull prepare or publish operation.",
       "path": "glebis--claude-skills/cull-release-check/SKILL.md",
@@ -170164,8 +170447,8 @@
       "description": "Interactively prepare a code repository for publication \u2014 LICENSE, NOTICE, AUTHORSHIP, README sections, package metadata, .gitignore, community docs (CONTRIBUTING/CODE_OF_CONDUCT/SECURITY/CHANGELOG), ",
       "path": "glebis--claude-skills/repo-prep/SKILL.md",
       "remote_path": "repo-prep/SKILL.md",
-      "lines": 117,
-      "words": 821,
+      "lines": 131,
+      "words": 930,
       "code_blocks": 0,
       "languages": []
     },
@@ -171033,8 +171316,8 @@
       "description": "'Publish a local repository to a remote with quality gates, version tagging, and rollout steps. Use this skill when the user asks to publish, release, or push a project end-to-end. Triggers on \"publis",
       "path": "glebis--claude-skills/repo-publish/SKILL.md",
       "remote_path": "repo-publish/SKILL.md",
-      "lines": 158,
-      "words": 916,
+      "lines": 169,
+      "words": 1006,
       "code_blocks": 8,
       "languages": [
         "bash"

@@ -14,6 +14,7 @@ export interface Signal {
   key?: string;
   /** The commit or version the sender says was running. */
   release?: string;
+  deployment?: { id: string; target: string; environment: "production" };
   /** The sender's name for the service the signal is about; it only helps find the repository. */
   service?: string;
   /** Missing means firing. */
@@ -24,11 +25,22 @@ export type SignalKind = "error" | "alert" | "slow" | "complaint";
 export interface SignalMeasure { name: string; value: number; unit: string | null }
 export const isIncident = (s: Pick<Signal, "kind">): boolean => s.kind === "error" || s.kind === "alert" || s.kind === "slow";
 
+/** Match an authenticated lease or heartbeat to its exact reviewed brief. This digest alone grants no approval. */
+export function feedbackTestPin(item: { id: string; kind: string; ref: string; repo: string | null; change_id: string | null; trace_id?: string | null;
+  request: unknown }): string | null {
+  const r = item.request as Record<string, unknown> | null;
+  if (item.kind !== "start" || !item.repo || !item.change_id || !item.trace_id || !/^[a-f0-9]{32}$/.test(item.trace_id) ||
+      typeof r?.via !== "string" || !/^signal:feedback-[a-f0-9]{64}$/.test(r.via) || typeof r.brief !== "string" ||
+      !r.brief || r.brief !== r.brief.trim() || Object.keys(r).some(k => !["via", "brief", "by", "region", "region_org"].includes(k))) return null;
+  return createHash("sha256").update(JSON.stringify(["loki.feedback.prior-test/1", item.id, item.repo,
+    item.ref, item.change_id, item.trace_id, r.via, r.brief, r.by, r.region, r.region_org])).digest("hex");
+}
+
 export const obj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 export const str = (v: unknown): string => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "");
 
 /** RFC 4180 rows: quoted fields may hold commas, quotes and line breaks. */
-function csvRows(body: string): string[][] {
+function csvRows(body: string): string[][] | null {
   const rows: string[][] = [];
   let row: string[] = [], cell = "", quoted = false;
   for (let i = 0; i < body.length; i++) {
@@ -44,9 +56,14 @@ function csvRows(body: string): string[][] {
       row.push(cell); rows.push(row); row = []; cell = "";
     } else cell += c;
   }
+  if (quoted) return null; // the rest of the file sits inside one cell: rows would be lost
   if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
   return rows.filter((r) => r.some((x) => x.trim() !== ""));
 }
+
+const deploymentPin = (id: string, target: string, environment: unknown): Signal["deployment"] =>
+  /^ship-[a-zA-Z0-9-]{1,80}$/.test(id) && /^[a-z0-9][a-z0-9-]{0,79}$/.test(target) && environment === "production"
+    ? { id, target, environment } : undefined;
 
 /** One row, or null when it has no id, source or text. A missing count is 1; a missing time is the time it was read. */
 function toSignal(o: Record<string, unknown>, now: string): Signal | null {
@@ -59,6 +76,8 @@ function toSignal(o: Record<string, unknown>, now: string): Signal | null {
   if (kind === "error" || kind === "alert" || kind === "slow" || kind === "complaint") s.kind = kind;
   if (key) s.key = key;
   if (release) s.release = release;
+  const deployment = deploymentPin(str(o["deployment_id"]), str(o["deployment_target"]), o["deployment_environment"]);
+  if (deployment) s.deployment = deployment;
   const repo = str(o["repo"]), service = str(o["service"]);
   if (repo) s.repo = repo;
   if (service) s.service = service;
@@ -73,7 +92,9 @@ function toSignal(o: Record<string, unknown>, now: string): Signal | null {
 export function readSignals(body: string, contentType: string): Signal[] | { error: string } {
   let raw: Record<string, unknown>[];
   if (contentType.toLowerCase().includes("csv")) {
-    const [head, ...rows] = csvRows(body);
+    const all = csvRows(body);
+    if (!all) return { error: "a quoted CSV field is not closed" };
+    const [head, ...rows] = all;
     const cols = (head ?? []).map((h) => h.trim().toLowerCase());
     if (new Set(cols).size !== cols.length) return { error: "CSV signal headers must be unique" };
     if (!["id", "source", "text"].every((c) => cols.includes(c))) return { error: "CSV needs a header with id, source and text; customer, count, at, kind, key, release, state, repo, service, measure_name, measure_value and measure_unit are optional" };
@@ -196,6 +217,8 @@ SOURCES["otlp"] = {
     for (const resource of list(body["resourceLogs"])) {
       const of = obj(resource["resource"]) ? resource["resource"]["attributes"] : [];
       const service = attribute(of, "service.name"), release = attribute(of, "service.version");
+      const deployment = deploymentPin(attribute(of, "loki.deployment.id"), attribute(of, "loki.deployment.target"),
+        attribute(of, "deployment.environment.name"));
       for (const scope of list(resource["scopeLogs"])) {
         for (const r of list(scope["logRecords"])) {
           if (!isError(r)) continue;
@@ -207,6 +230,7 @@ SOURCES["otlp"] = {
           if (key) s.key = key;
           if (service) s.service = service;
           if (release) s.release = release;
+          if (deployment) s.deployment = deployment;
           out.push(s);
         }
       }

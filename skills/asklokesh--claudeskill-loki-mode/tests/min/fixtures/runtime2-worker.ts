@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Lane "worker": the queue worker sends its lease epoch, beats before any placing, and ends an item by rule.
 // Usage: bun tests/min/fixtures/runtime2-worker.ts <repo root>     Prints "ok <name>" or "bad <name>"; exits 1 on any bad.
 // A stub Hub (ControlInject fetch) answers the lease and records every call; a stub runner stands in for `loki start`. No network, no model.
@@ -49,6 +50,8 @@ async function once(h: ReturnType<typeof hub>, dir: string, runner: (ref: string
     control: { env: { PATH: process.env.PATH, HOME: process.env.HOME, LOKI_QUEUE: "control", LOKI_CONTROL_URL: "http://127.0.0.1:9", LOKI_QUEUE_LEASE_SEC: "60" }, fetchImpl: h.fetchImpl, cwd: dir, owner: "w", sleep: (ms: number) => new Promise((r) => setTimeout(r, Math.min(ms, 5))) },
   });
 }
+/** The first line of a run log, in the shape a run writes it: the worker counts a run only when it can read that it started after the lease. */
+const started = (run: string): string => JSON.stringify({ v: 1, seq: 1, run, stage: null, type: "run.started", ts: new Date().toISOString(), data: { started_by: "queue:item-1" } });
 const after = (h: ReturnType<typeof hub>, tail: string) => h.calls.filter((c) => c.path.endsWith(tail));
 
 try {
@@ -99,7 +102,7 @@ try {
     const rc = await once(h, dir, async () => {
       const run = join(dir, ".loki", "runs", "e10-x1");
       mkdirSync(run, { recursive: true });
-      writeFileSync(join(run, "events.jsonl"), `${JSON.stringify({ type: "run.started", data: { started_by: "queue:item-1" } })}\n`);
+      writeFileSync(join(run, "events.jsonl"), `${started("e10-x1")}\n`);
       writeFileSync(join(run, "actions.jsonl"), `${JSON.stringify({ v: 1, key: "k1", step: "intent", act: "pr.comment", target: "acme/api#1" })}\n`);
       return { rc: 1, output: "stopped" };
     });
@@ -184,12 +187,42 @@ try {
     const printed = await drive("t", "work", (dir) => {
       const run = join(dir, ".loki", "runs", "e10-x2");
       mkdirSync(run, { recursive: true });
-      writeFileSync(join(run, "events.jsonl"), `${JSON.stringify({ type: "run.started", ts: new Date().toISOString(), data: { started_by: "queue:item-1" } })}\n`);
+      writeFileSync(join(run, "events.jsonl"), `${started("e10-x2")}\n`);
       return { rc: 1, output: "1 test failed: expected authentication_error", verdict: "FAILED" };
     });
     say(printed.runs === 2 && printed.asked === 0, "what a check printed does not stop the worker", JSON.stringify(printed));
+    // the run's agent is the project's saved choice: claude is never asked about another agent's sign-in
+    const saved = await drive("v", "work", (dir) => {
+      mkdirSync(join(dir, ".loki", "state"), { recursive: true });
+      writeFileSync(join(dir, ".loki", "state", "provider"), "opencode\n");
+      return { rc: 1, output: "Failed to authenticate. API Error: 401 authentication_error: OAuth token has expired" };
+    });
+    say(saved.runs === 1 && saved.asked === 0 && saved.holds === 1, "a saved agent's lost sign-in is not asked of claude, and ends the worker", JSON.stringify(saved));
     const drained = await drive("u", "run", () => ({ rc: 1, output: "Failed to authenticate. API Error: 401 authentication_error: OAuth token has expired" }));
     say(drained.runs === 1 && drained.asked === 0 && drained.holds === 1, "queue run ends at a lost sign-in", JSON.stringify(drained));
+  }
+  // 11 an opencode worker: opencode's own refused-sign-in error holds the item, and the worker, which cannot ask opencode, stops leasing and says why
+  {
+    const { opencodeLine } = await import(join(ROOT, "loki-ts/src/runner/provider_opencode.ts"));
+    const refused = String(opencodeLine(JSON.stringify({ type: "error", error: { name: "APIError", data: { message: "User not found.", statusCode: 401 } } }))?.error);
+    const h = hub([1, 2]);
+    const dir = join(TMP, "oc");
+    mkdirSync(dir, { recursive: true });
+    Bun.spawnSync(["git", "init", "-q"], { cwd: dir });
+    Bun.spawnSync(["git", "remote", "add", "origin", "https://github.com/acme/api.git"], { cwd: dir });
+    const stop = new AbortController();
+    let runs = 0, said = "";
+    await queue.runQueue(["work", "--no-pr"], {
+      lokiDir: join(dir, ".loki"), governor: async () => ({ ok: true, hold: false, reason: "ok" }), out: () => {}, err: (s: string) => { said += s; }, now: () => new Date(),
+      runner: (async () => {
+        if (++runs === 1) return { rc: 1, output: refused };
+        stop.abort();
+        return { rc: 0, output: "" };
+      }) as never,
+      control: { env: { PATH: process.env.PATH, HOME: process.env.HOME, LOKI_QUEUE: "control", LOKI_CONTROL_URL: "http://127.0.0.1:9", LOKI_QUEUE_LEASE_SEC: "60", LOKI_PROVIDER: "opencode" }, fetchImpl: h.fetchImpl, cwd: dir, owner: "w", stop: stop.signal, sleep: () => new Promise((r) => setTimeout(r, 5)) },
+    });
+    const hold = after(h, "/hold")[0];
+    say(runs === 1 && after(h, "/lease").length === 1 && hold?.body.cause === "login_expired" && said.includes("lost its sign-in"), "an opencode worker stops leasing at a lost sign-in", JSON.stringify({ runs, hold: hold?.body, said }));
   }
 } finally {
   rmSync(TMP, { recursive: true, force: true });

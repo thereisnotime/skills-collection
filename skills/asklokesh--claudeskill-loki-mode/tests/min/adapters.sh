@@ -53,7 +53,7 @@
 #   F11b. util/outbox.ts drainNow(): drop `unwritable.has(f)`; the F11 leg must fail (2 sends).
 #   S5b. util/outbox.ts takeLockFile(): skip the check that the moved file is the one judged (`if (readText(aside) !== l.text)` made never
 #        true); the S5b leg must fail (run 2026-12-09 on relprep-3c: red).
-#   L1. integrations/writeback.ts linearAdapter: drop the `if (!outboxOn(env)) return ok` line; the linear body leg must fail (10 s, a warning).
+#   L1. integrations/writeback.ts linearAdapter: return ok for a 200 without reading success; both Linear legs must fail (no warning).
 #   R1. writeback.ts ticketDeliverer: probe only on ctx.replay (drop `|| e.attempts > 0`); the F5 landed-then-503 leg must fail.
 #   R2. writeback.ts perform: drop `rearm: true`; the F3 dead-entry leg must fail.
 #   R3. outbox.ts drainNow(): drop the drainableDir check; the F6 drain-side leg must fail.
@@ -162,7 +162,15 @@ const JIRA = { LOKI_JIRA_URL: B, LOKI_JIRA_TOKEN: SECRETS.jira, LOKI_JIRA_EMAIL:
 // linear confirmation
 { mode = { linear: "false" }; const r = await run({ LOKI_LINEAR_TOKEN: SECRETS.linear, LOKI_LINEAR_URL: B + "/graphql", LOKI_OUTBOX: "1", LOKI_OUTBOX_DIR: T + "/spool-linc" }, { phase: "done", origin: { kind: "linear", ref: "ENG-4" } }); keep(r.err);
   const legacy = await run({ LOKI_LINEAR_TOKEN: SECRETS.linear, LOKI_LINEAR_URL: B + "/graphql" }, { phase: "done", origin: { kind: "linear", ref: "ENG-4" } });
-  say(r.reqs.length === 1 && r.reqs[0]!.auth === SECRETS.linear && r.err === "writeback: Linear comment not confirmed; given up\n" && legacy.err === "", "linear: with the outbox on, success:false on a 200 is not confirmed; without it, the pre-A3 behaviour (no warning)"); mode = {}; }
+  say(r.reqs.length === 1 && r.reqs[0]!.auth === SECRETS.linear && r.err === "writeback: Linear comment not confirmed; given up\n" && legacy.err === "writeback: Linear comment not confirmed\n", "linear: success:false on a 200 is never counted as sent, with the outbox or without it"); mode = {}; }
+// a held outcome is said on the ticket and does not move it to done; a stopped run says it stopped
+{ mode = {}; const held = await run(JIRA, { phase: "done", verdict: "NOT_PROVEN", origin: { kind: "jira", ref: "OPS-12" } }); keep(held.err);
+  const stopped = await run(JIRA, { phase: "stopped", verdict: "NOT_PROVEN", reason: "the run was stopped", origin: { kind: "jira", ref: "OPS-12" } }); keep(stopped.err);
+  const text = (q: any) => q.body.body.content.map((x: any) => x.content[0].text).join("|");
+  say(held.reqs.length === 1 && held.reqs[0]!.path.endsWith("/comment") && text(held.reqs[0]) === "Loki outcome: NOT_PROVEN|PR: none|Receipt sha256: unavailable"
+    && stopped.reqs.length === 1 && text(stopped.reqs[0]) === "Loki stopped work on this issue before it finished.|Reason: the run was stopped", "held and stopped runs comment and leave the ticket status alone");
+  const sn = await run({ LOKI_SERVICENOW_URL: B, LOKI_SERVICENOW_TOKEN: SECRETS.sntoken, LOKI_WRITEBACK_ISSUE: "INC0010001", LOKI_SERVICENOW_DONE_STATE: "6" }, { phase: "done", verdict: "NOT_PROVEN" }); keep(sn.err);
+  say(sn.reqs.length === 2 && !("state" in sn.reqs[1]!.body), "servicenow: a held outcome sends the note with no state"); }
 
 // servicenow
 const SN = { LOKI_SERVICENOW_URL: B, LOKI_SERVICENOW_USER: "loki", LOKI_SERVICENOW_PASSWORD: SECRETS.snpass, LOKI_WRITEBACK_ISSUE: "INC0010001", LOKI_SERVICENOW_DONE_STATE: "6", LOKI_SERVICENOW_CHANGE: "1",
@@ -195,6 +203,20 @@ const SPOOL = { ...SN, LOKI_OUTBOX: "1", LOKI_SERVICENOW_CHANGE: "0", LOKI_JIRA_
   const early = await ob.drain(T + "/spool", wb.ticketDeliverer({ ...base, ...SPOOL }));
   const late = await ob.drain(T + "/spool", wb.ticketDeliverer({ ...base, ...SPOOL }), { now: () => Date.now() + 120_000 });
   say(early.done === 0 && late.done === 1 && ob.listSpool(T + "/spool")[0]!.state === "done" && reqs.filter((q) => q.method === "PATCH").length === 1, "spool: not sent before next_at, sent once after it");
+  fs.rmSync(T + "/spool", { recursive: true, force: true }); mode = { sn: 503 }; await run(SPOOL, { phase: "done" }); mode = {}; // nothing written yet
+  let turn = 0; const later = (n: number) => ({ now: () => Date.now() + n * 3_600_000 });
+  const lossy = () => async () => ({ ok: false as const, reason: "x", retryable: true, ...(turn++ ? { unwritten: true as const } : {}) });
+  const before = ob.listSpool(T + "/spool")[0]!.unsent;
+  await ob.drain(T + "/spool", lossy, later(1)); await ob.drain(T + "/spool", lossy, later(2));
+  say(before === true && turn === 2 && ob.listSpool(T + "/spool")[0]!.unsent === undefined, "spool: an entry that may have been written is never taken as unsent again");
+  fs.rmSync(T + "/spool", { recursive: true, force: true }); mode = { sn: 503 }; await run(SPOOL, { phase: "done" }); mode = {}; // 1: nothing written
+  const real = ob.listSpool(T + "/spool")[0]!, file = T + "/spool/" + fs.readdirSync(T + "/spool").find((f) => f.endsWith(".json"))!;
+  const send = wb.ticketDeliverer({ ...base, ...SPOOL });
+  await send(real)!(real, { replay: false, unsent: true }); // 2: the note lands and the process dies before the result is written
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), sending_at: Date.now() }));
+  mode = { sn: 401 }; await ob.drain(T + "/spool", send, later(1)); mode = {}; reqs = []; // 3: the login is refused
+  await ob.drain(T + "/spool", send, later(2)); // 4: a good login
+  say(reqs.length > 0 && reqs.every((q) => q.method === "GET") && /the note was saved earlier/.test(ob.listSpool(T + "/spool")[0]!.last_error ?? ""), "spool: a refused login after a cut-off call still probes, and the note is not posted twice");
   fs.rmSync(T + "/spool", { recursive: true, force: true }); mode = { sn: 400 };
   await run(SPOOL, { phase: "done" }); mode = {};
   say(ob.listSpool(T + "/spool")[0]?.state === "dead", "spool: a 400 is dead at once"); }
@@ -377,11 +399,11 @@ const SPOOL = { ...SN, LOKI_OUTBOX: "1", LOKI_SERVICENOW_CHANGE: "0", LOKI_JIRA_
   await ob.drain(dir, fake as any); fs.chmodSync(dir, 0o700); await ob.drain(dir, fake as any); keep(stderr);
   say(ch?.state === "dead" && ch.attempts === 1 && sends === 1, `F11: a 404 change create is final (${ch?.state}, ${ch?.attempts} attempt); an unwritable result is not resent (${sends} sends)`); }
 
-// Linear body: with LOKI_OUTBOX unset the body is not read (as before A3), so a stalled body costs nothing; with it on, the read is bounded
+// Linear body: the read is bounded with or without the outbox, and a body that never arrives is not counted as sent
 { const L = { LOKI_LINEAR_TOKEN: SECRETS.linear, LOKI_LINEAR_URL: B + "/graphql" }; mode = { stall: 1 };
   let t = Date.now(); const off = await run(L, { phase: "started", origin: { kind: "linear", ref: "ENG-9" } }); const offMs = Date.now() - t;
   t = Date.now(); const on = await run({ ...L, LOKI_OUTBOX: "1", LOKI_OUTBOX_DIR: T + "/spool-lin" }, { phase: "started", origin: { kind: "linear", ref: "ENG-9" } }); const onMs = Date.now() - t; mode = {};
-  say(offMs < 1500 && off.err === "" && onMs < 4500 && /Linear comment/.test(on.err), `linear body: off ${offMs} ms (${JSON.stringify(off.err)}), outbox ${onMs} ms (${JSON.stringify(on.err)})`); }
+  say(offMs < 4500 && /Linear comment response unreadable/.test(off.err) && onMs < 4500 && /Linear comment/.test(on.err), `linear body: off ${offMs} ms (${JSON.stringify(off.err)}), outbox ${onMs} ms (${JSON.stringify(on.err)})`); }
 
 // F5 (common case): a note PATCH that landed but answered 503 is probed on the retry, not posted again
 { const dir = T + "/spool-f5b"; mode = { landed503: 1, notes: "" };
@@ -620,7 +642,7 @@ n=0
 while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }"; n=$((n + 1)) ;; "NO "*) bad "${line#NO }"; n=$((n + 1)) ;; esac
 done <<< "$out"
-[ "$n" -eq 64 ] || bad "expected 64 assertions, saw $n: $(tail -3 <<< "$out" | tr '\n' ' ')"
+[ "$n" -eq 68 ] || bad "expected 68 assertions, saw $n: $(tail -3 <<< "$out" | tr '\n' ' ')"
 # The secret check above covers the script's own capture; the bash-visible output is checked too.
 case "$out" in *JIRATOKEN_canary*|*lin_api_canary*|*SNPASS_canary*|*SNBEARER_canary*) bad "a credential reached the test output" ;; *) ok "no credential in the test process output" ;; esac
 
@@ -652,13 +674,14 @@ const tracker = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async (r) => 
   if (v.body) { comments.push({ ticket: v.issueId, text: v.body }); return Response.json({ data: { commentCreate: { success: true } } }); }
   return Response.json({ data: { issue: { identifier: v.id, title: "Totals are wrong", description: EVIL, url: "", labels: { nodes: [] }, comments: { nodes: [] } } } });
 } });
-let run: any = null, held: any[] = [];
+let run: any = null, held: any[] = [], down = 0;
 const hub = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async (r) => {
   const path = new URL(r.url).pathname, body = r.method === "POST" ? await r.json() : null;
   if (body) calls.push({ path, body });
   if (path === "/v1/queue/stats") return Response.json({});
   if (path === "/v1/queue/items") return Response.json({ item: { id: "q-1" }, deduped: false }, { status: 201 });
   if (path === "/v1/queue/items/q-1") return Response.json({ item: { id: "q-1" }, view: { state: "leased", run_id: run ? "e10-1" : null, source_id: run ? "5".repeat(16) : null } });
+  if (path.endsWith("/decisions") && !body && down > 0) { down--; return Response.json({}, { status: 503 }); }
   if (path.endsWith("/decisions")) return Response.json({ decidable: held.length > 0, items: held });
   if (path.endsWith("/answer")) return Response.json({ ok: true, queued: { item_id: "q-2" } });
   return Response.json(run ?? {}, { status: run ? 200 : 404 });
@@ -719,6 +742,9 @@ held = [{ id: "i2", plain: "a test was changed", decision: null }]; run = { ende
 await send(ticket("ENG-10", "ada")); await wait(() => comments.some((c) => c.ticket === "ENG-10" && c.text.includes("has to say yes")));
 await send(word("ENG-10", "cyd", "approve all")); await wait(() => calls.some((c) => c.body?.item === "i2"));
 say(calls.some((c) => c.body?.item === "i2" && c.body.by === "linear:cyd"), `tracker approver: a person who may only approve gives the yes (${j(comments.at(-1))})`);
+held = [{ id: "i3", plain: "a check was skipped", decision: null }]; run = { ended_at: "u4", display_label: "TESTED", pr_url: null }; down = 1;
+await send(ticket("ENG-11", "ada")); await wait(() => comments.some((c) => c.ticket === "ENG-11" && c.text.includes("has to say yes")));
+say(down === 0 && comments.some((c) => c.ticket === "ENG-11" && c.text.includes("has to say yes")), `tracker unread decisions: a Hub that fails to list them is asked again, the run is not reported ended with nothing to approve (${j(comments.filter((c) => c.ticket === "ENG-11"))})`);
 door.stop(); await served; tracker.stop(true); hub.stop(true);
 console.log(out.join("\n"));
 process.exit(0);
@@ -727,7 +753,7 @@ te="$(cd "$ROOT/loki-ts" && T="$T" ROOT="$ROOT" bun "$T/tracker-entry.ts" 2>&1)"
 while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }"; n=$((n + 1)) ;; "NO "*) bad "${line#NO }"; n=$((n + 1)) ;; esac
 done <<< "$te"
-[ "$n" -eq 9 ] || bad "expected 9 tracker entry assertions, saw $n: $(tail -4 <<< "$te" | tr '\n' ' ')"
+[ "$n" -eq 10 ] || bad "expected 10 tracker entry assertions, saw $n: $(tail -4 <<< "$te" | tr '\n' ' ')"
 # ---- TRACKER ENTRY end ----
 
 # ---- HOLES SCAN begin: the scanners that ask which packages have known holes, and the list of holes in active use ---------------------------------------
@@ -966,6 +992,7 @@ process.stdout.write(JSON.stringify({ head: none, base, versions: { "npm|a|2.0.0
   const inp = JSON.parse(s1.input);
   say(!s1.input.includes("@acme/z") && inp.head.packages.length === 1 && inp.withheld === 1 && inp.versions.length === 1 && inp.format === 1, "its input lists the packages that may be named and the count of those that may not, never a private name");
   say(!fs.existsSync(s1.cwd) && r.ok && r.value.base !== null && r.value.versions["npm|a|2.0.0"]?.length === 0, "its folder is removed when it ends, and its answer comes back as one value for head, base and versions");
+  say(r.ok && r.value.head.reads[0]?.state === "partial", "a file with a package the program was not told of is not read in full, whatever the program said");
   const nb = await scan(c, ask([pkg("a", "1.0.0")]), priv, { ...cmd, MODE: "ok" });
   say(nb.ok && nb.value.base === null, "no base asked, no base in the answer");
   const lost = await scan(c, withFiles, priv, { ...cmd, MODE: "nobase" });
@@ -1010,11 +1037,12 @@ hs="$(cd "$ROOT/loki-ts" && T="$T" ROOT="$ROOT" bun "$T/holes-scan.ts" 2>&1)"; n
 while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }"; n=$((n + 1)) ;; "NO "*) bad "${line#NO }"; n=$((n + 1)) ;; esac
 done <<< "$hs"
-[ "$n" -eq 78 ] || bad "expected 78 holes scan assertions, saw $n: $(tail -4 <<< "$hs" | tr '\n' ' ')"
+[ "$n" -eq 79 ] || bad "expected 79 holes scan assertions, saw $n: $(tail -4 <<< "$hs" | tr '\n' ' ')"
 # findings and reach, and the whole road from a lockfile to gone (it prints PASS and FAIL lines and then its count)
 hf="$(cd "$ROOT/loki-ts" && bun "$ROOT/tests/min/fixtures/holes-findings.ts" "$ROOT" "$T" 2>&1)"; m=0
 while IFS= read -r line; do case "$line" in "  PASS: "*) ok "${line#  PASS: }"; m=$((m + 1)) ;; "  FAIL: "*) bad "${line#  FAIL: }" ;; esac; done <<< "$hf"
 grep -qx "FINDINGS-DONE $m 0" <<< "$hf" || bad "holes findings fixture did not finish: $(tail -3 <<< "$hf" | tr '\n' ' ')"
+hr="$(mkdir -p "$T/holes-reach" && cd "$ROOT/loki-ts" && env HOME="$T/holes-reach" bun "$ROOT/tests/min/fixtures/holes-reach.ts" 2>&1)" && ok "reach: alias, output folder, gopkg.in and tests-only parent" || bad "holes reach: $(grep -v '^ok' <<< "$hr" | head -3 | tr '\n' ' ')"
 # ---- HOLES SCAN end ----
 # ---- CODE HOST begin (the contract any host sits behind; plain git and a stand-in forge, GitHub through a stand-in gh) ----
 mkdir -p "$T/code-host/home" "$T/code-host/repo"
@@ -1026,7 +1054,7 @@ n=0
 while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }"; n=$((n + 1)) ;; "NO "*) bad "${line#NO }"; n=$((n + 1)) ;; esac
 done <<< "$ch"
-[ "$n" -eq 210 ] || bad "expected 210 code host assertions, saw $n: $(tail -4 <<< "$ch" | tr '\n' ' ')"
+[ "$n" -eq 243 ] || bad "expected 243 code host assertions, saw $n: $(tail -4 <<< "$ch" | tr '\n' ' ')"
 
 # The list of files that start the gh program, by themselves or with ghSync (util/repo_record.ts). A new file that starts gh, a listed file that no longer does, or a list longer than its first line says, is red.
 GH_FIND='(spawn|spawnSync|execFile|execFileSync|exec|execer|sh|run|runStep|ghRunner|cmd:)[[:space:]]*\(?[[:space:]]*\[?[[:space:]]*["'"'"']gh["'"'"']'

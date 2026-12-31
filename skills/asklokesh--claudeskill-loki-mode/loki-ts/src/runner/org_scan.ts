@@ -22,7 +22,7 @@ export type OrgState = "ready" | "not_yet" | "not_read";
 export interface OrgRecipe { repo: string; commit: string; image: string; install: string | null; hosts: string[]; build: string | null; test: string | null; facts: { key: string; value: string; evidence: string }[] }
 export interface OrgRow { repo: string; state: OrgState; first_error: string | null; build_cmd: string | null; test_cmd: string | null; commit: string | null; recipe: OrgRecipe | null; missing_secret: string | null }
 export type OrgStep = "clone" | "install" | "build" | "test";
-export interface ScanOwnerOpts { env?: NodeJS.ProcessEnv; only?: readonly string[]; onRow?: (r: OrgRow) => void | Promise<void>; onStep?: (repo: string, step: OrgStep) => void | Promise<void> }
+export interface ScanOwnerOpts { env?: NodeJS.ProcessEnv; only?: readonly string[]; onListed?: (repos: string[]) => void | Promise<void>; onRow?: (r: OrgRow) => void | Promise<void>; onStep?: (repo: string, step: OrgStep) => void | Promise<void> }
 export interface InstallPlan { cmd: string; hosts: string[]; missing_secret: string | null }
 
 const NAME = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
@@ -242,7 +242,11 @@ export async function scanOwner(owner: string, o: ScanOwnerOpts = {}): Promise<O
   const lister = ownerLister(host, name);
   if (!lister?.listRepositories) throw new Error(`Loki cannot list the repositories of an owner on ${host}`);
   const listed = await lister.listRepositories({ host, owner: name, env });
-  if (!listed.ok) throw new Error((listed as { reason: string }).reason);
+  if (!listed.ok) {
+    const { reason } = listed as { reason: string };
+    // 127: gh could not be started at all (integrations/github.ts)
+    throw new Error(reason.endsWith("(gh exit 127)") ? "GitHub's command line tool (gh) could not be started on this machine. Install it, sign in with: gh auth login, then scan again." : reason);
+  }
   const only = new Set((o.only ?? []).map((n) => n.toLowerCase()));
   const wanted = listed.value.filter((l) => NAME.test(l.name) && !l.name.split("/").includes("..") && (only.size === 0 || only.has(l.name.toLowerCase()) || only.has(l.name.split("/")[1]!.toLowerCase())));
   // The box is not optional here: these are many repositories nobody has read, so their commands never run as processes of this machine.
@@ -251,20 +255,28 @@ export async function scanOwner(owner: string, o: ScanOwnerOpts = {}): Promise<O
   const work = mkdtempSync(join(tmpdir(), "loki-org-"));
   const rows: OrgRow[] = [];
   // A person's stop arrives as a signal: what runs in a box is ended with this process, and the clones are removed.
-  const stopped = (): void => {
+  const stopped = (code: number) => (): void => {
     for (const end of [...live]) end();
     rmSync(work, { recursive: true, force: true });
-    process.exit(143);
+    process.exit(code);
   };
-  process.once("SIGTERM", stopped);
+  // A hang-up is taken only when output goes to a terminal: a handler would undo the ignore that nohup set, and BSD nohup leaves stdin on the terminal.
+  const stops: [NodeJS.Signals, () => void][] = [["SIGINT", stopped(130)], ["SIGTERM", stopped(143)]];
+  if (process.stdout.isTTY || process.stderr.isTTY) stops.push(["SIGHUP", stopped(129)]);
+  const flags = globalThis as Record<symbol, unknown>, owns = Symbol.for("loki.ownsStopSignals"), owned = flags[owns];
+  flags[owns] = true; // cli.ts's blanket exit(130/143) stands down, or nothing here would be cleaned up
+  for (const [sig, stop] of stops) process.once(sig, stop);
   try {
+    // Every name first: a scan that is stopped or dies part way still shows what it did not reach.
+    await o.onListed?.(wanted.map((l) => l.name));
     for (const l of wanted) {
       const row = await scanOne(l, work, { ...env, ...(process.env["LOKI_ISOLATION"] ? { LOKI_ISOLATION: process.env["LOKI_ISOLATION"] } : {}) }, (step) => o.onStep?.(l.name, step));
       rows.push(row);
       await o.onRow?.(row);
     }
   } finally {
-    process.removeListener("SIGTERM", stopped);
+    for (const [sig, stop] of stops) process.removeListener(sig, stop);
+    flags[owns] = owned;
     if (before === undefined) delete process.env["LOKI_ISOLATION"];
     else process.env["LOKI_ISOLATION"] = before;
     rmSync(work, { recursive: true, force: true });

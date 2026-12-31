@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Legs for the three open deploy targets (loki-ts/src/ship/adapters/command.ts, gitops.ts, local.ts), run by tests/min/delivery.sh. Hermetic: a throwaway HOME
 // with a git identity, a small script as the team's command, a bare repository on this machine as the configuration repository (no cluster), and a tiny HTTP
 // server as the app, its PID recorded and stopped here. Every pass is a stand-in pass and says so. Prints "PASS <leg>" or "FAIL <leg>: <why>".
@@ -86,6 +87,56 @@ await leg("O2 the command target fills in the three names, runs no shell, and sa
   yes(h.unsupported && !h.ok && rm.unsupported && h.note.includes("names no health command"), `unsupported verbs say so: ${h.note}`);
   yes(pl.ok && pl.unlisted === true && !pl.unsupported, `a target with no plan command is planned, and says that nothing is listed (13.18.0): ${JSON.stringify(pl)}`);
 });
+await leg("O12 a command target is confirmed only by its serving command naming the exact commit; an exit code alone says not confirmed", async () => {
+  const env = { ...process.env, LOKI_DEPLOY_HEALTH_ATTEMPTS: "2", LOKI_DEPLOY_HEALTH_INTERVAL: "0" };
+  const served = (serving?: string[]) => request(fresh(), { command: { deploy: cmd.command.deploy, rollback: cmd.command.rollback, ...(serving ? { serving } : {}) } }, { env });
+  const none = await commandDeploy.deploy(served());
+  yes(none.ok && !none.unhealthy && none.note.includes("is not confirmed: the target names no serving command"), `exit 0 is no confirmation: ${none.note}`);
+  for (const verb of ["deploy", "rollback"] as const) {
+    const good = await commandDeploy[verb](served(["echo", "{commit}"]));
+    yes(good.ok && !good.unhealthy && good.note.includes("the approved build"), `${verb} read back: ${good.note}`);
+    for (const wrong of [["echo", B], ["echo", A.slice(0, 12)], ["echo", `not ${A}`], ["false"]]) {
+      const bad = await commandDeploy[verb](served(wrong));
+      yes(bad.unhealthy === true && bad.note.includes("is not confirmed as") && (verb === "deploy" ? bad.ok : !bad.ok && bad.unsure === true), `${verb} with ${wrong.join(" ")} is held: ${JSON.stringify(bad)}`);
+    }
+  }
+  const sick = await commandDeploy.rollback(request(fresh(), { command: { deploy: cmd.command.deploy, rollback: cmd.command.rollback, health: ["false"], serving: ["echo", B] } }, { env }));
+  yes(!sick.ok && sick.unsure === true && sick.note.includes("is not confirmed as"), `a failing health command does not skip the read back of a rollback: ${JSON.stringify(sick)}`);
+});
+await leg("O20 a serving command in the policy file is read, not refused as an unknown key", async () => {
+  const { productionPolicy } = await import(src("ship/targets.ts"));
+  const dir = fresh();
+  mkdirSync(join(dir, ".loki"), { recursive: true });
+  const command = { deploy: ["true"], rollback: ["true"], serving: ["echo", "{commit}"] };
+  writeFileSync(join(dir, ".loki", "policies.json"), JSON.stringify({ production: { targets: [{ name: "web", provider: "command", environments: ["preview"], command }] } }));
+  eq((productionPolicy(dir).targets[0] as { command?: unknown }).command, command, "the block is kept");
+});
+await leg("O21 the target's address is asked for the build record as often as configured", async () => {
+  const { servedBuild, hostTool } = await import(src("ship/adapters/host_cli.ts"));
+  const { writeProvenance } = await import(src("ship/record.ts"));
+  const dir = fresh();
+  mkdirSync(join(dir, "dist"), { recursive: true });
+  writeFileSync(join(dir, "dist", "index.html"), "app\n");
+  yes(writeProvenance(dir, join(dir, "dist"), A, "c".repeat(40), "d".repeat(64), "run-1"), "a signed record was written");
+  // its own process, because the read is a blocking child process: the first request finds no record, as a slow alias would
+  const server = Bun.spawn([process.execPath, "-e", 'let n = 0; const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => ++n === 1 ? new Response("not yet", { status: 404 }) : new Response(Bun.file(process.env.DOC)) }); console.log(s.port);'],
+    { env: { ...process.env, DOC: join(dir, "dist", ".well-known", "loki-provenance.json") }, stdout: "pipe" });
+  const entry = process.argv[1]!;
+  try {
+    const port = new TextDecoder().decode((await server.stdout.getReader().read()).value).trim();
+    process.argv[1] = src("cli.ts"); // the read runs the product's entry again, not this fixture
+    const env = { ...process.env, LOKI_DEPLOY_HEALTH_ATTEMPTS: "3", LOKI_DEPLOY_HEALTH_INTERVAL: "0" };
+    const ask = (commit: string) => servedBuild(request(dir, { url: { staging: `http://127.0.0.1:${port}` } }, { repoDir: dir, commit, env }), "static");
+    const got = await ask(A);
+    yes(!got.other && got.note.includes("serves the signed build record"), `a later read counts: ${JSON.stringify(got)}`);
+    eq((await ask(B)).other, true, "another build's record is still refused");
+    const cli = await hostTool.serving(request(dir, { url: { staging: `http://127.0.0.1:${port}` } }, { repoDir: dir, commit: B, env }));
+    eq([cli.confirmed, cli.other, cli.commit ?? null], [false, true, null], "the cli target reads a record for another commit as another build");
+  } finally {
+    process.argv[1] = entry;
+    server.kill();
+  }
+});
 await leg("O11 the health command a target names runs after a deploy and after a rollback, and one that fails is said and holds the build", async () => {
   const env = { ...process.env, LOKI_DEPLOY_HEALTH_ATTEMPTS: "2", LOKI_DEPLOY_HEALTH_INTERVAL: "0" };
   const asked = join(T, "health-asked");
@@ -116,6 +167,15 @@ const fileOnMain = (p: string): string => git(bare, "show", `main:${p}`);
 
 await leg("O3 the gitops target conforms against a bare repository on this machine", async () => {
   eq(await deployConformance(gitopsDeploy, request(fresh(), gspec()), { snapshot: remoteSnap }), [], "conformance");
+});
+await leg("O3b a repository address with a user name in it is compared as it is, not as it is printed", async () => {
+  const bare3 = join(T, "config3.git"), home = join(T, "ssh-home"), ssh = join(T, "fake-ssh.sh");
+  git(T, "init", "--quiet", "--bare", "-b", "main", bare3);
+  mkdirSync(home, { recursive: true });
+  writeFileSync(ssh, '#!/bin/sh\nshift\neval "$1"\n', { mode: 0o755 });
+  writeFileSync(join(home, ".gitconfig"), `[user]\n\tname = Loki Test\n\temail = loki-test@example.invalid\n[core]\n\tsshCommand = ${ssh}\n[ssh]\n\tvariant = simple\n`);
+  const done = await gitopsDeploy.deploy(request(fresh(), gspec({ repo: `ssh://git@example.invalid${bare3}` }), { env: { ...process.env, HOME: home } }));
+  yes(done.ok && !done.note.includes("git@"), `the deploy is sent and the address is not repeated: ${JSON.stringify(done)}`);
 });
 await leg("O4 plan lists the files and the image change and commits nothing; the same deploy twice is one commit; rollback is a new commit", async () => {
   const bare2 = join(T, "config2.git");
@@ -290,6 +350,175 @@ exec "${real}" "$@"
   yes(!result.ok && result.unsure && existsSync(join(dir, "moved")), JSON.stringify(result));
   eq(git(at, "rev-parse", "main"), git(seed, "rev-parse", "HEAD"), "the competing writer still owns this path");
 });
+await leg("GitOps retries a rejected push only while the original invocation is authorized", async () => {
+  const real = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+  // The final branch read can outlive the queue approval. Refusal here
+  // precedes both the signed intent and the first provider write.
+  {
+    const at = teamRepo("gitops-post-read", d => writeFileSync(join(d, "README"), "initial\n"));
+    const before = git(at, "rev-parse", "main"), dir = fresh();
+    const read = join(dir, "branch-read"), sent = join(dir, "sent");
+    writeFileSync(join(dir, "git"), [
+      "#!/usr/bin/env bash",
+      'if [ "$1" = ls-remote ] && [ "$2" = --refs ] && [ "$4" = refs/heads/main ]; then touch "' + read + '"; fi',
+      'if [ "$1" = push ]; then touch "' + sent + '"; exit 1; fi',
+      'exec "' + real + '" "$@"',
+      "",
+    ].join("\n"), { mode: 0o755 });
+    let intent = 0, withdrawn = false;
+    const result = await gitopsDeploy.deploy(request(dir, gspec({ repo: at }), {
+      env: { ...process.env, PATH: dir + ":" + process.env["PATH"] },
+      gitopsPush: {
+        refresh: async () => { withdrawn = existsSync(read); return !withdrawn; },
+        current: () => { intent++; return true; },
+      },
+    }));
+    eq([result.ok, withdrawn, intent, existsSync(sent), git(at, "rev-parse", "main")],
+      [false, true, 0, false, before], "withdrawal during the final branch read blocks dispatch");
+  }
+  for (const mode of ["deny-current", "deny-refresh", "allow"]) {
+    const name = "gitops-retry-" + mode;
+    const at = teamRepo(name, d => writeFileSync(join(d, "README"), "initial\n"));
+    const dir = fresh(), sent = join(dir, "sent"), seed = join(T, name + "-seed");
+    const originalBase = git(at, "rev-parse", "main");
+    writeFileSync(join(seed, "README"), "unrelated update\n");
+    git(seed, "add", "README");
+    git(seed, "commit", "--quiet", "-m", "unrelated update");
+    const movedBase = git(seed, "rev-parse", "HEAD");
+    writeFileSync(join(dir, "git"), [
+      "#!/usr/bin/env bash",
+      'if [ "$1" = push ]; then',
+      '  update="${!#}"',
+      '  if [ ! -f "' + sent + '" ]; then',
+      '    printf "%s\\n" "$update" > "' + sent + '"',
+      '    "' + real + '" -C "' + seed + '" push --quiet origin HEAD:main || exit 2',
+      '    printf "!\\t%s\\t[rejected] (fetch first)\\n" "$update"',
+      "    exit 1",
+      "  fi",
+      '  printf "%s\\n" "$update" >> "' + sent + '"',
+      "fi",
+      'exec "' + real + '" "$@"',
+      "",
+    ].join("\n"), { mode: 0o755 });
+    const checks: { candidate: string | null; base: string }[] = [];
+    let refreshes = 0;
+    const invocation = request(dir, gspec({ repo: at }), {
+      env: { ...process.env, PATH: dir + ":" + process.env["PATH"] },
+      gitopsPush: {
+        refresh: async () => ++refreshes === 1 || mode !== "deny-refresh",
+        current: (candidate: string | null, base: string) => {
+          checks.push({ candidate, base });
+          return checks.length === 1 || mode !== "deny-current";
+        },
+      },
+    });
+    const result = await gitopsDeploy.deploy(invocation);
+    const pushed = readFileSync(sent, "utf8").trim().split("\n");
+    const attempt = pushed[0]!.split(":")[0]!;
+    eq([pushed[0], checks[0]?.candidate, checks[0]?.base, refreshes],
+      [attempt + ":refs/heads/main", attempt, originalBase, 2], "first push uses the original base and retry refreshes its authority");
+    if (mode === "deny-refresh") eq(checks.length, 1, "remote refusal does not reach the local gate");
+    else {
+      eq([checks.length, checks[1]?.base], [2, movedBase], "the same invocation checks its rebuilt candidate and new base");
+      yes(checks[1]?.candidate && checks[1].candidate !== attempt, "the rebuilt configuration is a distinct candidate");
+    }
+    if (mode === "allow") {
+      const confirmed = git(at, "rev-parse", "main");
+      eq([result.ref, result.ok, result.unseen, result.configuration_commit, result.configuration_attempt, pushed],
+        [invocation.id, true, true, confirmed, undefined, [attempt + ":refs/heads/main", confirmed + ":refs/heads/main"]],
+        "the same invocation confirms only the rebuilt configuration, still unseen by the controller");
+      eq(git(at, "rev-parse", "main^"), movedBase, "the unrelated commit is preserved");
+    } else {
+      eq([result.ok, result.unsure, result.configuration_attempt, result.configuration_commit, pushed.length, git(at, "rev-parse", "main")],
+        [false, true, attempt, undefined, 1, movedBase], "a refused retry retains the original attempt and sends nothing again");
+    }
+  }
+
+  const empty = join(T, "gitops-empty-retry.git"), dir = fresh(), sent = join(dir, "sent");
+  git(T, "init", "--quiet", "--bare", "-b", "main", empty);
+  writeFileSync(join(dir, "git"), [
+    "#!/usr/bin/env bash",
+    'if [ "$1" = push ]; then printf "%s\\n" "${!#}" >> "' + sent + '"; fi',
+    'exec "' + real + '" "$@"',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const env = { ...process.env, PATH: dir + ":" + process.env["PATH"] };
+  const candidates: { candidate: string | null; base: string }[] = [];
+  const denied = await gitopsDeploy.deploy(request(dir, gspec({ repo: empty }), {
+    env, gitopsPush: { current: (candidate: string | null, base: string) => { candidates.push({ candidate, base }); return false; } },
+  }));
+  eq([denied.ok, !!denied.unsure, denied.configuration_commit, existsSync(sent), git(empty, "for-each-ref", "refs/heads/main")],
+    [false, false, undefined, false, ""], "denying the first candidate leaves main absent");
+  const created = await gitopsDeploy.deploy(request(dir, gspec({ repo: empty }), {
+    id: "dep-2", commit: B, env,
+    gitopsPush: { current: (candidate: string | null, base: string) => { candidates.push({ candidate, base }); return true; } },
+  }));
+  const root = git(empty, "rev-parse", "main");
+  eq([created.ok, created.ref, created.unseen, created.configuration_commit, created.configuration_attempt],
+    [true, "dep-2", true, root, undefined], "the fresh authorized invocation confirms its new configuration only");
+  eq([candidates.length, candidates[0]?.base, candidates[1], git(empty, "rev-list", "--parents", "main"), readFileSync(sent, "utf8").trim()],
+    [2, "", { candidate: root, base: "" }, root, root + ":refs/heads/main"], "one root was pushed against the still-absent branch");
+  yes(candidates[0]?.candidate && candidates[0].candidate !== root &&
+    git(empty, "show", "main:apps/web/staging/deployment.yaml").includes(B), "the discarded candidate did not become an ancestor");
+});
+await leg("GitOps refuses a push URL different from the pinned fetch repository", async () => {
+  const at = teamRepo("gitops-pinned-fetch", d => writeFileSync(join(d, "README"), "configured source\n"));
+  const wrong = teamRepo("gitops-foreign-push", d => writeFileSync(join(d, "README"), "different repository\n"));
+  const original = git(at, "rev-parse", "main"), foreign = git(wrong, "rev-parse", "main");
+  const dir = fresh(), wc = join(dir, "gitops", "web.staging"), sent = join(dir, "sent");
+  mkdirSync(join(dir, "gitops"), { recursive: true });
+  git(dir, "clone", "--quiet", at, wc);
+  git(wc, "remote", "set-url", "--push", "origin", wrong);
+  const real = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+  writeFileSync(join(dir, "git"), [
+    "#!/usr/bin/env bash",
+    'if [ "$1" = push ]; then',
+    '  touch "' + sent + '"',
+    "  exit 1",
+    "fi",
+    'exec "' + real + '" "$@"',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const refused = await gitopsDeploy.deploy(request(dir, gspec({ repo: at }), {
+    env: { ...process.env, PATH: dir + ":" + process.env["PATH"] }, gitopsPush: { current: () => true },
+  }));
+  eq([refused.ok, !!refused.unsure, refused.configuration_attempt, refused.configuration_commit, existsSync(sent)],
+    [false, false, undefined, undefined, false], "foreign push URL refuses before any push is submitted");
+  eq([git(at, "rev-parse", "main"), git(wrong, "rev-parse", "main")], [original, foreign], "both destinations are unchanged");
+
+  const relative = fresh(), source = join(relative, "app"), config = join(relative, "config.git"), records = fresh();
+  mkdirSync(source);
+  git(relative, "init", "--quiet", "--bare", "-b", "main", config);
+  const local = gspec({ repo: "../config.git" });
+  const open = request(records, local, { repoDir: source });
+  const plan = await gitopsDeploy.plan(open);
+  yes(plan.ok && plan.changes.length > 0, "plan resolves the relative configuration against the application checkout");
+  const installed = await gitopsDeploy.deploy(open);
+  const ready = git(config, "rev-parse", "main"), witness = join(relative, "witness");
+  eq([installed.ok, installed.unseen, installed.configuration_commit], [true, true, ready],
+    "relative destination receives the exact requested configuration");
+  git(relative, "clone", "--quiet", config, witness);
+  writeFileSync(join(witness, "README"), "remote advanced\n");
+  git(witness, "add", "README");
+  git(witness, "commit", "--quiet", "-m", "unrelated move");
+  const moved = git(witness, "rev-parse", "HEAD");
+
+  const noops: { candidate: string | null; base: string }[] = [];
+  const blocked = await gitopsDeploy.deploy(request(records, local, { repoDir: source, gitopsPush: {
+    current: (candidate: string | null, base: string) => { noops.push({ candidate, base }); return false; },
+  } }));
+  eq([blocked.ok, blocked.unsure, blocked.configuration_commit, git(config, "rev-parse", "main"), noops],
+    [false, true, undefined, ready, [{ candidate: null, base: ready }]], "existing desired files do not bypass the no-op authorization");
+  const stale = await gitopsDeploy.deploy(request(records, local, { repoDir: source, gitopsPush: {
+    refresh: async () => { git(witness, "push", "--quiet", "origin", "HEAD:main"); return true; },
+    current: () => true,
+  } }));
+  eq([stale.ok, stale.unsure, stale.configuration_commit, git(config, "rev-parse", "main")],
+    [false, true, undefined, moved], "a moved branch cannot confirm the stale fetched no-op");
+  const stable = await gitopsDeploy.deploy(request(records, local, { repoDir: source, gitopsPush: { current: () => true } }));
+  eq([stable.ok, stable.unseen, stable.configuration_commit, git(config, "rev-parse", "main")],
+    [true, true, moved, moved], "fresh no-op recognizes the exact current configuration without writing a new commit");
+});
 await leg("O15 the name and email git has for the app's own repository are enough, and a plan says when there is none", async () => {
   const empty = join(T, "no-identity"), repo = join(T, "own-identity");
   mkdirSync(repo, { recursive: true });
@@ -380,7 +609,10 @@ try {
     recorded.push(p2);
     yes(d2.ok && p2 !== p1 && !alive(p1), "the recorded process was stopped and a new one started");
     eq(await waitUp(`http://127.0.0.1:${port}/`), "up two", "the second commit answers");
-    yes((await localDeploy.health(request(dir, lspec, { repoDir: app }))).ok, "health reads the address");
+    const read = await localDeploy.health(request(dir, lspec, { repoDir: app, commit: two }));
+    yes(read.ok && read.note.includes("not confirmed") && d1.note.includes("not confirmed"), `health reads the address and claims no more: ${read.note}`);
+    const other = await localDeploy.health(request(dir, lspec, { repoDir: app, commit: one }));
+    yes(!other.ok && other.unhealthy === true && other.note.includes(two.slice(0, 12)), `another build is running than the one asked about: ${other.note}`);
     const back = await localDeploy.rollback(request(dir, lspec, { repoDir: app, commit: one }));
     recorded.push(keptPid(dir)!);
     yes(back.ok && existsSync(join(dir, "local", "web.staging", one.slice(0, 12))), "rollback is a deploy of the earlier commit");
@@ -411,6 +643,62 @@ try {
     }
     const gone = await localDeploy.deploy(request(fresh(), { ...lspec, local: { start: ["loki-no-such-program"], port: free() } }, { repoDir: app, commit: one }));
     yes(!gone.ok && gone.note.length > 0, `a missing program: ${JSON.stringify(gone)}`);
+  });
+  await leg("O22 serving reads our process under sh -c, another listener, nothing listening and no lsof; a serving command is read only when it prints a commit", async () => {
+    const dir = fresh(), own = free();
+    const spec = { ...lspec, local: { start: ["sh", "-c", `"${process.execPath}" server.js; true`], port: own } };
+    const asked = (d: string, s: typeof spec, commit: string) => localDeploy.serving(request(d, s, { repoDir: app, commit }));
+    yes((await localDeploy.deploy(request(dir, spec, { repoDir: app, commit: one }))).ok, "started");
+    recorded.push(keptPid(dir)!);
+    await waitUp(`http://127.0.0.1:${own}/`);
+    const mine = await asked(dir, spec, one);
+    eq([mine?.confirmed, mine?.commit], [true, one], `a child of the started shell is ours: ${mine?.note}`);
+    const stale = await asked(dir, spec, two);
+    eq([stale?.confirmed, stale?.commit], [false, one], `another commit is what runs: ${stale?.note}`);
+    // lsof is not on this PATH; ps still is. A process of its own, because Bun 1.3 finds a program on the PATH it was started with.
+    const bin = fresh();
+    symlinkSync(Bun.which("ps")!, join(bin, "ps"));
+    const read = `await import(${JSON.stringify(src("ship/adapters/index.ts"))});
+const { localDeploy } = await import(${JSON.stringify(src("ship/adapters/local.ts"))});
+console.log(JSON.stringify(await localDeploy.serving(JSON.parse(process.env.ASK))));`;
+    const blind = spawnSync(process.execPath, ["-e", read], { encoding: "utf8", env: { ...process.env, PATH: bin, ASK: JSON.stringify(request(dir, spec, { repoDir: app, commit: one })) } });
+    eq([blind.status, blind.stdout.trim()], [0, "null"], `without lsof it cannot tell: ${blind.stderr}`);
+    const idle = fresh(), quiet = { ...lspec, local: { start: ["sleep", "30"], port: free() } };
+    yes((await localDeploy.deploy(request(idle, quiet, { repoDir: app, commit: one }))).ok, "started a process that listens nowhere");
+    recorded.push(keptPid(idle)!);
+    const none = await asked(idle, quiet, one);
+    yes(none?.confirmed === false && none.other === undefined && none.note.includes("nothing listens"), `nothing listening: ${JSON.stringify(none)}`);
+    const other = Bun.serve({ hostname: "127.0.0.1", port: quiet.local.port, fetch: () => new Response("theirs") });
+    try {
+      const theirs = await asked(idle, quiet, one);
+      yes(theirs?.confirmed === false && theirs.note.includes("cannot trace"), `another process on the port: ${JSON.stringify(theirs)}`);
+    } finally {
+      other.stop(true);
+    }
+    const printed = async (serving: string[]) => {
+      const got = await commandDeploy.serving(request(fresh(), { command: { deploy: ["true"], rollback: ["true"], serving } }));
+      return [got?.confirmed, got?.commit ?? null];
+    };
+    eq([await printed(["echo", "{commit}"]), await printed(["echo", B]), await printed(["echo", "junk"]), await printed(["false"])],
+      [[true, A], [false, B], [false, null], [false, null]], "right, another, junk, non-zero exit");
+  });
+  await leg("O23 automatic recovery runs no rollback when the local record or the serving command is not the build it was to replace", async () => {
+    const dir = fresh(), spec = { ...lspec, local: { ...lspec.local, port: free() } };
+    yes((await localDeploy.deploy(request(dir, spec, { repoDir: app, commit: two }))).ok, "installed");
+    const pid = keptPid(dir)!;
+    recorded.push(pid);
+    for (const expected of [{ commit: one, deploy: "dep-1" }, { commit: two, deploy: "dep-0" }]) {
+      const got = await localDeploy.rollback(request(dir, spec, { repoDir: app, commit: one, recovery: true, expectedDeployment: expected }));
+      recorded.push(keptPid(dir)!);
+      yes(!got.ok && got.note.includes("automatic recovery did not run") && keptPid(dir) === pid && alive(pid), `the record differs: ${JSON.stringify(got)}`);
+    }
+    const mark = join(fresh(), "rolled-back");
+    const back = (serving: string[]) => commandDeploy.rollback(request(fresh(), { command: { deploy: ["true"], rollback: ["touch", mark], serving } },
+      { recovery: true, expectedDeployment: { commit: B, deploy: "dep-0" }, env: { ...process.env, LOKI_DEPLOY_HEALTH_ATTEMPTS: "1", LOKI_DEPLOY_HEALTH_INTERVAL: "0" } }));
+    const third = await back(["echo", "c".repeat(40)]);
+    yes(!third.ok && third.note.includes("automatic recovery did not run") && !existsSync(mark), `a third commit serves: ${JSON.stringify(third)}`);
+    await back(["echo", B]);
+    yes(existsSync(mark), "the rollback command runs when the build to replace is what serves");
   });
 } finally {
   for (const pid of recorded) {

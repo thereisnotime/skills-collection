@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Legs for the findings of known holes (loki-ts/src/supply/findings.ts and reach.ts): small samples made here, no network, no model, no Hub, no real
 // repository. Prints "  PASS: <leg>" or "  FAIL: <leg>: <why>", then "FINDINGS-DONE <passed> <failed>"; exits 1 when any leg failed.
 // Usage: bun holes-findings.ts <repo root> <tmp dir>
@@ -415,6 +416,14 @@ const reach = (p: unknown, h: unknown = H()) => R.reachOf(T, h, p);
   const worse = [{ group: "G2", ids: ["G2"], severity: "critical", fixed: [] }];
   ok("plan: a version that brings something worse than it clears is no step", p1(["1.1.0"], { "npm|lodash|1.1.0": worse }).to === null);
   ok("stateOf: with a fix named and no better version known, it says so and not that no fix is known", /names 1\.1\.0 as fixed/.test(F.stateOf({ ...f0, fixed: ["1.1.0"] }, { decision: null, step: "no fix", change: null, running: false }, AT).say));
+}
+{
+  const a = hole("GHSA-aaaa-bbbb-5001", ["GHSA-aaaa-bbbb-5001"], "npm", "k", "1.0.0", "package-lock.json"), full = [rd("package-lock.json")], on = { added: "2026-11-01", due: null };
+  const s1 = F.reconcile([], rec([a], full, { exploited: { "GHSA-aaaa-bbbb-5001": on } }), null, O);
+  const silent = F.reconcile(s1.next, rec([a], full, { at: AT2 }), null, O);
+  ok("reconcile: a list of holes in use that did not answer takes nothing away", same(silent.next[0].exploited, on), silent.next[0].exploited);
+  const delisted = F.reconcile(s1.next, rec([a], full, { at: AT2, exploited: { "CVE-2099-0009": on } }), null, O);
+  ok("reconcile: a list that answered without the hole takes it off", delisted.next[0].exploited === null, delisted.next[0].exploited);
 }
 
 console.log(`FINDINGS-DONE ${pass} ${fail}`);

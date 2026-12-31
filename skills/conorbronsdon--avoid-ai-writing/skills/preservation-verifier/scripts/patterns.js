@@ -298,7 +298,6 @@ const AIDetector = (() => {
     'paradigm': 'model, approach, framework',
     'beacon': 'rewrite entirely',
     'robust': 'strong, reliable, solid',
-    'comprehensive': 'thorough, complete, full',
     'cutting-edge': 'latest, newest, advanced',
     'pivotal': 'important, key, critical',
     'meticulous': 'careful, detailed, precise',
@@ -454,12 +453,47 @@ const AIDetector = (() => {
     return FEATURES_NOUN_BEFORE_RE.test(before) || FEATURES_NOUN_AFTER_RE.test(after);
   }
 
+  // Two Tier 1 words are also terms of art in financial reports (#662). The
+  // checks are lookarounds, not a `skip` function, so the Vale style built
+  // from these tables gets them too. `sense` marks a pattern that passes over
+  // some uses of its word; only the uses it matched are highlighted.
+  //
+  // "Comprehensive income" and "comprehensive loss" are defined accounting
+  // terms, also written "comprehensive (loss) income". In "a comprehensive
+  // income tax guide" the word is an ordinary adjective and flags. The outer
+  // lookarounds keep the whole-token match the single-word table uses.
+  const COMPREHENSIVE_RE = /(?<![\w'-])comprehensive(?![\w'-]|(?:\s{1,4}|[ \t]{0,4}\r?\n[ \t]{1,40})\(?(?:income(?!\s{1,4}tax)|loss(?:es)?(?!\s{1,4}(?:prevention|control|mitigation|reduction|recovery|assessment)))\b)/gi;
+  // The catalog flags "leverage" as a verb. It is a noun after one of these
+  // words ("the leverage", "covenant leverage", "reduce leverage"), before
+  // "ratio", "covenant" or "point", and in a compound ("high-leverage"). The
+  // verb takes an object, so it is also a noun when punctuation, a
+  // preposition, a conjunction, a finite verb or a subject pronoun ("the power
+  // and leverage you can create") comes next, unless a subject, modal or "to"
+  // in front makes it a verb whose object came earlier ("tools you can
+  // leverage."). "Teams leverage and extend the tool" is missed on purpose:
+  // the same shape is a noun in "lowered leverage and raised its dividend". A
+  // line break is not evidence, because hard-wrapped prose breaks between a
+  // verb and its object. Anything else still flags.
+  const LEVERAGE_NOUN_BEFORE = "the|an?|this|its|their|our|your|my|his|her|(?!let['\u2019])\\w+['\u2019]s|of|in|on|with|without|by|from|for|under|"
+    + 'some|any|no|more|less|much|enough|high|higher|low|lower|excess|excessive|maximum|significant|additional|greater|'
+    + 'financial|operating|debt|corporate|household|covenant|net|gross|total|economic|negotiating|bargaining|political|'
+    + 'ha(?:ve|s|d)|us(?:e[sd]?|ing)|gains?|gained|gives?|gave|reduc(?:e[sd]?|ing)|increas(?:e[sd]?|ing)|manag(?:e[sd]?|ing)|measur(?:e[sd]?|ing)|'
+    + '(?:due|subject|exposed|exposure|attributable|relat(?:ed|ing)|respect)\\s{1,4}to';
+  const LEVERAGE_VERB_BEFORE = "to|i|we|you|they|who|can|could|will|would|shall|should|must|may|might|let['\u2019]?s|don['\u2019]?t|not|help|helps";
+  const LEVERAGE_NOUN_AFTER = '\\s{0,4}(?:[.,;:!?)\\]|]|$)|\\s{1,4}(?:of|in|on|at|for|from|by|with|to|as|than|across|over|under|between|during|and|or|i|we|you|they|'
+    + 'is|are|was|were|has|had|will|would|can|could|may|might|should|which|remain(?:s|ed)?|reflect(?:s|ed)|stood|increased|decreased|declined|improved|rose|fell|grew|climbed|dropped|doubled)(?![\\w-])';
+  const LEVERAGE_VERB_RE = new RegExp(
+    `(?<!\\b(?:${LEVERAGE_NOUN_BEFORE})\\s{1,4})(?<![\\w-])leverage(?![\\w-]|['\u2019]s|(?<!\\b(?:i|we|you|they)\\s{1,4}leverage)\\s{1,4}(?:ratio|covenant|point)s?\\b)`
+    + `(?:(?<=\\b(?:${LEVERAGE_VERB_BEFORE})\\s{1,4}leverage)|(?!${LEVERAGE_NOUN_AFTER}))`, 'gi');
+
   const TIER1_PHRASES = [
+    { pattern: COMPREHENSIVE_RE, replace: 'thorough, complete, full', sense: true },
     { pattern: /\bdelve\s+into\b/gi, replace: 'explore, dig into' },
     { pattern: /\blandscape\b/gi, replace: 'field, space, industry', filter: true },
     { pattern: /\brealm\b/gi, replace: 'area, field, domain' },
     { pattern: /\btestament\s+to\b/gi, replace: 'shows, proves' },
-    { pattern: /\bleverag(?:e|es|ing|ed)\b/gi, replace: 'use' },
+    { pattern: LEVERAGE_VERB_RE, replace: 'use', sense: true },
+    { pattern: /\bleverag(?:es|ing|ed)\b/gi, replace: 'use' },
     { pattern: /\bwatershed\s+moment\b/gi, replace: 'turning point, shift' },
     { pattern: /\bmarking\s+a\s+pivotal\s+moment\b/gi, replace: 'changing [X], leading to [Y]' },
     { pattern: /\bthe\s+future\s+looks\s+bright\b/gi, replace: 'cut or say something specific' },
@@ -761,10 +795,10 @@ const AIDetector = (() => {
   // ─── Chatbot artifacts ─────────────────────────────────────────────
   const CHATBOT_ARTIFACTS = [
     /\bi\s+hope\s+this\s+helps\b/gi,
-    /\bcertainly!\b/gi,
-    /\babsolutely!\b/gi,
-    /\bgreat\s+question!\b/gi,
-    /\bexcellent\s+point!\b/gi,
+    /\bcertainly!/gi,
+    /\babsolutely!/gi,
+    /\bgreat\s+question!/gi,
+    /\bexcellent\s+point!/gi,
     /\bfeel\s+free\s+to\s+reach\s+out\b/gi,
     /\blet\s+me\s+know\s+if\s+you\s+need\s+anything\b/gi,
     /\bin\s+this\s+article,?\s+we\s+will\s+explore\b/gi,
@@ -1324,9 +1358,11 @@ const AIDetector = (() => {
   const NP_ABBREV = "(?:u\\.s\\.c|u\\.s|u\\.k|e\\.g|i\\.e|etc|vs|v|sec|secs|art|no|nos|cf|inc|ltd|co|corp|mr|mrs|ms|dr|prof|st|ch|para|fig|al|approx|dept|ed|eds|vol|pp|p)";
   // A clause character: anything but sentence or clause punctuation and line
   // ends; a dot before a letter or digit ("U.S", "v1.2", not ".)" or ".**");
-  // a dot after a listed abbreviation; a colon between digits ("10:30");
+  // any other dot after a listed abbreviation; a colon between digits ("10:30");
   // and one line break in LF, CRLF or CR-only text, but not a blank line.
-  const NP_CLAUSE_CHAR = "(?:[^.!?;:\\r\\n]|\\.(?=[a-z0-9])|(?<=\\b" + NP_ABBREV + ")\\.|(?<=\\d):(?=\\d)|(?:\\r\\n|\\r|\\n)(?![ \\t]*(?:\\r\\n|\\r|\\n)))";
+  // No two branches may match the same character, or scan time doubles with
+  // each one.
+  const NP_CLAUSE_CHAR = "(?:[^.!?;:\\r\\n]|\\.(?=[a-z0-9])|(?<=\\b" + NP_ABBREV + ")\\.(?![a-z0-9])|(?<=\\d):(?=\\d)|(?:\\r\\n|\\r|\\n)(?![ \\t]*(?:\\r\\n|\\r|\\n)))";
   // "rather" is a correlative only at the head of a clause and never in
   // "rather than", which is the other minimizer form.
   const NP_CORRELATIVE = "(?:\\b(?:but|nor|though|yet)\\b|;|[,\\u2014\\u2013]\\s*rather\\b(?!\\s+than\\b))";
@@ -1940,6 +1976,148 @@ const AIDetector = (() => {
     }
   }
 
+  // HTML blocks (#501), CommonMark 4.6 start and end conditions 1-6. Inside
+  // one, a line such as "~~~" is raw HTML text and opens no fence. A null end
+  // is a blank line, so a fence after a blank line inside <details> is still a
+  // fence.
+  // Whitespace is a space or tab only: a no-break space ends no tag name.
+  const HTML_CODE_END_RE = /<\/(?:script|pre|textarea|style)>/i;
+  const HTML_BLOCK_TYPES = [
+    [/^<(?:script|pre|textarea|style)(?:[ \t]|>|$)/i, HTML_CODE_END_RE],
+    [/^<!--/, '-->'],
+    [/^<\?/, '?>'],
+    [/^<![A-Za-z]/, '>'],
+    [/^<!\[CDATA\[/, ']]>'],
+    [/^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t]|\/?>|$)/i, null],
+  ];
+  // Condition 7: any other complete tag alone on its line. It cannot interrupt
+  // a paragraph, so it counts only at the start or after a
+  // blank line, a heading, a thematic break, a closed fence or an HTML block.
+  const HTML_LONE_TAG_RE = /^<(?:[a-z][a-z0-9-]*(?:[ \t]+[a-z_:][a-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?|\/[a-z][a-z0-9-]*[ \t]*)>[ \t]*$/i;
+  const LIST_ITEM_LINE_RE = /^[ \t>]*(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
+  // An ATX heading or a thematic break (or "---" heading underline). No
+  // paragraph is open after one.
+  const HEADING_OR_BREAK_RE = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:-[ \t]*){3,}$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$)/;
+  const endsHtmlBlock = (line, end) => {
+    if (end === null) return /^[ \t]*$/.test(line);
+    return typeof end === 'string' ? line.includes(end) : end.test(line);
+  };
+  const FENCE_LINE_RE = /^[ \t]{0,3}(`{3,}|~{3,})([\s\S]*)$/;
+  const opensFence = (m) => !(m[1][0] === '`' && m[2].includes('`'));
+  const closesFence = (m, open) => m[1][0] === open.char && m[1].length >= open.len && /^[ \t]*$/.test(m[2]);
+
+  // The [start, end) ranges of `text` where a fence line opens nothing: in each
+  // HTML block, from the first fence line that has no closer in that block to
+  // the end of the block. A fence that opens and closes inside one block stays
+  // masked: it hides nothing past the block, and what it holds is usually code.
+  // Initial frontmatter is metadata, as findIgnoreMarkers() reads it, so a tag
+  // in it starts no block. With `skipComments`, a fence line inside a comment
+  // in a block is not read as one: those passes blank or skip the comment. Only
+  // a comment that starts its line counts, since a "<!--" later in a line may be
+  // inside code.
+  function inertFenceRanges(text, skipComments) {
+    const ranges = [];
+    if (!/(?:^|[\r\n]) {0,3}<[!?/a-z]/i.test(text)) return ranges;
+    const frontmatter = initialFrontmatterRange(text);
+    let open = null;
+    let block = null;
+    let inComment = false;
+    let previousBlank = true;
+    let paragraphEnded = false;
+    // Whether a list item may still be open. Unindented text after a blank
+    // line, or an unindented heading, fence or HTML block, is outside every list
+    // item. Lines inside a top-level fence or HTML block open none.
+    let maybeInList = false;
+    for (const entry of splitCommonMarkLines(text)) {
+      if (frontmatter && entry.start < frontmatter.end) continue;
+      const line = text.slice(entry.start, entry.end);
+      const headingOrBreak = HEADING_OR_BREAK_RE.test(line);
+      if (!(open && open.topLevel) && !(block && block.topLevel)) {
+        if (LIST_ITEM_LINE_RE.test(line) && !headingOrBreak) maybeInList = true;
+        else if ((previousBlank || headingOrBreak) && /^[^ \t]/.test(line)) maybeInList = false;
+      }
+      if (!block && !open) {
+        const [indent] = /^ {0,3}(?=<|$)/.exec(line) || [];
+        const tag = indent === undefined ? '' : line.slice(indent.length);
+        let type = tag ? HTML_BLOCK_TYPES.find(([start]) => start.test(tag)) : null;
+        const topLevel = indent === '' || !maybeInList;
+        if (!type && topLevel && (previousBlank || paragraphEnded) && HTML_LONE_TAG_RE.test(tag)) type = [null, null];
+        // An indented start that may belong to a list item is only tracked: its
+        // fences keep their usual reading, and a tag inside it does not start a
+        // block of its own.
+        if (type) block = { end: type[1], topLevel };
+        if (type && indent === '') maybeInList = false;
+      }
+      previousBlank = /^[ \t]*$/.test(line);
+      paragraphEnded = headingOrBreak;
+      const commented = inComment;
+      if (skipComments && block && !open) {
+        let at = 0;
+        if (!inComment) at = /^ {0,3}(?=<!--)/.test(line) ? line.indexOf('<') : line.length;
+        while (at < line.length) {
+          if (inComment) {
+            const close = line.indexOf('-->', at);
+            if (close === -1) break;
+            inComment = false;
+            at = close + 3;
+          }
+          while (line[at] === ' ') at += 1;
+          if (!line.startsWith('<!--', at)) break;
+          inComment = true;
+          at += 2;
+        }
+      }
+      const m = commented ? null : FENCE_LINE_RE.exec(line);
+      if (m && open) {
+        if (closesFence(m, open)) {
+          open = null;
+          paragraphEnded = true;
+        }
+      } else if (m && opensFence(m)) {
+        if (/^[`~]/.test(line)) maybeInList = false;
+        open = { char: m[1][0], len: m[1].length, start: entry.start, topLevel: !maybeInList };
+      }
+      if (block && endsHtmlBlock(line, block.end)) {
+        if (open && block.topLevel) {
+          ranges.push([open.start, entry.end]);
+          open = null;
+        }
+        block = null;
+        paragraphEnded = true;
+        inComment = false;
+      }
+    }
+    if (block && block.topLevel && open) ranges.push([open.start, text.length]);
+    return ranges;
+  }
+
+  // Set by analyzeText(), in the caller's coordinates. Later passes blank or
+  // drop comments, quotes and ignore regions, and a blanked line would look
+  // like the blank line that ends a block, so they map back to the source
+  // instead of finding the blocks again.
+  let inputInertFences = [];
+  let workingSourceMap = null;
+
+  // Whether a fence line at a source offset is inert. Call with ascending
+  // offsets: the cursor only moves forward.
+  function inertFenceTest() {
+    let i = 0;
+    return (offset) => {
+      while (i < inputInertFences.length && inputInertFences[i][1] <= offset) i += 1;
+      return i < inputInertFences.length && offset >= inputInertFences[i][0];
+    };
+  }
+
+  // The input with each ignored line that held text replaced by filler, so
+  // markup in an ignore region opens no block and its text still is not blank.
+  function fillIgnored(input, masked) {
+    let out = '';
+    for (let i = 0; i < input.length; i += 1) {
+      out += masked[i] === ' ' && !/[ \t]/.test(input[i]) ? 'x' : masked[i];
+    }
+    return out;
+  }
+
   // Main's fence ranges plus the list-item fences: main's pass reads the
   // text with the list-item fences blanked, so their lines open nothing.
   function fenceRanges(text) {
@@ -1970,23 +2148,21 @@ const AIDetector = (() => {
    * sliced the whole document for every candidate, which is quadratic on a
    * heading-dense file. */
   function topLevelFenceRanges(text) {
-    const re = /^[ \t]{0,3}(`{3,}|~{3,})([\s\S]*)$/;
     const ranges = [];
+    const inert = inertFenceTest();
     let open = null;
     for (const entry of splitCommonMarkLines(text)) {
-      const m = re.exec(text.slice(entry.start, entry.end));
+      const m = FENCE_LINE_RE.exec(text.slice(entry.start, entry.end));
       if (!m) continue;
       const marker = m[1];
       if (!open) {
         // A backtick fence's info string cannot contain a backtick
         // (CommonMark 4.5), so "```npm install``` is ..." is inline code.
-        if (marker[0] === '`' && m[2].includes('`')) continue;
+        if (!opensFence(m)) continue;
+        const at = entry.start + m[0].indexOf(marker);
+        if (inert(workingSourceMap ? workingSourceMap[at] : at)) continue;
         open = { char: marker[0], len: marker.length, start: entry.start };
-      } else if (
-        marker[0] === open.char &&
-        marker.length >= open.len &&
-        /^[ \t]*$/.test(m[2])
-      ) {
+      } else if (closesFence(m, open)) {
         ranges.push([open.start, entry.end]);
         open = null;
       }
@@ -2158,12 +2334,13 @@ const AIDetector = (() => {
     // List-item fences (#481): their lines are code, read as fenced lines.
     const lists = listFencesIn(source);
     let listIndex = 0;
+    const inert = inertFenceTest();
 
     for (const entry of entries) {
       const offset = entry.start;
       const lineEnd = entry.end;
       let visibleLine = chars.slice(offset, lineEnd).join('');
-      const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})([\s\S]*)$/.exec(visibleLine);
+      const fenceMatch = FENCE_LINE_RE.exec(visibleLine);
       let fencedLine = false;
       while (listIndex < lists.length && lists[listIndex].end < offset) listIndex += 1;
       const list = lists[listIndex];
@@ -2174,15 +2351,10 @@ const AIDetector = (() => {
         if (offset === list.start) listContext = true;
       } else if (openFence) {
         fencedLine = true;
-        if (
-          fenceMatch
-          && fenceMatch[1][0] === openFence.char
-          && fenceMatch[1].length >= openFence.length
-          && /^[ \t]*$/.test(fenceMatch[2])
-        ) openFence = null;
-      } else if (fenceMatch) {
+        if (fenceMatch && closesFence(fenceMatch, openFence)) openFence = null;
+      } else if (fenceMatch && opensFence(fenceMatch) && !inert(offset)) {
         fencedLine = true;
-        openFence = { char: fenceMatch[1][0], length: fenceMatch[1].length };
+        openFence = { char: fenceMatch[1][0], len: fenceMatch[1].length };
       }
 
       const indented = /^(?: {4}|\t)\S/.test(visibleLine);
@@ -2383,6 +2555,7 @@ const AIDetector = (() => {
     let listContext = false;
     const lists = listFencesIn(text);
     let listIndex = 0;
+    const inert = inertFenceTest();
 
     while (pos < n) {
       if (pos > lineEnd) {
@@ -2404,18 +2577,12 @@ const AIDetector = (() => {
           const line = text.slice(pos, lineEnd);
           const blank = line.trim() === '';
           const fence = MARKER_FENCE_RE.exec(line);
-          if (fence && !(fence[1][0] === '`' && fence[2].includes('`'))) {
+          if (fence && opensFence(fence) && !inert(pos)) {
             let close = n;
             for (let scan = nextLineAt(lineEnd); scan < n;) {
               const end = lineEndAt(scan);
               const closing = MARKER_FENCE_RE.exec(text.slice(scan, end));
-              if (
-                closing
-                && closing[1][0] === fence[1][0]
-                && closing[1].length >= fence[1].length
-                && !/[\u2028\u2029]/.test(closing[2])
-                && closing[2].trim() === ''
-              ) {
+              if (closing && closesFence(closing, { char: fence[1][0], len: fence[1].length })) {
                 close = end;
                 break;
               }
@@ -3203,6 +3370,10 @@ const AIDetector = (() => {
     // List-item fences (#481) are read only when the input as given has no
     // construct that could change how they render.
     decideListFences(inputText);
+    // HTML blocks (#501) are found in the input too, for the same reason.
+    // The ignore-marker scan skips comments in every mode.
+    inputInertFences = inertFenceRanges(inputText, true);
+    workingSourceMap = null;
 
     const VALID_CONTEXT_MODES = new Set(CONTEXT_MODES);
     const requestedMode = options.contextMode === undefined ? 'general' : options.contextMode;
@@ -3282,6 +3453,12 @@ const AIDetector = (() => {
     const ignored = maskIgnoreRegions(text);
     text = ignored.text;
     const { ignoredRegions } = ignored;
+    if (ignoredRegions > 0 || sourceMode !== 'rendered-markdown') {
+      inputInertFences = inertFenceRanges(
+        ignoredRegions > 0 ? fillIgnored(inputText, text) : inputText,
+        sourceMode === 'rendered-markdown',
+      );
+    }
 
     if (sourceMode === 'rendered-markdown') {
       const rendered = maskRenderedMarkdown(text);
@@ -3329,6 +3506,7 @@ const AIDetector = (() => {
     const norm = normalizeText(text, sourceMap);
     text = norm.text;
     sourceMap = norm.sourceMap;
+    workingSourceMap = sourceMap;
 
     const wordCount = countWords(text);
     // Unsegmented-script check (GH-241): Chinese and Japanese carry no
@@ -3385,6 +3563,9 @@ const AIDetector = (() => {
 
     // ── 1. Tier 1 words ──────────────────────────────────────────
     const tier1Found = new Set();
+    // Maps an issue to the match positions its highlights may use, for checks
+    // that pass over some matches of the same text (buildSentenceRegions).
+    const highlightAt = new Map();
     for (const token of tokens) {
       if (contextMode === 'technical' && TECHNICAL_EXEMPT.has(token)) continue;
       if (Object.hasOwn(TIER1, token) && !tier1Found.has(token)) {
@@ -3403,21 +3584,25 @@ const AIDetector = (() => {
     // issue — matches the downstream dedup behavior.
     for (const phrase of TIER1_PHRASES) {
       const regex = new RegExp(phrase.pattern.source, phrase.pattern.flags);
+      const positions = [];
       let match;
       while ((match = regex.exec(text)) !== null) {
         const lower = match[0].toLowerCase();
         if (contextMode === 'technical' && TECHNICAL_EXEMPT.has(lower)) continue;
         if (phrase.skip && phrase.skip(text, match.index)) continue;
+        positions.push(match.index);
         if (tier1Found.has(lower)) continue;
         tier1Found.add(lower);
-        issues.push({
+        const issue = {
           // Clarity-band entries are wordiness edits, not frequency evidence.
           // Same fix, weaker claim — see the Tier 1A/1B split in SKILL.md.
           type: phrase.clarity ? 'tier1-clarity' : 'tier1',
           text: match[0],
           severity: phrase.clarity ? 'medium' : 'high',
           suggestion: phrase.replace,
-        });
+        };
+        if (phrase.sense) highlightAt.set(issue, positions);
+        issues.push(issue);
       }
     }
 
@@ -3510,7 +3695,6 @@ const AIDetector = (() => {
     // Reveals flag alone; contrasts and minimizers need a nearby frame. See
     // NEGATIVE_PARALLELISM_*. highlightAt maps a reported issue to the match
     // positions buildSentenceRegions should highlight instead of a text search.
-    const highlightAt = new Map();
     // A minimizer that starts a full frame is that frame, not a second one. One
     // nested later inside a frame stays a minimizer of its own, so a frame that
     // fails its gate cannot take an independent minimizer down with it.

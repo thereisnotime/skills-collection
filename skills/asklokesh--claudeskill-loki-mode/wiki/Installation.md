@@ -129,11 +129,11 @@ Build a simple todo application.
 loki start ./my-prd.md
 
 # Or use a GitHub issue as the spec
-# loki issue 123 --start
+# loki start 123
 
 # Monitor progress
 loki status
-loki logs -f
+loki status --follow
 ```
 
 ---
@@ -145,7 +145,7 @@ loki logs -f
 If `loki` command is not found:
 
 ```bash
-# Check npm global path
+# npm global path
 npm config get prefix
 
 # Add to PATH (add to ~/.zshrc or ~/.bashrc)
@@ -166,20 +166,6 @@ source ~/.zshrc
 
 # Reinstall
 npm install -g loki-mode
-```
-
-### Provider Not Found
-
-If Claude CLI is not detected:
-
-```bash
-# Check if installed
-which claude
-claude --version
-
-# If not found, install it
-npm install -g @anthropic-ai/claude-code
-claude auth login
 ```
 
 ---
@@ -203,6 +189,10 @@ brew upgrade loki-mode
 ```bash
 docker pull asklokesh/loki-mode:latest
 ```
+
+### Kubernetes
+
+`python3 -I deploy/helm/cluster.py check ...` says what blocks an install or upgrade; it changes no cluster ([README](https://github.com/asklokesh/loki-mode/blob/main/deploy/helm/README.md)). The chart has never been installed on a real cluster.
 
 ---
 

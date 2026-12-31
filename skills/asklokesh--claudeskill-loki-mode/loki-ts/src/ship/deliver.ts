@@ -6,10 +6,11 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { AdapterResult } from "../integrations/adapter.ts";
-import { queueHold, queueJournal, readShipJournal, type QueueRequest, type ActIds, type Environment, type ReadLine } from "./ledger.ts";
+import { nowOf, queueHold, queueJournal, readShipJournal, SHIP_ID, type QueueRequest, type ActIds, type Environment, type ReadLine } from "./ledger.ts";
 import { STAY_DAYS } from "../measures/kept.ts";
 import { askGrant, type Act, type GrantAnswer } from "../util/grants.ts";
 import { createExclusive, withGate, writeAtomic } from "../util/repo_record.ts";
+import { costNote, lastMoment, type OwnersMoved, type OwnersPin } from "./last_moment.ts";
 
 export const DELIVER_STATES = ["opened", "answering", "up_to_date", "answered", "armed", "waiting_for_merge", "merged", "preview", "staging", "waiting_for_yes", "live", "watching", "stayed", "taken_back", "stopped"] as const;
 export type DeliverStateName = (typeof DELIVER_STATES)[number];
@@ -19,7 +20,11 @@ export type DeliverUndo = "disarm" | "revert" | "take_back_preview" | "take_back
 export interface DeliverStep { n: number; at: string; state: DeliverStateName; act: DeliverAct | null; by: string | null; say: string; ok: boolean; undo: DeliverUndo | null; undone: boolean; ids: ActIds; trace_id: string | null }
 /** press: a person's own undo of step n, and the process that does it. Loki finishes it when that process died. */
 export interface DeliverIntent { attempt?: string; key: string; act: DeliverAct; at: string; press?: { by: string; n: number; host: string; pid: number; start: string } }
-export interface DeliveryRecord { v: 1; queue_request?: QueueRequest; worker_proof?: true; withdraw_status?: true; withdraw_reason?: string; recheck_host?: true; receipt_pin?: string; customer_pin?: string; customer_base?: string; status_app_id?: number; repo: string; change: string; pr_url: string; branch: string; base: string; title: string; category: string | null; run_id: string | null; ids: ActIds; trace_id: string | null; state: DeliverStateName; head: string | null; armed_head: string | null; merge_commit: string | null; merged_by: string | null; opened_at: string; merged_at: string | null; live_at: string | null; watch_until: string | null; ended_at: string | null; targets: string[]; waits: string | null; intent: DeliverIntent | null; /** since when a journey fails on what is live; the change that went live last carries it */ fails_since?: string | null; /** the first of the two looks that must both fail before a change is blamed */ live_fail?: LiveLook | null; recovery?: { at: string; ok: boolean }; done: string[]; /** how often an answer that did not finish was tried, by its key */ tries?: Record<string, number>; spent_usd: number; answers: number; steps: DeliverStep[] }
+export const DELIVERY_ATTEMPT = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+export interface ProductionAttempt { target: string; attempt: string; deploy: string; commit: string }
+/** A deploy that waits for a person's yes to the build. The record stays open until the signed record says how it ended. */
+export interface HeldDeploy { environment: Environment; target: string; commit: string; deploy: string; attempt?: string; by?: string | null }
+export interface DeliveryRecord { v: 1; held?: HeldDeploy; production_attempts?: ProductionAttempt[]; queue_request?: QueueRequest; queue_approval?: string; worker_proof?: true; withdraw_status?: true; withdraw_reason?: string; recheck_host?: true; receipt_pin?: string; customer_pin?: string; customer_base?: string; status_app_id?: number; repo: string; change: string; pr_url: string; branch: string; base: string; title: string; category: string | null; run_id: string | null; ids: ActIds; trace_id: string | null; state: DeliverStateName; head: string | null; armed_head: string | null; merge_commit: string | null; merged_by: string | null; opened_at: string; merged_at: string | null; live_at: string | null; watch_until: string | null; ended_at: string | null; targets: string[]; waits: string | null; intent: DeliverIntent | null; /** since when a journey fails on what is live; the change that went live last carries it */ fails_since?: string | null; /** the newest look at what is live that answered and still found this change; absent: none is recorded */ looked_at?: string; /** the longest stretch of the watch with no such look */ unwatched?: { from: string; to: string }; /** the first of the two looks that must both fail before a change is blamed */ live_fail?: LiveLook | null; recovery?: { at: string; ok: boolean }; done: string[]; /** how often an answer that did not finish was tried, by its key */ tries?: Record<string, number>; spent_usd: number; answers: number; steps: DeliverStep[]; /** who owned the changed paths at the last decision */ owners_pin?: OwnersPin }
 type R<T = undefined> = AdapterResult<T>;
 /** How many minutes one look at the live app holds, and the least time between the two looks that blame a change. */
 export const JOURNEYS_EVERY = 10;
@@ -72,15 +77,24 @@ export interface DeliverDeps {
   /** Fresh checks on the rolled back deployments, independent of the watch cache. */
   recovered?(r: DeliveryRecord, places: Place[]): Promise<boolean>;
   ownersCurrent?(r: DeliveryRecord): Promise<boolean>;
+  /** Who owns the changed paths, kept with the decision; null: it could not be read. */
+  ownersPin?(r: DeliveryRecord, head: string): OwnersPin | null;
+  ownersMoved?(r: DeliveryRecord): OwnersMoved;
+  /** Why this build could not be taken back from the place now; null when it could. */
+  recovery?(r: DeliveryRecord, environment: Environment, target: string, commit: string): string | null;
   reversal?(r: DeliveryRecord, place: Place): "done" | "not" | "unknown";
   /** The answer now, reported on the commit. Asked again before a merge is armed and for as long as it is. */
-  mergeAnswer(r: DeliveryRecord, head: string): Promise<R<{ may: boolean; category: string; reasons: string[]; receipt_pin?: string; customer_pin?: string; customer_base?: string; status_app_id?: number }>>;
+  mergeAnswer(r: DeliveryRecord, head: string): Promise<R<{ may: boolean; category: string; reasons: string[]; receipt_pin?: string; customer_pin?: string; customer_base?: string; status_app_id?: number; queue_approval?: string }>>;
   withdrawStatus?(head: string): Promise<R>;
   arm(r: DeliveryRecord, head: string): Promise<R>;
+  /** Why the signed order across repositories holds this merge now; null when it does not. */
+  mergeOrder?(r: DeliveryRecord, head: string): Promise<string | null>;
   disarm(r: DeliveryRecord): Promise<R>;
-  deploy(environment: Environment, target: string, commit: string, record?: DeliveryRecord, live?: JourneysAsked["deployments"]): Promise<R<{ end: "accepted" | "held" | "rolled back" | "failed"; say: string }>>;
+  /** accepted: a person took this deployment; carried: a later live build holds the change; gone: it was taken back. Absent: a held deploy ends the record. */
+  held?(held: HeldDeploy): "accepted" | "carried" | "gone" | "waiting";
+  deploy(environment: Environment, target: string, commit: string, record?: DeliveryRecord, live?: JourneysAsked["deployments"]): Promise<R<{ end: "accepted" | "held" | "rolled back" | "failed"; say: string; deploy?: string }>>;
   /** Only the signed installation for this attempt can finish an interrupted deployment. */
-  installed?(environment: Environment, target: string, commit: string, attempt: string): Promise<{ by: string | null } | null>;
+  installed?(environment: Environment, target: string, commit: string, attempt: string): Promise<{ by: string | null; deploy?: string } | null>;
   /** Read a completed move from the ledger, including after an interrupted deploy. */
   rehearsed?(environment: Environment, target: string, commit: string): boolean;
   /** A named person's signed yes for this target and build, or null. ok false with unsupported: the target has no production place. */
@@ -114,7 +128,7 @@ const SENTENCE: Record<DeliverStateName, string> = {
   staging: "The change is running on staging.",
   waiting_for_yes: "The change waits for a person to say yes before it goes live.",
   live: "The change is live.",
-  watching: "The change is live and Loki is watching that it stays healthy.",
+  watching: "The change is live and Loki is watching that it stays healthy, on each pass of the Hub or `loki deliver step`.",
   stayed: "The change went live and stayed healthy.",
   taken_back: "The change was taken back.",
   stopped: "Loki stopped working on this change.",
@@ -150,17 +164,35 @@ export function stateSay(r: DeliveryRecord): string {
     const where = placedOn(r, "production").length ? "production" : "staging";
     if (rehearsal || where === "staging") {
       const what = rehearsal ? `the ${where} rehearsal` : "staging";
-      return r.state === "watching" ? `Loki is watching ${what}.` : `The watch on ${what} ended with the checks passing.`;
+      return r.state === "watching" ? `Loki is watching ${what}.` : `The watch on ${what} ended with the checks passing.${unwatchedSay(r)}`;
     }
+    // Ended: nothing moves these times any more. While the watch runs they stay out of this sentence, which is posted again each time it changes.
+    if (r.state === "stayed" && r.looked_at) return r.unwatched
+      ? `The change went live. Loki last looked at ${clock(r.looked_at)}.${unwatchedSay(r)}`
+      : `${SENTENCE.stayed} Loki last looked at ${clock(r.looked_at)}.`;
   }
   return SENTENCE[r.state];
+}
+
+const unwatchedSay = (r: DeliveryRecord): string => r.unwatched ? ` No look is recorded between ${clock(r.unwatched.from)} and ${clock(r.unwatched.to)}.` : "";
+/** When the watch last looked, for the views. Never for the pull request: it changes with every look. */
+export const lookedSay = (r: DeliveryRecord): string => r.looked_at ? `Loki last looked at ${clock(r.looked_at)}.` : "No look is recorded yet.";
+
+/** A look at what is live answered and found this change there. A stretch longer than two intervals without one is kept, the longest only. */
+function looked(r: DeliveryRecord, at: string): void {
+  const last = r.looked_at ?? r.live_at, gap = last ? Date.parse(at) - Date.parse(last) : 0;
+  if (last && gap > 2 * JOURNEYS_EVERY * 60_000 && gap > (r.unwatched ? Date.parse(r.unwatched.to) - Date.parse(r.unwatched.from) : 0))
+    r.unwatched = { from: last, to: at };
+  if (!r.looked_at || Date.parse(at) > Date.parse(r.looked_at)) r.looked_at = at;
 }
 
 /** The code host may still merge this change by itself. */
 export const mayBeArmed = (r: DeliveryRecord): boolean => !ended(r) && (r.armed_head !== null || r.state === "armed" || r.intent?.act === "arm");
 export const pendingGitHubQueue = (r: DeliveryRecord): boolean => !!r.queue_request?.github && !r.queue_request.final && !ended(r);
 export const needsCancellation = (r: DeliveryRecord): boolean =>
-  pendingGitHubQueue(r) || mayBeArmed(r) || (!ended(r) && (r.withdraw_status === true || r.intent?.act === "post_answer"));
+  pendingGitHubQueue(r) || mayBeArmed(r) || (!ended(r) && (r.withdraw_status === true || r.intent?.act === "post_answer" || postedYes(r)));
+/** A yes of Loki's still on the commit of an unmerged change. It is a permission of its own: a person could merge on it with no reviewer. */
+const postedYes = (r: DeliveryRecord): boolean => r.merge_commit === null && r.done.includes(mayKey(r));
 export const ended = (r: DeliveryRecord): boolean => r.state === "stayed" || r.state === "taken_back" || r.state === "stopped";
 
 export function undoOf(r: DeliveryRecord, n: number): DeliverUndo | null {
@@ -179,9 +211,101 @@ export function deliveredFact(r: DeliveryRecord): { id: string; repo: string; ch
   return { id: `${r.repo}#${r.change}`, repo: r.repo, change: r.change, title: r.title, run_id: r.run_id, opened_at: r.opened_at, live_at: r.live_at, acts: actsByPerson(r), taken_back: r.state === "taken_back" };
 }
 
+/** The original placement of every production target at first live. A later
+ * deployment or a current controller observation cannot attest an earlier one.
+ * Both readers supply the complete signed journal of this repository. */
+export function projectDeliveryFacts(repo: string, records: readonly DeliveryRecord[], lines: readonly ReadLine[]) {
+  const byId = new Map<string, ReadLine[]>(), byAttempt = new Map<string, ReadLine[]>();
+  const production = new Map<string, ReadLine[]>();
+  const claimed = new Map<string, number>();
+  for (const l of lines) {
+    const id = byId.get(l.id) ?? [];
+    id.push(l); byId.set(l.id, id);
+    if (l.kind === "deploy" && l.environment === "production" && l.commit) {
+      const key = JSON.stringify([l.target, l.commit]);
+      const rows = production.get(key) ?? [];
+      rows.push(l); production.set(key, rows);
+    }
+    const attempt = l.data.delivery_attempt;
+    if (typeof attempt !== "string") continue;
+    const rows = byAttempt.get(attempt) ?? [];
+    rows.push(l); byAttempt.set(attempt, rows);
+  }
+  for (const r of records) if (Array.isArray(r.production_attempts)) for (const p of r.production_attempts) {
+    if (!p) continue;
+    for (const key of [p.deploy, p.attempt]) claimed.set(key, (claimed.get(key) ?? 0) + 1);
+  }
+  const supported = (l: ReadLine) => l.trusted && l.data.scope !== "offline_simulation" &&
+    l.data.scope !== "rehearsal" && l.data.rehearsal !== true && l.data.provider !== "rehearsal" &&
+    l.data.provider !== "gitops" && l.data.gitops_source_sha256 === undefined &&
+    l.data.operator_reported_configuration === undefined;
+  const placements = (r: DeliveryRecord): ({ id: string; at: string } | false)[] => {
+    if (!r.live_at || r.repo !== repo || !r.merge_commit || !/^[a-f0-9]{40}$/.test(r.merge_commit)) return [];
+    // Ship stamps have whole-second precision. Delivery timestamps include milliseconds.
+    const from = Math.floor(Date.parse(r.merged_at ?? r.opened_at) / 1000) * 1000, until = Date.parse(r.live_at);
+    if (!(from <= until)) return [];
+    const targets = placedOn(r, "production").filter(t => !r.done.includes(`rehearsal:production:${t}:${r.merge_commit}`));
+    const pins = r.production_attempts;
+    if (!targets.length || new Set(targets).size !== targets.length ||
+        (pins !== undefined && (!Array.isArray(pins) || pins.length !== targets.length))) return [];
+    const scoped = (l: ReadLine, target: string) => {
+      const ids = l.data.ids as Partial<ActIds> | undefined;
+      return l.kind === "deploy" && l.environment === "production" && l.target === target && l.commit === r.merge_commit &&
+        Date.parse(l.at) >= from && Date.parse(l.at) <= until &&
+        (!r.run_id || ids?.run === r.run_id) && (!r.ids?.run || ids?.run === r.ids.run) &&
+        (!r.ids?.work || ids?.work === r.ids.work) &&
+        (!r.trace_id || l.data.trace_id === r.trace_id);
+    };
+    return targets.map(target => {
+      let rows: ReadLine[];
+      if (pins === undefined) {
+        // Old records may use only one independently attributable direct
+        // placement. Missing pins on a modern attempt never use this route.
+        const history = (production.get(JSON.stringify([target, r.merge_commit])) ?? []).filter(l => scoped(l, target));
+        if (history.some(l => l.data.delivery_attempt !== undefined)) return false;
+        const ends = history.filter(l => l.data.end !== "started");
+        if (ends.length !== 1 || claimed.has(ends[0]!.id)) return false;
+        rows = byId.get(ends[0]!.id)!;
+        if (rows.length !== history.length) return false;
+      } else {
+        const pin = pins.find(p => p?.target === target);
+        if (!pin || pin.commit !== r.merge_commit || typeof pin.attempt !== "string" || !DELIVERY_ATTEMPT.test(pin.attempt) ||
+            typeof pin.deploy !== "string" || !SHIP_ID.test(pin.deploy) || claimed.get(pin.attempt) !== 1 || claimed.get(pin.deploy) !== 1) return false;
+        rows = byAttempt.get(pin.attempt) ?? [];
+        if (rows.length < 2 || byId.get(pin.deploy)?.length !== rows.length || rows.some(l => l.id !== pin.deploy)) return false;
+      }
+      const last = rows.at(-1)!, now = nowOf(last);
+      if (now?.state !== "live" || now.commit !== r.merge_commit || now.healthy !== true ||
+          (pins !== undefined && (typeof last.data.provider !== "string" || !last.data.provider ||
+            typeof last.data.target_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(last.data.target_sha256)))) return false;
+      return rows.every((l, i) => scoped(l, target) && supported(l) && l.data.provider === last.data.provider &&
+        (pins === undefined || l.data.rehearsal === false) &&
+        isDeepStrictEqual(l.data.ids, last.data.ids) && l.data.trace_id === last.data.trace_id &&
+        l.data.target_sha256 === last.data.target_sha256 && (!i || Date.parse(l.at) >= Date.parse(rows[i - 1]!.at)) &&
+        l.data.end === (i === rows.length - 1 ? "accepted" : "started")) ? { id: last.id, at: last.at } : false;
+    });
+  };
+  // Count target-level contenders even when another target is unproved.
+  const matched = records.map(placements);
+  const use = new Map<string, number>();
+  for (const placements of matched) for (const match of placements) if (match)
+    use.set(match.id, (use.get(match.id) ?? 0) + 1);
+  return records.map((r, i) => {
+    const placements = matched[i]!;
+    let live_at: string | null = null;
+    if (placements.length && placements.every(p => p !== false && use.get(p.id) === 1)) {
+      // A restarted worker may discover an earlier accepted placement much
+      // later. For pinned targets the last original acceptance is first live.
+      live_at = r.production_attempts === undefined ? r.live_at : placements.reduce<string | null>(
+        (latest, p) => p && (latest === null || Date.parse(p.at) > Date.parse(latest)) ? p.at : latest, null);
+    }
+    return { ...deliveredFact(r), trace_id: r.trace_id, live_at };
+  });
+}
+
 export function newRecord(a: { repo: string; change: string; pr_url: string; branch: string; base: string; title: string; head: string | null; run_id: string | null; ids: ActIds; trace_id: string | null; targets: string[]; now: Date }): DeliveryRecord {
   return {
-    v: 1, repo: a.repo, change: a.change, pr_url: a.pr_url, branch: a.branch, base: a.base, title: a.title, category: null, run_id: a.run_id, ids: a.ids, trace_id: a.trace_id,
+    v: 1, production_attempts: [], repo: a.repo, change: a.change, pr_url: a.pr_url, branch: a.branch, base: a.base, title: a.title, category: null, run_id: a.run_id, ids: a.ids, trace_id: a.trace_id,
     state: "opened", head: a.head, armed_head: null, merge_commit: null, merged_by: null, opened_at: a.now.toISOString(), merged_at: null, live_at: null, watch_until: null,
     ended_at: null, targets: [...a.targets], waits: null, intent: null, done: [], spent_usd: 0, answers: 0, steps: [],
   };
@@ -398,7 +522,11 @@ function recordsFrom(recordDir: string, journal: ReturnType<typeof deliveryJourn
       const q = requests.get(r.change);
       if (q?.github) {
         if (q.repo !== r.repo || q.change !== r.change || q.head !== r.head || q.base !== r.base ||
-            (r.queue_request && r.queue_request.request !== q.request)) throw new Error("queue request differs");
+            (r.queue_request && (r.queue_request.request !== q.request ||
+              !isDeepStrictEqual(r.queue_request.github, q.github) ||
+              (r.queue_request.entry && r.queue_request.entry !== q.entry) ||
+              (r.queue_request.group && r.queue_request.group !== q.group) ||
+              (r.queue_request.final && r.queue_request.final !== q.final)))) throw new Error("queue request differs");
         r.queue_request = q;
         const terminal = terminals.get(r.change);
         const confirmed = terminal && terminal.commit === q.head && terminal.data.repo === q.repo &&
@@ -475,6 +603,17 @@ async function hold(r: DeliveryRecord, deps: DeliverDeps, before: string, why: s
   return keep(r, deps, before);
 }
 
+/** Asked again right before anything goes on unattended. With a place, also whether the build could be taken back from it. */
+function atLast(r: DeliveryRecord, deps: DeliverDeps, place?: { environment: Environment; target: string; commit: string }, attended = false) {
+  if (place && deps.there(place.environment, place.target, place.commit) === true) return { hold: null, person: false };
+  // A named yes is a person deciding this deploy now: it takes on who owns the paths and the way back. The spend hold stays.
+  // Owners are asked up to the merge and for unattended production: preview and staging have no named yes that could clear that hold.
+  const owners = !attended && (!place || place.environment === "production");
+  return lastMoment({ spend: deps.state(),
+    ...(owners && r.owners_pin && deps.ownersMoved ? { owners: deps.ownersMoved(r) } : {}),
+    recovery: place && !attended ? deps.recovery?.(r, place.environment, place.target, place.commit) ?? null : null });
+}
+
 /** One transition or one act, written down as a step. */
 async function move(r: DeliveryRecord, deps: DeliverDeps, before: string, to: DeliverStateName, o: { act?: DeliverAct; by?: string | null; ok?: boolean; waits?: string | null; undo?: DeliverUndo | null; /** the words of this step, when the record says something wider */ say?: string } = {}): Promise<DeliveryRecord> {
   const changed = r.state !== to;
@@ -483,7 +622,8 @@ async function move(r: DeliveryRecord, deps: DeliverDeps, before: string, to: De
   r.waits = o.waits ?? null;
   if (ended(r)) r.ended_at = at;
   const undo = o.undo !== undefined ? o.undo : changed ? (UNDO_OF_STATE[to] ?? null) : null;
-  const s: DeliverStep = { n: r.steps.length + 1, at, state: to, act: o.act ?? null, by: o.by ?? null, say: o.say ?? (to === "waiting_for_merge" && r.steps.at(-1)?.say === stateSay(r) ? SENTENCE.waiting_for_merge : stateSay(r)), ok: o.ok ?? true, undo, undone: false, ids: r.ids, trace_id: r.trace_id };
+  const unmeasured = o.act === "arm" || o.act?.startsWith("deploy_") ? costNote(deps.state()) : null;
+  const s: DeliverStep = { n: r.steps.length + 1, at, state: to, act: o.act ?? null, by: o.by ?? null, say: o.say ?? (to === "waiting_for_merge" && r.steps.at(-1)?.say === stateSay(r) ? SENTENCE.waiting_for_merge : stateSay(r)) + (unmeasured ? " " + unmeasured : ""), ok: o.ok ?? true, undo, undone: false, ids: r.ids, trace_id: r.trace_id };
   r.steps.push(s);
   if (s.ok && s.act === "arm") deps.confirmArm?.(r);
   deps.save(r);
@@ -492,18 +632,18 @@ async function move(r: DeliveryRecord, deps: DeliverDeps, before: string, to: De
 }
 
 /** The one way an outside act is done. null: delivery reads as off, nothing was done. An unsure result keeps the intent, so the act is never repeated. */
-async function outside<T>(r: DeliveryRecord, deps: DeliverDeps, act: DeliverAct, key: string, run: () => Promise<R<T>> | R<T>, evenOff = false): Promise<R<T> | null> {
+async function outside<T>(r: DeliveryRecord, deps: DeliverDeps, act: DeliverAct, key: string, run: (intent: DeliverIntent) => Promise<R<T>> | R<T>, evenOff = false): Promise<R<T> | null> {
   if (!evenOff && !deps.state().on) return null;
   r.intent = { key, act, at: deps.now().toISOString(), ...(act.startsWith("deploy_") ? { attempt: randomUUID() } : {}) };
   deps.save(r);
-  const res = await run();
+  const res = await run(r.intent);
   if (res.ok) r.done.push(key);
   if (res.ok || !res.unsure) r.intent = null;
   return res;
 }
 
 type Place = { environment: Environment; target: string };
-type End = { end: "done"; place?: Place; by?: string | null } | { end: "not" } | { end: "unknown"; why: string };
+type End = { end: "done"; place?: Place; by?: string | null; deploy?: string } | { end: "not" } | { end: "unknown"; why: string };
 /** How an act that was cut off ended, read with no outside act: only the signed record says where a build is, and only the host whether a revert is open. */
 async function readEnd(r: DeliveryRecord, deps: DeliverDeps, intent: DeliverIntent, unknown: string): Promise<End> {
   if (intent.act === "revert") {
@@ -530,7 +670,7 @@ async function readEnd(r: DeliveryRecord, deps: DeliverDeps, intent: DeliverInte
   const installation = put && commit && intent.act === `deploy_${put.environment}` && intent.attempt &&
     await deps.installed?.(put.environment, put.target, commit, intent.attempt);
   if (!installation) return { end: "unknown", why: unknown };
-  return { end: "done", place: put, by: installation.by };
+  return { end: "done", place: put, by: installation.by, deploy: installation.deploy };
 }
 
 /** An act was cut off and delivery is off: what happened is read and written down, and nothing is done. Returns what the stop says after OFF.
@@ -557,7 +697,8 @@ async function toldWhenOff(r: DeliveryRecord, deps: DeliverDeps, before: string,
       tail = ` ${say}`;
       if (place!.environment === "production") {
         by = seen.by ?? null;
-        if (!rehearsalOnly(r)) r.live_at ??= deps.now().toISOString();
+        retainProductionAttempt(r, place!.target, intent.attempt, seen.deploy);
+        markFirstLive(r, deps);
       }
     }
     await move(r, deps, before, r.state, { act: intent.act, by, undo, say });
@@ -565,7 +706,22 @@ async function toldWhenOff(r: DeliveryRecord, deps: DeliverDeps, before: string,
   return `${tail}${pressSay(r)}`;
 }
 
-/** Delivery reads as off: an act that was cut off is told as it ended, an armed merge is disarmed (the one act done while off), then the record stops. */
+/** Puts a no over a posted yes. Null when there was none or the host took the no; else why not, and the record keeps the withdrawal to try again. */
+async function takeBackYes(r: DeliveryRecord, deps: DeliverDeps): Promise<string | null> {
+  const head = r.armed_head ?? r.head;
+  if (!deps.withdrawStatus || head === null || !postedYes(r)) return null;
+  r.withdraw_status = true;
+  r.withdraw_reason ??= OFF;
+  r.done = r.done.filter(k => k !== mayKey(r));
+  deps.save(r);
+  const status = await hostRead(() => deps.withdrawStatus!(head));
+  if (!status.ok) return status.reason;
+  delete r.withdraw_status;
+  delete r.withdraw_reason;
+  return null;
+}
+
+/** Delivery reads as off: an act that was cut off is told as it ended, an armed merge is disarmed and a posted yes taken back (the acts done while off), then the record stops. */
 async function switchedOff(r: DeliveryRecord, deps: DeliverDeps, before: string): Promise<DeliveryRecord> {
   if (r.intent?.act === "pause") {
     r.intent = null;
@@ -574,7 +730,10 @@ async function switchedOff(r: DeliveryRecord, deps: DeliverDeps, before: string)
   }
   const open = r.intent;
   const tail = open && !open.press && open.act !== "arm" && open.act !== "disarm" ? await toldWhenOff(r, deps, before, open) : "";
-  if (!mayBeArmed(r)) return move(r, deps, before, "stopped", { waits: `${OFF}${tail}` });
+  if (!mayBeArmed(r)) {
+    const kept = await takeBackYes(r, deps);
+    return kept === null ? move(r, deps, before, "stopped", { waits: `${OFF}${tail}` }) : hold(r, deps, before, kept);
+  }
   r.armed_head ??= r.head; // an arm whose end is not known counts as armed until the host says otherwise
   const key = `off:disarm:${r.armed_head}:${r.steps.length}`;
   const res = await outside(r, deps, "disarm", key, () => deps.disarm(r), true);
@@ -588,7 +747,9 @@ async function switchedOff(r: DeliveryRecord, deps: DeliverDeps, before: string)
   r.intent = null;
   if (seen.value.state === "merged")
     return merged(r, deps, before, seen.value, `${OFF}${tail} The code host had already merged this change.`);
+  const kept = await takeBackYes(r, deps);
   r.armed_head = null;
+  if (kept !== null) return hold(r, deps, before, kept);
   return move(r, deps, before, "stopped", { act: "disarm", waits: `${OFF}${tail}` });
 }
 
@@ -635,7 +796,23 @@ async function afterKill(r: DeliveryRecord, deps: DeliverDeps, before: string, i
     return move(r, deps, before, "answering", { act: "answer" });
   }
   if (intent.act === "disarm") {
-    if (v.armed) return switchedOff(r, deps, before);
+    if (v.armed) {
+      if (intent.key.startsWith("off:disarm:")) return switchedOff(r, deps, before);
+      // delivery is on: the cancellation did not take, so it is asked again and the change stays watched
+      r.intent = null;
+      r.armed_head ??= r.head;
+      const held = await disarmed(r, deps, before);
+      if (held) return held;
+      // as when delivery is off: a cancellation that answered well can also mean the host had already merged
+      const again = await hostRead(() => deps.look(r));
+      if (again.ok && again.value.state === "merged") return merged(r, deps, before, again.value, "The host merged during cancellation. Deployment stopped for review.");
+      if (!again.ok || (again.value.state === "open" && again.value.armed)) {
+        r.armed_head = r.head;
+        r.intent = { ...intent };
+        return hold(r, deps, before, again.ok ? "The host has not confirmed cancellation of the merge." : again.reason);
+      }
+      return move(r, deps, before, "opened", { act: "disarm" });
+    }
     r.intent = null;
     if (!r.done.includes(intent.key)) r.done.push(intent.key);
     r.armed_head = null;
@@ -675,6 +852,7 @@ async function afterMerge(r: DeliveryRecord, deps: DeliverDeps, before: string, 
   r.done.push(intent.key);
   markRehearsal(r, deps, put);
   if (put.environment !== "production") return placed(r, deps, before, put.environment, intent.act);
+  retainProductionAttempt(r, put.target, intent.attempt, seen.deploy);
   return productionArrived(r, deps, before, seen.by ?? null);
 }
 
@@ -818,6 +996,9 @@ async function checkIt(r: DeliveryRecord, deps: DeliverDeps, before: string): Pr
   }
   const journeys = await deps.journeys(head);
   if (!journeys.ok) return hold(r, deps, before, journeys.reason);
+  const pin = deps.ownersPin?.(r, head);
+  if (pin === null) return hold(r, deps, before, "The owners of the changed paths could not be read.");
+  if (pin) r.owners_pin = pin;
   const res = await outside(r, deps, "post_answer", `post_answer:${head}:${r.answers}:${r.steps.length}`, () => deps.mergeAnswer(r, head));
   if (!res) return r;
   if (!res.ok && r.recheck_host && r.withdraw_status) return withdrawPending(r, deps, before, res.reason);
@@ -829,6 +1010,8 @@ async function checkIt(r: DeliveryRecord, deps: DeliverDeps, before: string): Pr
   else delete r.receipt_pin;
   if (may && res.value.status_app_id) r.status_app_id = res.value.status_app_id;
   else delete r.status_app_id;
+  if (may && res.value.queue_approval) r.queue_approval = res.value.queue_approval;
+  else delete r.queue_approval;
   if (may && res.value.customer_base) {
     if (res.value.customer_pin) r.customer_pin = res.value.customer_pin;
     else delete r.customer_pin;
@@ -874,6 +1057,8 @@ async function queueStep(r: DeliveryRecord, deps: DeliverDeps, before: string): 
     if (!current.ok || current.value.state !== "open" || current.value.head !== r.head || current.value.base !== r.base ||
         current.value.behind || current.value.open_remarks || current.value.checks !== "green" || current.value.armed ||
         !host.authorized(r) || !deps.state().on) return hold(r, deps, before, wait);
+    const last = atLast(r, deps);
+    if (last.hold) return hold(r, deps, before, last.hold);
     const won = withGate(join(host.recordDir, "queue-request.gate"), () => {
       if (queueJournal(host.recordDir, request)) return false;
       queueJournal(host.recordDir, request, true);
@@ -928,6 +1113,15 @@ async function armIt(r: DeliveryRecord, deps: DeliverDeps, before: string): Prom
   if (!deps.mergeTurn(r)) return hold(r, deps, before, "Another change of this repository merges first.");
   const no = await mayStill(r, deps, before, head);
   if (no) return no;
+  // a decision made before owners were kept with it is made again
+  if (deps.ownersPin && r.owners_pin?.head !== head) {
+    r.done = r.done.filter((k) => k !== mayKey(r));
+    return move(r, deps, before, "up_to_date");
+  }
+  const order = await deps.mergeOrder?.(r, head);
+  if (order) return hold(r, deps, before, order); // another pull request merges first: waiting clears it
+  const last = atLast(r, deps);
+  if (last.hold) return last.person ? move(r, deps, before, "waiting_for_merge", { waits: last.hold }) : hold(r, deps, before, last.hold);
   const res = await outside(r, deps, "arm", `arm:${head}:${r.steps.length}`, () => deps.arm(r, head));
   if (!res) return r;
   if (!res.ok && r.withdraw_status) return withdrawPending(r, deps, before, res.reason);
@@ -978,6 +1172,26 @@ function placed(r: DeliveryRecord, deps: DeliverDeps, before: string, environmen
   return move(r, deps, before, last ? environment : r.state, { act, undo: `take_back_${environment}` });
 }
 
+/** The deploy is held for a person. Its key is not done until they accept the build. */
+function awaitAccept(r: DeliveryRecord, deps: DeliverDeps, before: string, held: HeldDeploy, say: string): Promise<DeliveryRecord> {
+  r.done = r.done.filter(k => k !== `deploy_${held.environment}:${held.target}:${held.commit}`);
+  r.held = held;
+  return move(r, deps, before, r.state, { act: `deploy_${held.environment}`, by: held.by, ok: false, waits: say });
+}
+
+async function afterAccept(r: DeliveryRecord, deps: DeliverDeps, before: string, held: HeldDeploy): Promise<DeliveryRecord> {
+  const end = held.commit === r.merge_commit ? deps.held?.(held) ?? "waiting" : "waiting";
+  if (end === "waiting") return hold(r, deps, before, r.waits);
+  delete r.held;
+  const { environment, target, commit } = held, act = `deploy_${environment}` as const;
+  if (end === "gone") return move(r, deps, before, "stopped", { act, ok: false, waits: `The held build was taken back from ${environment} of ${target}, so delivery stopped.` });
+  r.done.push(`${act}:${target}:${commit}`);
+  markRehearsal(r, deps, { target, environment });
+  if (environment !== "production") return placed(r, deps, before, environment, `deploy_${environment}`);
+  if (end === "accepted") retainProductionAttempt(r, target, held.attempt, held.deploy);
+  return productionArrived(r, deps, before, held.by ?? null);
+}
+
 /** One place per call: preview after the merge, then staging. */
 async function deployTo(r: DeliveryRecord, deps: DeliverDeps, before: string, environment: "preview" | "staging"): Promise<DeliveryRecord> {
   const commit = r.merge_commit;
@@ -993,6 +1207,8 @@ async function deployTo(r: DeliveryRecord, deps: DeliverDeps, before: string, en
     if (!g.allowed && !g.code) return hold(r, deps, before, g.ask);
   }
   const act = `deploy_${environment}` as const;
+  const last = atLast(r, deps, { environment, target, commit });
+  if (last.hold) return hold(r, deps, before, last.hold);
   const res = await outside(r, deps, act, keyOf(target), () => deps.deploy(environment, target, commit, r));
   if (!res) return r;
   if (!res.ok && !res.unsupported) return hold(r, deps, before, res.reason);
@@ -1000,6 +1216,8 @@ async function deployTo(r: DeliveryRecord, deps: DeliverDeps, before: string, en
     r.done.push(keyOf(target), `no_${environment}:${target}`);
     return placed(r, deps, before, environment, act, res.reason);
   }
+  if (res.value.end === "held" && res.value.deploy && deps.held)
+    return awaitAccept(r, deps, before, { environment, target, commit, deploy: res.value.deploy }, res.value.say);
   if (res.value.end !== "accepted") return move(r, deps, before, "stopped", { act, ok: false, waits: res.value.say });
   markRehearsal(r, deps, { target, environment });
   return placed(r, deps, before, environment, act);
@@ -1024,6 +1242,24 @@ function markStagingOnly(r: DeliveryRecord, deps: DeliverDeps): void {
   }
 }
 
+/** First live_at fixes the preceding placements. A reused deployment can be
+ * current without establishing who placed it or when. */
+function retainProductionAttempt(r: DeliveryRecord, target: string, attempt?: string, deploy?: string): void {
+  const commit = r.merge_commit;
+  if (r.live_at !== null || !commit || !/^[a-f0-9]{40}$/.test(commit) ||
+      !attempt || !DELIVERY_ATTEMPT.test(attempt) ||
+      !deploy || !SHIP_ID.test(deploy) || !placedOn(r, "production").includes(target) ||
+      r.done.includes(`rehearsal:production:${target}:${commit}`) ||
+      r.production_attempts?.some(p => p.target === target || p.attempt === attempt || p.deploy === deploy)) return;
+  (r.production_attempts ??= []).push({ target, attempt, deploy, commit });
+}
+
+function markFirstLive(r: DeliveryRecord, deps: DeliverDeps): void {
+  if (r.live_at !== null || rehearsalOnly(r)) return;
+  r.production_attempts ??= [];
+  r.live_at = deps.now().toISOString();
+}
+
 /** The signed installation can be observed either on return or after a worker restart.
  * Record the deploy once. Finishing a previously recorded move adds no second undo. */
 function productionArrived(r: DeliveryRecord, deps: DeliverDeps, before: string, by?: string | null) {
@@ -1032,7 +1268,7 @@ function productionArrived(r: DeliveryRecord, deps: DeliverDeps, before: string,
   if (!r.targets.every(t => settled(r, t)))
     return move(r, deps, before, r.state, { ...act, undo: "take_back_production" });
   if (placedOn(r, "production").length) {
-    if (!rehearsalOnly(r)) r.live_at ??= deps.now().toISOString();
+    markFirstLive(r, deps);
     return move(r, deps, before, "live", { ...act, undo: by === undefined ? null : "take_back_production" });
   }
   watch(r, deps);
@@ -1073,17 +1309,27 @@ async function promote(r: DeliveryRecord, deps: DeliverDeps, before: string, che
     if (!yes.ok) return hold(r, deps, before, yes.reason);
     const by = yes.value?.by.trim() || null;
     if (!by && !deps.autoRehearse?.(r, target)) return hold(r, deps, before, null);
-    const res = await outside(r, deps, "deploy_production", `deploy_production:${target}:${commit}`, () => deps.deploy("production", target, commit, r, checked.deployments));
+    const last = atLast(r, deps, { environment: "production", target, commit }, by !== null);
+    if (last.hold) return hold(r, deps, before, last.hold);
+    let attempt: string | undefined;
+    const res = await outside(r, deps, "deploy_production", `deploy_production:${target}:${commit}`, (intent) => {
+      attempt = intent.attempt;
+      return deps.deploy("production", target, commit, r, checked.deployments);
+    });
     if (!res) return r;
     if (!res.ok) return hold(r, deps, before, res.reason);
     if (res.value.end !== "accepted") {
       // The provider answered, but this target did not accept the build. Do not retry it or stop watching its siblings.
       r.done = r.done.filter(k => k !== `deploy_production:${target}:${commit}`);
       const partial = placedOn(r, "production").length > 0;
+      // With siblings already installed, watching them comes first, as before.
+      if (!partial && res.value.end === "held" && res.value.deploy && deps.held)
+        return awaitAccept(r, deps, before, { environment: "production", target, commit, deploy: res.value.deploy, attempt, by }, res.value.say);
       const waits = partial ? `Delivery stopped on ${target}. Loki is still watching the installed targets. ${res.value.say}` : res.value.say;
       return move(r, deps, before, partial ? "watching" : "stopped", { act: "deploy_production", by, ok: false, waits });
     }
     markRehearsal(r, deps, { target, environment: "production" });
+    retainProductionAttempt(r, target, attempt, res.value.deploy);
     return productionArrived(r, deps, before, by);
   }
   return productionArrived(r, deps, before);
@@ -1194,6 +1440,7 @@ async function watching(r: DeliveryRecord, deps: DeliverDeps, before: string): P
   };
   if (!now.ok || !observed || !deps.newest(r)) delete r.live_fail;
   if (!now.ok) return say(now.reason);
+  if (observed) looked(r, now.value.looked_at ?? deps.now().toISOString());
   if (!now.value.may) {
     // a failure on what is live does not say by itself which change made it: another change, or a build a person put there, may have
     if (r.live_fail && deps.trustedLook && !deps.trustedLook(r, r.live_fail)) delete r.live_fail;
@@ -1231,7 +1478,7 @@ export async function withdrawQueue(r: DeliveryRecord, deps: DeliverDeps, why: s
   r.withdraw_reason ??= why;
   delete r.recheck_host;
   r.done = r.done.filter(k => k !== mayKey(r));
-  r.waits = `${r.withdraw_reason} Check the original GitHub queue entry and remove it on the host if present. Confirm both policy statuses. An open PR needs signed removal evidence.`;
+  r.waits = `${r.withdraw_reason} Check the original GitHub queue entry and remove it on the host if present. Confirm both policy statuses. An open PR needs signed removal evidence.${r.queue_request?.entry ? "" : " Loki recorded no queue entry for this request: if the host shows none and the pull request still has the same commit, closing it ends this."}`;
   deps.save(r);
   const terminal = await deps.queueTerminal?.(r).catch(() => null);
   if (terminal !== "closed" && terminal !== "merged" && terminal !== "removed") return r;
@@ -1296,10 +1543,10 @@ export async function step(record: DeliveryRecord, deps: DeliverDeps): Promise<D
     return withdrawQueue(r, deps, r.withdraw_reason ?? "Delivery is off or the queue approval was withdrawn.");
   if (r.queue_request?.github && !deps.githubQueue) return hold(r, deps, before, "The original GitHub queue adapter is required.");
   if (deps.githubQueue && queueState && !r.withdraw_status && !r.intent && deps.state().on) {
-    const outcome = await deps.githubQueue(r, r.state === "answered" && deps.mergeTurn(r));
+    const outcome = await deps.githubQueue(r, r.state === "answered" && deps.mergeTurn(r) && !atLast(r, deps).hold);
     if (outcome && "wait" in outcome) {
       if (outcome.revoke && pendingGitHubQueue(r)) return withdrawQueue(r, deps, outcome.wait);
-      if (outcome.revoke && deps.withdrawStatus && r.head && r.done.includes(mayKey(r)) && !r.merge_commit)
+      if (outcome.revoke && !r.queue_request && deps.withdrawStatus && r.head && r.done.includes(mayKey(r)) && !r.merge_commit)
         return withdrawPending(r, deps, before, outcome.wait);
       return hold(r, deps, before, outcome.wait);
     }
@@ -1328,7 +1575,7 @@ export async function step(record: DeliveryRecord, deps: DeliverDeps): Promise<D
   if (deps.queueGuard && ["opened", "answering", "up_to_date", "answered", "armed", "waiting_for_merge", "merged", "preview", "staging", "waiting_for_yes"].includes(r.state)) {
     const why = await deps.queueGuard(r).catch(() => "The queue evidence could not be confirmed. Review the pull request on the host.");
     if (why) {
-      if (deps.withdrawStatus && (mayBeArmed(r) || (r.done.includes(mayKey(r)) && !r.merge_commit))) {
+      if (!r.queue_request && deps.withdrawStatus && (mayBeArmed(r) || (r.done.includes(mayKey(r)) && !r.merge_commit))) {
         delete r.recheck_host;
         return withdrawPending(r, deps, before, why);
       }
@@ -1339,6 +1586,7 @@ export async function step(record: DeliveryRecord, deps: DeliverDeps): Promise<D
     }
   }
   if (r.intent !== null) return afterKill(r, deps, before, r.intent);
+  if (r.held) return afterAccept(r, deps, before, r.held);
   switch (r.state) {
     case "opened":
     case "answering":

@@ -4,11 +4,12 @@
 // per item (GET and POST /v1/runs/:source/:run/decisions), marks the pull request ready once every item is fair (POST .../ready), or sends the work
 // back through the retry request the decisions route returns. Every button calls one of those routes; a refusal is shown in the server's words.
 import { Button, CopyButton } from "./Controls";
-import { Note, Tag } from "./Status";
-import { useEffect, useState } from "react";
-import { get, getDecisions, markReady, postDecision, sendBack, type CheckItem, type Decision, type DecisionItem, type DecisionRecord, type RunDecisions } from "../api";
+import { Loading, Note, Tag } from "./Status";
+import { useEffect, useRef, useState } from "react";
+import { get, getDecisions, HttpError, markReady, postDecision, sendBack, type CheckItem, type Decision, type DecisionItem, type DecisionRecord, type RunDecisions } from "../api";
 import { diffReading, type RunEvent } from "../lib/detail";
 import { adviceOf, advisedGroups, ago, findingOf, groupHolding, holdKindOf, noRunHelps, noRunLine, notRunWhy, type HoldKindGroup, type StartPhase } from "../lib/model";
+import { actionFailure } from "../lib/data";
 
 /** Why an item matters, in one sentence, by kind. Only a person can judge intent, so a sentence asks for a read, never for a verdict. */
 function why(it: { kind: string; raw?: string; plain?: string }): string {
@@ -53,7 +54,7 @@ function Diff({ it }: { it: CheckItem }) {
   return (
     <div role="region" aria-label={`The edit to ${it.file ?? "this file"}`}>
       <p className="lk-f2 lk-sm">{diffReading(it.diff)}</p>
-      <div className="lk-code lk-tall">
+      <div className="lk-code lk-tall" tabIndex={0} role="group" aria-label="Lines of the edit">
         {it.diff.lines.map((l, i) => {
           const add = l.startsWith("+") && !l.startsWith("+++"), del = l.startsWith("-") && !l.startsWith("---");
           return <div key={i} className={`lk-dl${add ? " is-add" : del ? " is-del" : ""}`}><span /><span>{add ? "+" : del ? "-" : ""}</span><span>{add || del ? l.slice(1) : l || " "}</span></div>;
@@ -102,7 +103,7 @@ export function ItemReading({ it, full, shared = "", noRun = false }: { it: Chec
         <b>A check did not run{it.file ? <>: <span className="lk-mono">{it.file}</span></> : null}</b>
         {line(w ?? "")}
         <NoRun it={it} said={noRun} />
-        {it.cmd ? <><CopyCommand cmd={it.cmd} cwd={it.cwd ?? null} />{it.cwd ? <p className="lk-f3 lk-sm">It runs from the <span className="lk-mono">{it.cwd}</span> folder: the check's name puts its file there.</p> : null}</> : <p className="lk-f3 lk-sm">The run did not record the command for this check.</p>}
+        {it.cmd ? <><CopyCommand cmd={it.cmd} cwd={it.cwd ?? null} />{it.cwd ? <p className="lk-f3 lk-sm">It runs from the <span className="lk-mono">{it.cwd}</span> folder: the check's name puts its file there.</p> : null}</> : <p className="lk-f3 lk-sm">{it.cmd === null || it.class ? "The run did not record the command for this check." : "The command for this check is not known here."}</p>}
       </>
     );
   }
@@ -134,7 +135,7 @@ export function HoldList({ items, full }: { items: readonly CheckItem[]; full: b
           {g.items.length > 1 ? <h2 className="lk-h2">{g.title}</h2> : null}
           {shared && shared !== all && shared !== COUNTS ? <p className="lk-f2">{shared}</p> : null}
           {g.items.map((it, i) => (
-            <div className="lk-sect" key={`${it.id ?? it.raw ?? it.plain}-${i}`}>
+            <div className="lk-sect lk-long" key={`${it.id ?? it.raw ?? it.plain}-${i}`}>
               <div><ItemReading it={it} full={full} shared={shared} noRun={noRun} /></div>
             </div>
           ))}
@@ -189,11 +190,6 @@ function FixButton({ n, fix, primaryFix, start }: { n: number; fix: FixAction | 
   );
 }
 
-/** The short list the Overview's lead card used before the Hub actions: kept for callers that draw items without controls. */
-export function CheckItems({ items, full }: { items: readonly CheckItem[]; full: boolean }) {
-  return <HoldList items={items} full={full} />;
-}
-
 /** Who decided, in words: the server records "local" for the owner of this Control Plane, as its ready route words it. */
 export const whoWord = (by: string | null): string => (!by ? "someone" : by === "local" ? "the owner of this Control Plane" : by);
 const when = (at: string | null): string => (at ? `${ago(at)} (${at.slice(0, 16).replace("T", " ")} UTC)` : "");
@@ -246,11 +242,19 @@ export function decisionLine(it: DecisionItem, history: readonly DecisionRecord[
   return { text: "Not decided yet.", decided: false };
 }
 
+type Shown = { id: string; decision: Decision | null };
+type Reread = () => Promise<{ items: readonly Shown[] }>;
+/** The items that still stand as this page showed them, read again now: a later "fair" wins on the server, so it must not land on an objection nobody here saw. */
+async function stillAsShown(shown: readonly Shown[], reread: Reread): Promise<Shown[]> {
+  const now = new Map((await reread()).items.map((i) => [i.id, i.decision]));
+  return shown.filter((i) => now.get(i.id) === i.decision);
+}
+
 /** Decide every item not yet decided fair, one after the other, and say how many were recorded. A refusal stops here and carries the server's reason; the ones before it stay recorded. */
-export async function markAllFair(items: readonly { id: string; decision: Decision | null }[], post: (id: string, d: Decision) => Promise<unknown>): Promise<string> {
-  const todo = items.filter((i) => i.decision === null);
+export async function markAllFair(items: readonly Shown[], post: (id: string, d: Decision) => Promise<unknown>, reread?: Reread): Promise<string> {
+  const todo = (reread ? await stillAsShown(items, reread) : items).filter((i) => i.decision === null);
   for (const it of todo) await post(it.id, "fair");
-  return `Recorded: ${todo.length} items are fair.`;
+  return `Recorded: ${todo.length} ${todo.length === 1 ? "item is" : "items are"} fair.`;
 }
 
 export interface DecisionsProps {
@@ -258,15 +262,15 @@ export interface DecisionsProps {
   onDecide: (id: string, d: Decision) => void; onReady: () => void; onSendBack: (id: string) => void;
   /** decide every item not yet decided, fair, in one press (drawn when two or more wait) */ onAll?: () => void;
   /** the one fix button under "Loki can fix" (optional: without it the groups draw no fix button) and its start's state */
-  fix?: FixAction | null; primaryFix?: boolean; start?: { phase: StartPhase; text: string } | null;
+  fix?: FixAction | null; primaryFix?: boolean; /** false: another button of the page is the main one */ primaryReady?: boolean; start?: { phase: StartPhase; text: string } | null;
 }
 
 /** The To check list with a decision per item, pure in its props, in the same three groups as every other run (lib/model.ts itemGroups): "Loki can
  *  fix" (with the one fix button when given), "Needs your decision", and "Notes" (collapsed, opened while any note is undecided). Every item keeps its
  *  decision buttons whichever group it is in, because marking the pull request ready needs every item decided fair. Buttons render only while the
  *  server says the run is decidable. */
-export function DecisionsView({ dec, checks, busy, msg, onDecide, onReady, onSendBack, onAll, fix = null, primaryFix = false, start = null }: DecisionsProps) {
-  const diffOf = (it: DecisionItem): CheckItem | null => checks.find((c) => c.id === it.id) ?? (it.file ? checks.find((c) => c.file === it.file) ?? null : null);
+export function DecisionsView({ dec, checks, busy, msg, onDecide, onReady, onSendBack, onAll, fix = null, primaryFix = false, primaryReady = true, start = null }: DecisionsProps) {
+  const diffOf = (it: DecisionItem): CheckItem | null => checks.find((c) => c.id === it.id) ?? checks.find((c) => !c.id && c.file === it.file && c.raw === it.raw) ?? null;
   const fair = dec.items.filter((i) => i.decision === "fair").length;
   const canReady = dec.decidable && dec.all_fair && dec.ready === null;
   // Each decision item as the check item it is (its class and edit from the checks route), keeping the decision route's id, raw line and advice.
@@ -281,7 +285,7 @@ export function DecisionsView({ dec, checks, busy, msg, onDecide, onReady, onSen
     const line = decisionLine(it, dec.decisions);
     const dispute = it.dispute;
     return (
-      <div className="lk-sect" key={it.id}>
+      <div className="lk-sect lk-long" key={it.id}>
         <div>
           <ItemReading it={ci} full shared={shared} />
           <p className={line.decided ? "lk-text" : "lk-f2 lk-text"}>{line.text}</p>
@@ -302,6 +306,7 @@ export function DecisionsView({ dec, checks, busy, msg, onDecide, onReady, onSen
   const openNotes = g.notes.filter((x) => x.row.it.decision === null).length, undecided = dec.items.filter((i) => i.decision === null).length;
   return (
     <div data-testid="decisions">
+      <p className="lk-f2 lk-long">Receipt <code>{dec.receipt_sha256 ?? "unavailable"}</code>. Accepting review items records a human decision. The receipt's evidence and verdict stay as recorded.</p>
       <DisputeHistory dec={dec} />
       {shared ? <p className="lk-f2">{shared}</p> : null}
       {dec.decidable && onAll && undecided > 1 ? <div className="lk-line"><Button disabled={busy} onClick={onAll}>{`Mark all ${undecided} fair`}</Button></div> : null}
@@ -328,37 +333,66 @@ export function DecisionsView({ dec, checks, busy, msg, onDecide, onReady, onSen
         {dec.ready ? <p className="lk-text"><b>Marked ready</b> by {whoWord(dec.ready.by)}, {when(dec.ready.at)}.{dec.ready.comment_posted ? " A comment on the pull request names who accepted which items." : " The comment on the pull request was not posted."}{dec.ready.status_set ? " The loki/receipt status says the items were accepted and it is ready to merge on your review." : ""}</p>
           : !dec.decidable ? <p className="lk-text">Only a finished run labelled TESTED with a sealed receipt takes decisions. This one reads {dec.display_label?.replace(/_/g, " ") ?? "no label"}.</p>
           : <p className="lk-text">{fair} of {dec.items.length} decided fair.{canReady ? " Every item is fair, so the pull request can be marked ready." : " Mark the pull request ready once every item is fair."} The signed receipt and its verdict do not change.</p>}
-        {canReady ? <div className="lk-line"><Button kind="main" busy={busy} onClick={onReady}>Mark the pull request ready</Button></div> : null}
+        {canReady ? <div className="lk-line"><Button kind={primaryReady ? "main" : "quiet"} busy={busy} onClick={onReady}>Mark the pull request ready</Button></div> : null}
       </div>
-      {msg ? <Note tone={msg.bad ? "bad" : "ok"}>{msg.t}</Note> : null}
+      <div role="status">{msg ? <Note tone={msg.bad ? "bad" : "ok"}>{msg.t}</Note> : null}</div>
     </div>
   );
 }
 
 /** The stateful To check decisions: reads GET decisions, posts each call, then reads the decisions again. null until the route answers; a route an
  *  older server does not serve (or any read failure) leaves the plain item list in place (onAbsent). */
-export function Decisions({ source, run, checks, initial, onAbsent, fix = null, primaryFix = false, start = null }: {
-  source: string; run: string; checks: readonly CheckItem[]; initial?: RunDecisions | null; onAbsent?: () => void; fix?: FixAction | null; primaryFix?: boolean; start?: { phase: StartPhase; text: string } | null;
-}) {
-  const [dec, setDec] = useState<RunDecisions | null>(initial ?? null);
+interface DecisionsPanelProps {
+  source: string; run: string; checks: readonly CheckItem[]; initial?: RunDecisions | null; onAbsent?: () => void; fix?: FixAction | null; primaryFix?: boolean; primaryReady?: boolean; start?: { phase: StartPhase; text: string } | null;
+}
+
+export function Decisions(props: DecisionsPanelProps) {
+  return <DecisionRead key={JSON.stringify([props.source, props.run, props.initial?.receipt_sha256])} {...props} />;
+}
+
+function DecisionRead({ source, run, checks, initial, onAbsent, fix = null, primaryFix = false, primaryReady = true, start = null }: DecisionsPanelProps) {
+  const [dec, setDec] = useState<RunDecisions | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ t: string; bad: boolean } | null>(null);
-  const reload = (): Promise<void> => getDecisions(source, run).then((d) => setDec(d));
-  useEffect(() => { setMsg(null); reload().catch(() => { setDec(null); onAbsent?.(); }); }, [source, run]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!dec) return null;
-  const act = async (f: () => Promise<string>): Promise<void> => {
-    setBusy(true);
-    try { const t = await f(); setMsg({ t, bad: false }); } catch (e) { setMsg({ t: (e as Error).message, bad: true }); }
-    try { await reload(); } catch { /* keep what is shown; the message says what happened */ }
-    setBusy(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
+  const lock = useRef(false);
+  const reload = async (): Promise<RunDecisions> => {
+    const d = await getDecisions(source, run);
+    if (d.source_id !== source || d.run_id !== run || (initial?.receipt_sha256 && d.receipt_sha256 !== initial.receipt_sha256))
+      throw new Error("The receipt changed. Refresh this run before reviewing its decisions.");
+    return d;
   };
-  return <DecisionsView dec={dec} checks={checks} busy={busy} msg={msg} fix={fix} primaryFix={primaryFix} start={start}
+  useEffect(() => {
+    let live = true;
+    reload().then(d => { if (live) { setDec(d); setFailed(null); } }, e => {
+      if (!live) return;
+      setDec(null);
+      if (e instanceof HttpError && e.status === 404) onAbsent?.();
+      else setFailed((e as Error).message);
+    });
+    return () => { live = false; };
+  }, [source, run, again]); // eslint-disable-line react-hooks/exhaustive-deps -- the keyed reader owns one run and receipt
+  if (!dec) return failed ? <><Note tone="warn">{failed}</Note><Button onClick={() => { setFailed(null); setAgain(n => n + 1); }}>Try again</Button><HoldList items={checks} full /></> : <Loading what="Reading the receipt decisions" rows={2} />;
+  const pin = dec.receipt_sha256;
+  const act = async (f: () => Promise<string>): Promise<void> => {
+    if (!pin || !dec.decidable || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    try { setMsg({ t: await f(), bad: false }); } catch (e) { setMsg({ t: actionFailure(e), bad: true }); }
+    try { setDec(await reload()); } catch (e) {
+      setDec(null);
+      setFailed(`The current decisions could not be confirmed. ${(e as Error).message}`);
+    } finally { lock.current = false; setBusy(false); }
+  };
+  return <DecisionsView dec={pin ? dec : { ...dec, decidable: false }} checks={checks} busy={busy} msg={msg} fix={fix} primaryFix={primaryFix} primaryReady={primaryReady} start={start}
     onDecide={(id, d) => void act(async () => {
+      if (d === "fair" && !(await stillAsShown(dec.items.filter(x => x.id === id), reload)).length) return "This item was decided since this page read it. Review the latest item.";
       const r = await postDecision(source, run, id, d, undefined, dec.receipt_sha256);
       if (r.decision.decision !== d) return "The existing decision stands. Review the latest item.";
       return d === "fair" ? "Recorded: it is fair." : `Recorded: not fair. ${r.no_send_back ?? "You can send the work back."}`;
     })}
-    onAll={() => void act(() => markAllFair(dec.items, (id, d) => postDecision(source, run, id, d, undefined, dec.receipt_sha256)))}
+    onAll={() => void act(() => markAllFair(dec.items, (id, d) => postDecision(source, run, id, d, undefined, dec.receipt_sha256), reload))}
     onReady={() => void act(async () => { const r = await markReady(source, run, dec.receipt_sha256); return r.existing ? "This pull request was already marked ready on this receipt." : `The pull request is marked ready for review.${r.comment_posted ? " A comment on it names the accepted items." : ""}`; })}
     onSendBack={(id) => void act(async () => {
       // Never reuse a retry offer across a new seal or a later resolution.
@@ -367,6 +401,8 @@ export function Decisions({ source, run, checks, initial, onAbsent, fix = null, 
       const r = (await postDecision(source, run, id, "not_fair", it.note ?? undefined, dec.receipt_sha256)).retry;
       if (!r) throw new Error("The server did not return a retry request for this item, so nothing was sent.");
       const sent = await sendBack(r);
-      return `Sent back: a new run started from the same issue or task.${sent.tries_note ? ` ${sent.tries_note}` : ""}`;
+      if (sent.deduped) return "The Hub confirmed the original retry request. Check the run for its current state.";
+      const say = sent.say ?? (sent.queued ? "Sent back: a retry is queued." : "Sent back: the retry request was accepted.");
+      return `${say}${sent.tries_note ? ` ${sent.tries_note}` : ""}`;
     })} />;
 }

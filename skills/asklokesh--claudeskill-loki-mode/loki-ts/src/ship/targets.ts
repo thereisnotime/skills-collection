@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { REPO_ROOT } from "../util/paths.ts";
 import type { Environment } from "./ledger.ts";
@@ -15,11 +16,61 @@ import type { Step } from "./secrets.ts";
 
 export interface PipelineSpec { workflow: string; image?: string; image_signer?: string; ref?: string; repo?: string; watch_s?: number; poll_s?: number; guarded_rollback?: true }
 export interface DrainSpec { schema: string; compatible_schemas?: string[]; partitions: string[]; table: string; column: string }
-export interface DatabaseSpec { drain?: DrainSpec; provider: string /* a name of DATABASE_ADAPTERS (adapters/index.ts); the open default is postgres */; project?: string; database?: string; role?: string }
+export interface DatabaseSpec { drain?: DrainSpec; engine?: "postgres" /* a column retirement rehearsal on a Postgres of this machine instead of a SQLite file */; provider: string /* a name of DATABASE_ADAPTERS (adapters/index.ts); the open default is postgres */; project?: string; database?: string; role?: string }
 export interface KubernetesSpec { namespace: string; deployment: string; container?: string; image: string /* holds {commit}; {environment} is allowed in unsigned images */; image_signer?: string /* raw Ed25519 public key in lowercase hex */; context?: string; rollout_s?: number }
 export interface ErrorsSpec { url: string; field: string; window_s?: number; max_new?: number }
 /** Read the keys of a step from a Kubernetes Secret the team named (read only; values are never printed). steps default to ["deploy"]. */
 export interface SecretsFromSpec { kubernetes_secret: string; namespace?: string; context?: string; steps?: Step[] }
+/** A number read with a plain GET from the team's own address. direction "max": the value must not go above limit; "min": not below it.
+ * An address that gives no number is unknown, never within the limit. */
+export interface WatchedNumberSpec { name: string; url: string; field: string; direction: "max" | "min"; limit: number; kind?: "latency" | "integrity" | "cost" | "affected"; window_s?: number; unit?: string }
+/** The share of health samples that must answer, from 0 to 1. */
+export interface AvailabilitySpec { target: number; window_s?: number }
+/** The most users a limited stage before production may reach, in percent. Declaring it turns the stage on. */
+export interface ExposureSpec { limit_percent: number; window_s?: number }
+/** Who answers for a service and what keeps it running. A missing part is shown as missing. */
+export interface ServiceSpec {
+  owner?: string;
+  budget?: { amount: number; currency: string; period?: string; url?: string; field?: string };
+  recovery?: { plan: string; exercised_at?: string };
+  review_at?: string;
+}
+/** Where failing request traces are read from: an address read with GET, or an export file in the repository. */
+export interface TracesSpec { url?: string; file?: string }
+export interface ServiceReading {
+  owner: string | null;
+  recovery: { plan: string; exercised_at: string | null } | null;
+  review_at: string | null;
+  /** due: the date has come. unreadable: a date is written that is not one. */
+  review: "due" | "later" | "missing" | "unreadable";
+  missing: ("owner" | "budget" | "cost source" | "availability target" | "recovery plan" | "recovery exercise" | "review date")[];
+}
+/** A date as written (YYYY-MM-DD, or with a time) in ms; null when it is not a calendar date. */
+function dateOf(v: string | undefined): number | null {
+  if (!v || !/^\d{4}-\d{2}-\d{2}($|T)/.test(v)) return null;
+  const day = Date.parse(`${v.slice(0, 10)}T00:00:00Z`), at = Date.parse(v);
+  return Number.isFinite(day) && Number.isFinite(at) && new Date(day).toISOString().startsWith(v.slice(0, 10)) ? at : null;
+}
+/** What a target says about who answers for its service. A part that is absent, or a date that cannot be true, is listed as missing. */
+export function serviceReading(t: TargetSpec, now: number = Date.now()): ServiceReading {
+  const s = t.service ?? {};
+  const exercised = dateOf(s.recovery?.exercised_at), reviewAt = dateOf(s.review_at);
+  const review = !s.review_at ? "missing" : reviewAt === null ? "unreadable" : reviewAt <= now ? "due" : "later";
+  const missing: ServiceReading["missing"] = [];
+  if (!s.owner?.trim()) missing.push("owner");
+  if (!s.budget) missing.push("budget");
+  if (!s.budget?.url || !s.budget.field) missing.push("cost source");
+  if (!t.availability) missing.push("availability target");
+  if (!s.recovery) missing.push("recovery plan");
+  if (exercised === null || exercised > now) missing.push("recovery exercise");
+  if (review === "missing" || review === "unreadable") missing.push("review date");
+  return {
+    owner: s.owner?.trim() || null,
+    recovery: s.recovery ? { plan: s.recovery.plan, exercised_at: exercised !== null && exercised <= now ? s.recovery.exercised_at! : null } : null,
+    review_at: s.review_at ?? null, review, missing,
+  };
+}
+
 export interface ReportKeys { sender: string; receiver: string }
 export interface TargetSpec {
   name: string;
@@ -48,6 +99,11 @@ export interface TargetSpec {
   /** Only the exact handler and HTTP checks approved by the operator, on disposable local data. */
   preview_writes?: { handler: string; sha256: string; checks: string[] };
   errors?: ErrorsSpec;
+  numbers?: WatchedNumberSpec[];
+  availability?: AvailabilitySpec;
+  exposure?: ExposureSpec;
+  service?: ServiceSpec;
+  traces?: TracesSpec;
 }
 export const simpleRehearsal = (t: TargetSpec, phased = false) => t.provider === "rehearsal" &&
   Object.keys(t).every(k => ["name", "provider", "environments", "url", "health_path"].includes(k) || (phased && k === "phase_effects"));
@@ -73,7 +129,7 @@ export function distinctRehearsals(t: TargetSpec | undefined): t is TargetSpec {
 }
 
 export interface Approver { name: string; team?: string; classes?: HoldClass[] }
-export interface ProductionPolicy { targets: TargetSpec[]; approvers: Approver[]; merge_without_review: string[]; team: string | null }
+export interface ProductionPolicy { targets: TargetSpec[]; approvers: Approver[]; merge_without_review: string[]; team: string | null; /** limits grants and merge rules (util/grants.ts) */ data_class?: string }
 
 const ENGINE = join(REPO_ROOT, "src", "policies", "engine.js");
 const CHECK = join(REPO_ROOT, "src", "policies", "check.js");
@@ -86,6 +142,12 @@ export function productionPolicy(repoDir: string): ProductionPolicy {
   const got = new PolicyEngine(repoDir).production() ?? { targets: [], approvers: [], merge_without_review: [], team: null };
   for (const t of got.targets) if (t.database && !t.database.provider) t.database.provider = t.provider === "rehearsal" ? "rehearsal" : "postgres"; // a target that names a database and no provider gets the open default, a rehearsal the stand-in
   return got;
+}
+
+/** The checkout whose policy file governs this folder: the main one for a linked worktree. It asks git. */
+export function policyRoot(repoDir: string): string {
+  const { PolicyEngine } = createRequire(ENGINE)(ENGINE) as { PolicyEngine: { policyRoot(dir: string): string } };
+  return PolicyEngine.policyRoot(repoDir);
 }
 
 export type AddedTarget = { ok: true } | { ok: false; code: "agent_refused" | "policy_unreadable" | "policy_not_json" | "has_target" | "bad_target"; error: string };
@@ -157,6 +219,25 @@ export function inspectDeployPolicy(repoDir: string, d: { target: string; enviro
 const deployContext = (d: { target: string; environment: Environment; commit: string }) =>
   ({ action: "deploy", subject: d.commit, target: d.target, environment: d.environment });
 
+/** Pin the policy engine's candidate files around a consumed decision without evaluating it again. */
+export function deployPolicyInputs(repoDir: string, env: NodeJS.ProcessEnv): () => boolean {
+  const { PolicyEngine } = createRequire(ENGINE)(ENGINE) as { PolicyEngine: { policyRoot: (dir: string) => string } };
+  const roots = [join(repoDir, ".loki"), join(PolicyEngine.policyRoot(repoDir), ".loki"),
+    env["LOKI_DATA_DIR"] || join(env["HOME"] || userInfo().homedir, ".loki")];
+  const files = [...new Set(roots.flatMap(root => [join(root, "policies.json"), join(root, "policies.yaml")]))];
+  const read = (): (string | null)[] => files.map(file => {
+    try {
+      if (!statSync(file).isFile()) throw new Error("The deployment policy is not a regular file.");
+      return createHash("sha256").update(readFileSync(file)).digest("hex");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  });
+  const pin = read();
+  return () => read().every((digest, index) => digest === pin[index]);
+}
+
 export function windowOpen(target: TargetSpec): boolean {
   return createRequire(ENGINE)(ENGINE).windowOpen(target, Date.now());
 }
@@ -178,10 +259,61 @@ export function policyRefusal(repoDir: string, d: { target: string; environment:
   return askPolicy(repoDir, env, [CHECK, "pre_deployment", JSON.stringify(deployContext(d))]);
 }
 
-function askPolicy(repoDir: string, env: NodeJS.ProcessEnv, args: string[]): string | null {
+type DeployUse = { id: string; scope: string; approvals: string[]; entries: string[] };
+type ObservedPolicy = { id: string | null; use: DeployUse | null };
+
+/** One closure per reserved move. Never load its state from a request or from disk.
+ * The first live write consumes one decision. Later writes only inspect that same use. */
+export function movePolicy(repoDir: string, d: { target: string; environment: Environment; commit: string }, env: NodeJS.ProcessEnv) {
+  const context = JSON.stringify(deployContext(d));
+  const inputs = deployPolicyInputs(repoDir, env);
+  let observation: ObservedPolicy | undefined, attempted = false;
+  const changed = "The deployment policy or its original approval changed or expired. Review this move.";
+  const current = (): string | null => {
+    if (!observation || context !== JSON.stringify(deployContext(d)) || !inputs()) return changed;
+    const script = `
+      const { PolicyEngine } = require(process.argv[1]);
+      const engine = new PolicyEngine(process.env.LOKI_PROJECT_DIR);
+      const ctx = JSON.parse(process.argv[2]), initial = JSON.parse(process.argv[3]);
+      const same = () => {
+        if (engine.hasLoadErrors()) return false;
+        if (initial.use) return initial.use.id === initial.id && engine.stillRecordsDeployUse(ctx, initial.use);
+        const { result, record } = engine.decide("pre_deployment", ctx);
+        return result.allowed === true && !record?.approval && (record?.id ?? null) === initial.id;
+      };
+      if (same()) process.stdout.write("current");
+    `;
+    const r = spawnSync("node", ["-e", script, ENGINE, context, JSON.stringify(observation)],
+      { env: policyEnv(repoDir, env), encoding: "utf8", timeout: 30_000 });
+    return !r.error && r.status === 0 && r.stdout === "current" && inputs() ? null : changed;
+  };
+  const authorize = (): string | null => {
+    if (attempted) return current();
+    if (context !== JSON.stringify(deployContext(d)) || !inputs()) return changed;
+    attempted = true;
+    const refusal = askPolicy(repoDir, env, [CHECK, "pre_deployment", context, "--observe-deploy-use"], value => { observation = value; });
+    return refusal ?? current();
+  };
+  return { authorize, current, started: () => attempted };
+}
+
+function askPolicy(repoDir: string, env: NodeJS.ProcessEnv, args: string[], observe?: (value: ObservedPolicy) => void): string | null {
   const r = spawnSync("node", args, { env: policyEnv(repoDir, env), encoding: "utf8", timeout: 30_000 });
   if (r.error || r.status === null) return "the policy could not be asked (node did not answer), so nothing is deployed";
-  if (r.status === 0) return null;
+  if (r.status === 0) {
+    if (observe) {
+      try {
+        const { allowed, record, deployment_use: use } = JSON.parse(r.stdout);
+        const digest = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+        if (allowed !== true || (record && (!digest(record.id) || record.action !== "deploy" || record.decision !== "allow")) ||
+            !!record?.approval !== !!use || (use && (use.id !== record.id || !digest(use.scope) || !Array.isArray(use.approvals) ||
+              !use.approvals.length || !use.approvals.every(digest) || !Array.isArray(use.entries) ||
+              use.entries.length !== use.approvals.length || !use.entries.every(digest)))) throw new Error();
+        observe({ id: record?.id ?? null, use: use ?? null });
+      } catch { return "The deployment decision could not be confirmed."; }
+    }
+    return null;
+  }
   try {
     const j = JSON.parse(r.stdout) as { reason?: string; requiresApproval?: boolean; record?: { id?: string } };
     const how = j.requiresApproval && j.record?.id ? `; approve it with: loki policy approve ${j.record.id}` : "";

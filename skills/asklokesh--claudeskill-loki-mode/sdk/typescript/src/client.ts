@@ -87,6 +87,20 @@ export type PrDecision = {
   requested?: { head: string; base: string };
 } | { outcome: 'unknown'; merge_authorized: false };
 
+// The words the Hub's audit log writes for an action that was done. Any other word reads as not done.
+const DONE = new Set([
+  'ok', 'saved', 'updated', 'removed', 'delivered', 'published', 'done', 'added', 'lifted', 'claimed',
+  'stopped', 'cancelled', 'queued', 'already queued', 'started', 'accepted', 'recorded', 'revoked', 'trusted', 'allowed',
+  'verified', 'made', 'pushed', 'armed', 'posted', 'registered', 'deleted', 'asked', 'paused', 'running',
+  'requeued', 'deferred', 'bound', 'sealed', 'settled', 'leased', 'permanently_voided', 'repeat', 'unchanged', 'deduped',
+  'undone',
+]);
+// These kinds record a stage, a checkpoint name or a digest where the result word goes: the row itself is the done action.
+const NO_WORD = new Set(['queue.stage', 'queue.checkpoint', 'queue.finish_receipt']);
+// run.answer and chat.answer record the HTTP status.
+const succeeded = (a: { kind?: string; result?: string }): boolean =>
+  /^\d{3}$/.test(a.result ?? '') ? a.result!.startsWith('2') : DONE.has(a.result ?? '') || NO_WORD.has(a.kind ?? '');
+
 export class AutonomiClient {
   private baseUrl: string;
   private token?: string;
@@ -129,7 +143,7 @@ export class AutonomiClient {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeout);
 
-    let response: Response;
+    let response: Response, responseText: string;
     try {
       response = await fetch(url, {
         method,
@@ -137,15 +151,14 @@ export class AutonomiClient {
         body: body != null ? JSON.stringify(body) : undefined,
         signal: controller.signal,
       });
+      clearTimeout(timeoutId); // the timeout is for the answer to begin, as before
+      responseText = await response.text();
     } catch (err) {
-      clearTimeout(timeoutId);
-      const msg = err instanceof Error ? err.message : 'Network error';
-      throw new AutonomiError(msg, 0);
+      const e = err as { message?: string; cause?: { code?: string; message?: string } };
+      throw new AutonomiError(`${method} ${path} got no answer: ${e.cause?.code || e.cause?.message || e.message || 'network error'}`, 0);
     } finally {
       clearTimeout(timeoutId);
     }
-
-    const responseText = await response.text();
 
     if (!response.ok) {
       const statusCode = response.status;
@@ -176,7 +189,18 @@ export class AutonomiClient {
       return undefined as unknown as T;
     }
 
-    return JSON.parse(responseText) as T;
+    try {
+      return JSON.parse(responseText) as T;
+    } catch {
+      throw new AutonomiError(`${method} ${path} did not answer with JSON: is ${this.baseUrl} a Loki Hub?`, response.status, responseText);
+    }
+  }
+
+  /** GET an answer that must carry `field`. Another program's answer is an error, never an empty list or a zero. */
+  private async read<T>(path: string, field: string, kind: 'array' | 'number' | 'string', params?: Record<string, string>): Promise<T> {
+    const answer = await this._request<Record<string, unknown> | undefined>('GET', path, undefined, params), v = answer?.[field];
+    if (kind === 'array' ? !Array.isArray(v) : typeof v !== kind) throw new AutonomiError(`GET ${path} answered without ${field}: is ${this.baseUrl} a Loki Hub?`, 0);
+    return answer as T;
   }
 
   // ------------------------------------------------------------------
@@ -185,8 +209,8 @@ export class AutonomiClient {
 
   /** The Control Plane's health and version, with status running or idle and how many runs are active. */
   async getStatus(): Promise<Record<string, unknown>> {
-    const { runs_running: active } = await this._request<{ runs_running: number }>('GET', '/v1/stats');
-    return { ...(await this._request<Record<string, unknown>>('GET', '/health')), status: active ? 'running' : 'idle', active_sessions: active };
+    const { runs_running: active } = await this.read<{ runs_running: number }>('/v1/stats', 'runs_running', 'number');
+    return { ...(await this.read<Record<string, unknown>>('/health', 'service', 'string')), status: active ? 'running' : 'idle', active_sessions: active };
   }
 
   // ------------------------------------------------------------------
@@ -251,7 +275,7 @@ export class AutonomiClient {
     if (status !== undefined && status !== 'running' && status !== 'completed') throw new AutonomiError('status must be running or completed', 0);
     const out: Run[] = [];
     for (let cursor: string | null = '0'; cursor !== null && out.length < 50;) {
-      const page: { runs: CpRun[]; next_cursor: string | null } = await this._request('GET', '/v1/runs', undefined, { limit: status === undefined ? '50' : '200', cursor });
+      const page: { runs: CpRun[]; next_cursor: string | null } = await this.read('/v1/runs', 'runs', 'array', { limit: status === undefined ? '50' : '200', cursor });
       out.push(...page.runs.filter((r) => status === undefined || r.status === status).map(named));
       cursor = page.next_cursor;
     }
@@ -283,11 +307,11 @@ export class AutonomiClient {
 
   /** runId: "source:run" (as listRuns returns it) or a bare run id. */
   async getRun(runId: number | string): Promise<Run> {
-    return named(await this._request<CpRun>('GET', `/v1/runs/${encodeURIComponent(String(runId))}`));
+    return named(await this.read<CpRun>(`/v1/runs/${encodeURIComponent(String(runId))}`, 'run_id', 'string'));
   }
 
   async cancelRun(_runId: number): Promise<Run> {
-    return unavailable('cancelRun', 'run `loki stop` in the run\'s repository (or POST /v1/control/stop on a loopback Control Plane)');
+    return unavailable('cancelRun', 'POST /v1/control/stop with {"run_id":"<run ID>"} on a loopback Control Plane, or run `loki stop` in the repository');
   }
 
   async replayRun(_runId: number): Promise<Run> {
@@ -300,7 +324,7 @@ export class AutonomiClient {
     const key = String(runId).includes(':') ? String(runId) : String((await this.getRun(runId)).id), i = key.indexOf(':'), out: RunEvent[] = [];
     const path = `/v1/runs/${encodeURIComponent(key.slice(0, i))}/${encodeURIComponent(key.slice(i + 1))}/events`;
     for (let after: number | null = -1; after !== null;) {
-      const page: { events: CpEvent[]; next_after: number | null; has_more: boolean } = await this._request('GET', path, undefined, { limit: '500', ...(after >= 0 ? { after: String(after) } : {}) });
+      const page: { events: CpEvent[]; next_after: number | null; has_more: boolean } = await this.read(path, 'events', 'array', { limit: '500', ...(after >= 0 ? { after: String(after) } : {}) });
       out.push(...page.events.map((e) => ({ id: e.seq, run_id: key, event_type: e.type, ...(e.stage ? { phase: e.stage } : {}), details: e.data, timestamp: e.ts })));
       after = page.has_more ? page.next_after : null;
     }
@@ -340,15 +364,15 @@ export class AutonomiClient {
     const limit = params?.limit ?? 100, out: AuditEntry[] = [];
     let cursor: string | null = '0';
     for (let i = 0; i < 100 && cursor !== null && out.length < limit; i++) {
-      const page: { actions?: CpAction[]; next_cursor?: string | null } = await this._request('GET', '/v1/audit', undefined, { limit: '200', cursor });
-      for (const a of page?.actions ?? []) {
+      const page: { actions: CpAction[]; next_cursor?: string | null } = await this.read('/v1/audit', 'actions', 'array', { limit: '200', cursor });
+      for (const a of page.actions) {
         const ts = a.ts ?? '';
         if (params?.action !== undefined && a.kind !== params.action) continue;
         if (params?.start_date !== undefined && ts < params.start_date) continue;
         if (params?.end_date !== undefined && ts >= `${params.end_date}\uffff`) continue;
-        out.push({ timestamp: ts, action: a.kind ?? '', resource_type: '', resource_id: a.target ?? '', ...(a.actor ? { user_id: a.actor } : {}), success: a.result === 'ok' });
+        out.push({ timestamp: ts, action: a.kind ?? '', resource_type: '', resource_id: a.target ?? '', ...(a.actor ? { user_id: a.actor } : {}), success: succeeded(a) });
       }
-      cursor = page?.next_cursor ?? null;
+      cursor = page.next_cursor ?? null;
     }
     return out.slice(0, limit);
   }

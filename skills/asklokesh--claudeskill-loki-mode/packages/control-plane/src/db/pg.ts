@@ -9,7 +9,7 @@
 // is there) sees every earlier commit and is never interleaved with another server's. A single statement needs no lock.
 import type { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from "node:worker_threads";
@@ -28,6 +28,9 @@ export function pgLabel(url: string): string {
 }
 
 // ---- SQLite's SQL as Postgres's ----
+/** The last column of an `order by` that falls back on the order rows were written: SQLite numbers every row, Postgres numbers only queue_items (ddlToPg),
+ *  so there the table's own id decides among rows of one moment. */
+export const rowTie = (client: unknown): "rowid" | "id" => (client instanceof PgDatabase ? "id" : "rowid");
 /** Runs f over the parts of a statement outside string literals, quoted names and comments. */
 function outsideQuotes(sql: string, f: (code: string) => string): string {
   return sql.split(/('(?:[^']|'')*'|"[^"]*"|`[^`]*`|--[^\n]*)/).map((part, i) => (i % 2 ? (part.startsWith("`") ? `"${part.slice(1, -1)}"` : part) : f(part))).join("");
@@ -48,7 +51,8 @@ export function toPg(sql: string): string {
   let ignore = false, n = 0;
   let out = sql.replace(/\bcase when json_valid\(([^()\s]+)\) then \1 end\b/gi, "$1") // SQLite's guard against a damaged cell: loki_json is that guard here
     .replace(/\bcast\(round\(([^()]+)\)\s+as\s+integer\)/gi, "cast(round(($1)::numeric) as bigint)") // half away from zero, as SQLite rounds
-    .replace(/json_extract\(\s*([^,()]+?)\s*,\s*'\$\.([a-z_]+(?:\.[a-z_]+)*)'\s*\)/gi, (_, col: string, path: string) => (path.includes(".") ? `(loki_json(${col})#>>'{${path.split(".").join(",")}}')` : `(loki_json(${col})->>'${path}')`))
+    .replace(/json_extract\(\s*([^,()]+?)\s*,\s*'\$\.([a-z_][a-z_0-9]*(?:\.[a-z_][a-z_0-9]*)*)'\s*\)/gi, (_, col: string, path: string) => (path.includes(".") ? `(loki_json(${col})#>>'{${path.split(".").join(",")}}')` : `(loki_json(${col})->>'${path}')`))
+    .replace(/json_extract\(\s*([^,()]+?)\s*,\s*'\$\[(\d+)\]'\s*\)/gi, "(loki_json($1)->>$2)") // one item of a stored array
     .replace(/\bjson_set\(\s*([^,()]+?)((?:\s*,\s*'\$\.[a-z_]+'\s*,\s*\?)+)\s*\)/gi, (_, col: string, pairs: string) => {
       // SQLite applies these text updates in order, including multiple paths in one call.
       let value = `loki_json(${col})::jsonb`;
@@ -81,7 +85,7 @@ export function toPg(sql: string): string {
   return out;
 }
 /** One migration statement: types, automatic ids and the row order the queue reads, and no foreign keys (SQLite never enforced them here). */
-export function ddlToPg(sql: string): string {
+function ddlToPg(sql: string): string {
   // a full-text table keeps an index of another table's rows, fed by triggers: here it is a view over that table, always current, and the triggers have no part
   const fts = /^\s*create\s+virtual\s+table\s+`([a-z_]+)`\s+using\s+fts5\(([^']*)content='([a-z_]+)',\s*content_rowid='([a-z_]+)'/i.exec(sql);
   if (fts) {
@@ -131,7 +135,7 @@ const workerFile = (): string => {
 };
 
 type Row = Record<string, unknown>;
-export class PgStatement {
+class PgStatement {
   constructor(private readonly db: PgDatabase, private readonly sql: string) {}
   private row(a: { names: string[] }, r: unknown[]): Row {
     return Object.fromEntries(a.names.map((k, i) => [k, r[i]]));
@@ -151,6 +155,10 @@ export class PgDatabase {
   private depth = 0;
   private closed = false;
   private asked = 0;
+  /** The newest audit row this Hub has seen in the database; null until its tables are there. Every writer only adds newer ones. */
+  private mark: number | null = null;
+  /** The Hub's own stops that were open at this Hub's last commit: with one of these still open, going back again is a new loss. */
+  private heard = new Set<string>();
 
   /** Connects, or throws one sentence that names the host and database and never the password. */
   constructor(url: string, o: { readonly?: boolean } = {}) {
@@ -220,8 +228,26 @@ export class PgDatabase {
       catch (e) { this.disconnect(); throw e; }
       this.depth++;
       try {
-        if (!inner) this.raw(`select pg_advisory_xact_lock(${WRITER_LOCK})`, []);
+        let seen: number | null = null, open: string[] = [];
+        if (!inner) {
+          if (this.mark === null) this.raw(`select pg_advisory_xact_lock(${WRITER_LOCK})`, []);
+          else {
+            seen = Number(this.raw(`select pg_advisory_xact_lock(${WRITER_LOCK}), coalesce(max(id), 0) from actions`, []).rows[0]?.[1] ?? 0);
+            if (seen < this.mark) this.stopBehind();
+          }
+        }
         const out = f(...a);
+        // read again before the commit, so the mark covers the rows this transaction writes: losing exactly those is seen too
+        if (!inner && this.mark !== null) {
+          try {
+            const now = this.raw("select coalesce(max(id), 0), (select string_agg(id, ',') from stops where lifted_at is null and stopped_by = 'service:hub') from actions", []).rows[0];
+            seen = Number(now?.[0] ?? 0); open = String(now?.[1] ?? "").split(",");
+          }
+          catch (e) { // a statement failed earlier and was caught: the commit below undoes it all, a stop for going back included, so the mark stays
+            if ((e as { code?: string }).code !== "25P02") throw e;
+            seen = null;
+          }
+        }
         if (inner) this.raw(`release savepoint ${point}`, []);
         else {
           try { this.raw("commit", []); }
@@ -229,6 +255,7 @@ export class PgDatabase {
             this.disconnect();
             throw Object.assign(new Error("Commit outcome unknown. Reconcile before retrying.", { cause }), { code: "commit_unknown" });
           }
+          if (seen !== null) { this.mark = seen; this.heard = new Set(open); } // only what a committed transaction saw or wrote
         }
         return out;
       } catch (e) {
@@ -240,6 +267,26 @@ export class PgDatabase {
       } finally { this.depth--; }
     };
     return Object.assign(run, { deferred: run, immediate: run, exclusive: run });
+  }
+  /** The database holds less than this Hub has already read from it: a failover to a copy that was behind, or an older copy loaded under it. Leases,
+   *  results and holds recorded since may be gone, so everything stops, as after a restore, until a person looks and lifts the stop. Written inside the
+   *  caller's transaction, under the writer's lock. A Hub that restarted after the failover has no earlier reading and cannot tell. */
+  private stopBehind(): void {
+    const why = "The database this Hub uses went back to an earlier state, as after a failover to a copy that was behind. Recorded work may be missing. Check what is queued and what ran, then lift this stop.";
+    const at = new Date().toISOString();
+    const row = this.send("select detail from actions where kind = 'hub.queue_settings' and target = '*' order by id desc limit 1", []).rows[0];
+    type Held = { halted?: unknown; reason?: unknown; max_open?: unknown } | null;
+    let held: Held = null;
+    try { held = JSON.parse(String(row?.[0])) as Held; } catch { /* an unreadable setting already reads as halted */ }
+    const ours = !row || held?.halted === false; // lifting this stop never lifts a halt a person set, or one that only reads as set
+    // one stop: another Hub on this database may have written it already, and it stands while the halt does
+    const open = this.send("select id from stops where lifted_at is null and kind = 'all' and stopped_by = 'service:hub' and reason = ?", [why]).rows.map((r) => String(r[0]));
+    if (!ours && open.some((id) => !this.heard.has(id))) return;
+    const mine = ours || (held?.halted === true && held.reason === why); // a halt these stops set goes with the last of them
+    this.send("insert into stops (id, kind, target, org_id, reason, stopped_by, stopped_at, reached, lifted_at, lifted_by) values (?, 'all', '*', null, ?, 'service:hub', ?, ?, null, null)",
+      [`stp_${randomBytes(8).toString("hex")}`, why, at, JSON.stringify({ gates: 0, boxes: 0, items: 0, not_reached: [], still_alive: [], halt_set: mine })]);
+    if (ours) this.send("insert into actions (ts, actor, kind, target, result, detail, org_id) values (?, 'service:hub', 'hub.queue_settings', '*', 'ok', ?, null)",
+      [at, JSON.stringify({ halted: true, reason: why, max_open: held?.max_open ?? null })]);
   }
   /** Applies the migrations this database has not had, each in the order of the journal. Two servers starting at once take turns. */
   migrate(entries: { tag: string; when: number; sql: string }[], once: readonly string[] = PG_LOCAL_REPOS): void {
@@ -254,6 +301,7 @@ export class PgDatabase {
       }
       if (last === 0) for (const s of once) this.raw(s, []);
     })();
+    if (once === PG_LOCAL_REPOS) this.mark = 0; // the Hub's own tables are there from here on
   }
   /** Probe the actual session, including a table read. A demoted primary may still answer select 1.
    * Drop a stalled or read-only session so the next request resolves the writer endpoint again. */
@@ -285,6 +333,10 @@ export class PgDatabase {
 export function copyStore(from: Database, to: Database): Record<string, number> {
   const count = (h: Database, t: string): number => Number((h.query(`select count(*) n from ${t}`).get() as { n: number }).n);
   if (count(to, "runs") > 0 || count(to, "events") > 0) throw new Error("the target already holds runs; copy into an empty database");
+  // Opening a store writes none of these rows; a team that set the target up does, and the copy deletes what is there.
+  const setUp = ["api_tokens", "queue_items", "spend_caps", "team_pools", "sso_providers", "identities"].find((t) => count(to, t) > 0) ??
+    (count(to, "orgs where owner = 0") > 0 ? "orgs" : undefined);
+  if (setUp) throw new Error(`the target is already set up (it holds rows in ${setUp}); copy into an empty database`);
   const all = from.query("select name, sql from sqlite_master where type = 'table' and name not like 'sqlite%' and name != '__drizzle_migrations' order by name").all() as { name: string; sql: string }[];
   const search = all.filter((t) => /^create virtual/i.test(t.sql)).map((t) => t.name); // a full-text table, and the tables it keeps for itself, follow from the rows they index
   const tables = all.map((t) => t.name).filter((t) => !search.some((v) => t === v || t.startsWith(`${v}_`)));

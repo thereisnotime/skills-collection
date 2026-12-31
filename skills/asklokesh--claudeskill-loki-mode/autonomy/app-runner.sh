@@ -403,7 +403,7 @@ _app_runner_reconcile_port() {
     local max_iter=$(( max_secs * 2 ))
     [ "$max_iter" -gt 0 ] || max_iter=1
 
-    local real_port="" iter=0
+    local real_port="" iter=0 ask_port=true ask_rc
     while [ "$iter" -lt "$max_iter" ]; do
         if [ -f "$log_file" ]; then
             real_port=$(_parse_listen_port "$log_file")
@@ -414,6 +414,19 @@ _app_runner_reconcile_port() {
             break
         fi
         sleep 0.5
+        # An app that logs no listen line can still come up a moment late: ask
+        # its port again. A request that hangs (curl exit 28) is not repeated.
+        if [ "$ask_port" = true ] && command -v curl >/dev/null 2>&1; then
+            ask_rc=0
+            curl -sf -o /dev/null -m 2 "http://localhost:${_APP_RUNNER_PORT}/" 2>/dev/null || ask_rc=$?
+            if [ "$ask_rc" -eq 0 ]; then
+                # A listen line written during that sleep is still read first.
+                real_port=$(_parse_listen_port "$log_file")
+                [ -n "$real_port" ] && break
+                return 0
+            fi
+            [ "$ask_rc" -ne 28 ] || ask_port=false
+        fi
         iter=$(( iter + 1 ))
     done
 
@@ -809,7 +822,7 @@ app_runner_init() {
             _APP_RUNNER_URL="http://localhost:${_APP_RUNNER_PORT}"
             return 0
         else
-            log_warn "App Runner: docker-compose.yml found but Docker is not running"
+            log_warn "App Runner: docker-compose.yml found but Docker is $(command -v docker >/dev/null 2>&1 && echo "not running" || echo "not installed")"
         fi
     fi
 
@@ -833,7 +846,7 @@ app_runner_init() {
             _APP_RUNNER_URL="http://localhost:${_APP_RUNNER_PORT}"
             return 0
         else
-            log_warn "App Runner: Dockerfile found but Docker is not running"
+            log_warn "App Runner: Dockerfile found but Docker is $(command -v docker >/dev/null 2>&1 && echo "not running" || echo "not installed")"
         fi
     fi
 
@@ -1285,7 +1298,9 @@ app_runner_start() {
         # Note: $_APP_RUNNER_METHOD has passed _validate_app_command (whitelist).
         # The `--` after `bash -lc` prevents flag injection if the assembled
         # script string ever begins with a `-`.
-        (cd "$dir" && setsid bash -lc -- "$_port_env_prefix"'echo $$ > "'"$_pgid_file"'"; '"$_exec_prefix$_APP_RUNNER_METHOD" >> "$_APP_RUNNER_DIR/app.log" 2>&1) &
+        # exec: a subshell that stayed for the app's whole life would keep the caller's output open (bash saves it on a
+        # descriptor of its own while app_runner_start is redirected), so whoever reads that output waits out its limit.
+        (cd "$dir" && exec setsid bash -lc -- "$_port_env_prefix"'echo $$ > "'"$_pgid_file"'"; '"$_exec_prefix$_APP_RUNNER_METHOD" >> "$_APP_RUNNER_DIR/app.log" 2>&1) &
         local _subshell_pid=$!
         # Wait briefly for the pgid file to appear, then read the real PGID
         local _pgid_wait=0
@@ -1303,7 +1318,7 @@ app_runner_start() {
         _APP_RUNNER_HAS_SETSID=false
         # Note: $_APP_RUNNER_METHOD has passed _validate_app_command (whitelist).
         # The `--` after `bash -lc` prevents flag injection.
-        (cd "$dir" && bash -lc -- "${_port_env_prefix}${_exec_prefix}$_APP_RUNNER_METHOD" >> "$_APP_RUNNER_DIR/app.log" 2>&1) &
+        (cd "$dir" && exec bash -lc -- "${_port_env_prefix}${_exec_prefix}$_APP_RUNNER_METHOD" >> "$_APP_RUNNER_DIR/app.log" 2>&1) &
         _APP_RUNNER_PID=$!
     fi
     # Register with central PID registry if available

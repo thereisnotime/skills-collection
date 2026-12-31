@@ -45,6 +45,13 @@ export function buildTime(ctx: RunContext, fromOutputs: Partial<Record<StageName
   stages["setup"] = (ctx.startedAtMs - firstMs) / 1000;
   stages["orchestration"] = (lastEnd - ctx.startedAtMs - busy) / 1000;
   stages["seal"] = (nowMs - lastEnd) / 1000;
+  // A resumed run restores earlier stages with their durations but no interval: that time is theirs, not setup.
+  for (const [k, v] of Object.entries(fromOutputs)) {
+    if ((own[k] ?? 0) > 0 || !(v > 0)) continue;
+    const d = Math.min(v, Math.max(0, stages["setup"]));
+    if (d === 0) continue;
+    stages["setup"] -= d; stages[k] = (stages[k] ?? 0) + d; own[k] = d;
+  }
   for (const k of Object.keys(stages)) stages[k] = r3(stages[k]!);
   for (const k of Object.keys(own)) own[k] = r3(own[k]!);
   return { wall_s: wallOf(stages), total_s: r3((nowMs - firstMs) / 1000), stages, stage_s: own };
@@ -52,9 +59,10 @@ export function buildTime(ctx: RunContext, fromOutputs: Partial<Record<StageName
 
 /** The receipt's total seconds, or null (NOT RECORDED) when it is absent or its buckets do not add up to it within 1%. */
 export function reconciledTotalS(t: ReceiptTime | undefined): number | null {
-  if (!t || typeof t.total_s !== "number" || !(t.total_s > 0) || !t.stages) return null;
+  const total = t?.total_s;
+  if (typeof total !== "number" || !Number.isFinite(total) || !(total > 0) || !t?.stages) return null;
   const vals = Object.values(t.stages);
   if (vals.some((v) => typeof v !== "number" || !Number.isFinite(v) || v < 0)) return null; // a negative or non-numeric bucket is a clock fault, not a partition
   const sum = vals.reduce((a, b) => a + b, 0);
-  return Math.abs(sum - t.total_s) <= RECONCILE_TOLERANCE * t.total_s ? t.total_s : null;
+  return Math.abs(sum - total) <= RECONCILE_TOLERANCE * total ? total : null;
 }

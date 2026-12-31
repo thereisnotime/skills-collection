@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Driver for the scorecard (loki-ts/src/metrics/scorecard.ts, #1015 and #772), run by tests/min/outcome-metrics.sh. Hermetic: a throwaway HOME, one
 // throwaway repository with a made-up history and record, no gh call. Prints "PASS <leg>" or "FAIL <leg>: <why>".
 // Usage: HOME=<tmp>/home bun scorecard.ts <repo root> <tmp dir>
@@ -44,7 +45,10 @@ await leg("SC2 'not shown worse' is said only when the bound is at or below the 
 });
 
 // ---------- one repository with history ----------
-const NOW = new Date("2026-12-21T00:00:00Z");
+// Today, not a fixed day: the CLI legs here and OUT3 in outcome-metrics.sh read the real clock, so what is young must stay young.
+const DAY = 86_400_000;
+const NOW = new Date(Math.floor(Date.now() / DAY) * DAY);
+const ago = (days: number, h = 0): string => new Date(NOW.getTime() - days * DAY + h * 3_600_000).toISOString().replace(".000Z", "Z");
 const dir = join(T, "score");
 mkdirSync(dir, { recursive: true });
 let day = 1;
@@ -65,7 +69,7 @@ git("2026-10-01T00:00:00Z", "remote", "add", "origin", "https://github.com/acme/
 commit("README.md", "start", "2026-10-01T00:00:00Z");
 const record = rr.repoRecord(dir).dir as string;
 
-interface Seed { id: string; path: string; label: string; state?: string; edit?: string; reverted?: boolean; usd?: number | null; asks?: number[]; merged?: string; after?: boolean; unread?: boolean; failedAfter?: boolean }
+interface Seed { id: string; path: string; label: string; state?: string; edit?: string; reverted?: boolean; usd?: number | null; asks?: number[]; merged?: string; after?: boolean; unread?: boolean; failedAfter?: boolean; issue?: number }
 let pr = 0;
 /** One change Loki made: its commit, its run, its copied log and receipt, and what became of its pull request. */
 const seed = (s: Seed): string => {
@@ -86,7 +90,7 @@ const seed = (s: Seed): string => {
   }
   add("run.completed", new Date(t + 60_000).toISOString(), { verdict: s.label, ...(s.usd === null ? {} : { cost_usd: s.usd ?? 1 }) });
   writeFileSync(join(copy, "events.jsonl"), `${ev.join("\n")}\n`);
-  rr.appendRun(record, { ev: "start", run_id: s.id, host_id: "h", source_id: "0123456789abcdef", path: dir, kind: "user", issue: null, branch: "b", started_at: "2026-11-01T10:00:00Z" });
+  rr.appendRun(record, { ev: "start", run_id: s.id, host_id: "h", source_id: "0123456789abcdef", path: dir, kind: "user", issue: s.issue ?? null, branch: "b", started_at: "2026-11-01T10:00:00Z" });
   rr.appendRun(record, { ev: "end", run_id: s.id, host_id: "h", ended_at: "2026-11-01T11:00:00Z", verdict: s.label, pr_url: url, pushed: true, worktree: "none", kept_reason: null, copy: `runs/${s.id}` });
   if (s.unread) return sha;
   const state = s.state ?? "merged";
@@ -106,7 +110,7 @@ seed({ id: "r03", path: "src/c.js", label: "VERIFIED", usd: 2, after: true, fail
 seed({ id: "r04", path: "src/d.js", label: "PARTIAL", usd: 2, asks: [30, 50] }); // sealed before 12.1.0: counted with r05
 seed({ id: "r05", path: "src/e.js", label: "NOT_PROVEN", usd: 2, edit: "edited" });
 seed({ id: "r06", path: "docs/f.md", label: "VERIFIED", usd: 1 });
-seed({ id: "r07", path: "docs/g.md", label: "VERIFIED", usd: 1, merged: "2026-12-15T00:00:00Z" });
+seed({ id: "r07", path: "docs/g.md", label: "VERIFIED", usd: 1, merged: ago(6) });
 seed({ id: "r08", path: "docs/h.md", label: "VERIFIED", usd: null, state: "closed" });
 seed({ id: "r09", path: "src/i.js", label: "VERIFIED", state: "open" });
 seed({ id: "r10", path: "src/j.js", label: "VERIFIED", unread: true });
@@ -114,9 +118,9 @@ commit("src/squashed.js", "Loki's change, squashed by the host (#10)");
 const human = commit("src/person.js", "a person's change (#90)");
 commit("docs/person.md", "a person's document");
 commit("src/person.js", `Revert "a person's change (#90)"\n\nThis reverts commit ${human}.`);
-commit("src/young.js", "too young to judge", "2026-12-18T00:00:00Z");
-const young = commit("src/young2.js", "young and taken back", "2026-12-18T01:00:00Z");
-commit("src/young2.js", `Revert "young and taken back"\n\nThis reverts commit ${young}.`, "2026-12-18T02:00:00Z");
+commit("src/young.js", "too young to judge", ago(3));
+const young = commit("src/young2.js", "young and taken back", ago(3, 1));
+commit("src/young2.js", `Revert "young and taken back"\n\nThis reverts commit ${young}.`, ago(3, 2));
 const card = await sc.scorecard(dir, process.env, NOW);
 const line = (c: string) => card.lines.find((l: { category: string }) => l.category === c);
 
@@ -131,6 +135,10 @@ await leg("SC4 a wrong hold is a held change people merged as delivered and that
 });
 await leg("SC5 cost per change merged as delivered that stayed is the settled money over those, and is not measured when a settled change has no cost", () => {
   eq([line("code").cost_per_kept_usd, line("docs").cost_per_kept_usd, line("docs").unpriced], [5, null, 1], "cost");
+});
+await leg("SC5b work that delivered nothing is in the cost per kept change of all changes, and unmeasured work leaves it unsaid", () => {
+  const rows = card.rows.filter((r: { category: string }) => r.category === "code"), at = (lost: number | null) => sc.cardLine("all", rows, [], [], lost).cost_per_kept_usd;
+  eq([at(4) - at(0), at(null), sc.cardLine("code", rows, [], [], 4).cost_per_kept_usd], [2, null, at(0)], "lost");
 });
 // planted fault: PICKS.kept counts an edited change (kept drops `edited === false`): SC-K1 goes red
 await leg("SC-K1 kept and settled on the made-up history: the edited one and the taken back ones are settled and not kept, the young one is neither", () => {
@@ -161,7 +169,7 @@ await leg("SC-P1 with no Loki row the card shows people's record of 180 days, ma
     g(when, "add", "a.js");
     g(when, "commit", "-qm", msg);
   }
-  const cold = await sc.scorecard(at2, process.env, NOW);
+  const cold = await sc.scorecard(at2, process.env, new Date("2026-12-21T00:00:00Z")); // its own clock: the history above and the expected day are fixed
   eq([cold.closed, cold.lines, cold.people_record.merged, cold.people_record.reverted, cold.people_record.since.slice(0, 10)], [0, [], 2, 0, "2026-06-24"], "cold card");
   const text = sc.renderScorecard(cold);
   yes(text.includes("people's own record, not Loki's") && text.includes("Nothing of Loki's has settled here yet."), text);
@@ -254,6 +262,41 @@ await leg("SC13 compare each team's deliveries only with its own frozen baseline
   eq(mixed.delta.recovery_minutes, null, "partial recovery evidence");
   scope.team = "B";
   yes(Object.isFrozen(a.cohort) && a.cohort.team === "A", "scope fixed at replay");
+});
+
+await leg("SC14 two pull requests of one issue count each run once, in its own row", async () => {
+  seed({ id: "r11", path: "src/k.js", label: "VERIFIED", usd: 3, asks: [10], state: "closed", issue: 7 });
+  seed({ id: "r12", path: "src/l.js", label: "VERIFIED", usd: 5, issue: 7 });
+  const rows = (await sc.cardRows(dir, process.env, NOW))!.rows;
+  eq(["r11", "r12"].map((id) => { const r = rows.find((x: { run_id: string }) => x.run_id === id)!; return [r.usd, r.asks]; }), [[3, 1], [5, 0]], "usd and asks per row");
+});
+
+await leg("SC15 each check is told by what became of the changes it passed: fail then pass counts one pull request, a renamed check is two rows, under the minimum nothing is claimed", () => {
+  const url = (n: number): string => `https://github.com/acme/score/pull/${n}`;
+  const row = (n: number, more: object = {}, outcome: object = {}) => ({ run_id: `c${n}`, pr_url: url(n), category: "fix", stayed: true, outcome: { state: "merged", merged_at: "2026-11-01T00:00:00Z", read_at: "2026-12-20T00:00:00Z", reverted: false, edit: { kind: "as-delivered", commits: 0, base_merges: 0 }, review: { others: 1 }, later_fix: false, verdict: "VERIFIED", checks: null, ...outcome }, ...more });
+  const run = (id: string, n: number, name: string, result: string, seconds: number | null = 2) => ({ run_id: id, pr: `github.com/acme/score#${n}`, at: id, name, result, seconds });
+  const ten = Array.from({ length: 10 }, (_, i) => i + 1), rows = ten.map((n) => row(n));
+  const quiet = ten.map((n) => run(`c${n}`, n, "lint", "pass"));
+  const one = (runs: object[], r: object[] = rows) => sc.checkValues(r, runs)[0];
+  eq([one(quiet).say, one(quiet).stood], ["Passed on all 10 merged changes it was counted on; 20 seconds measured over 10 runs. No failure in the final receipt of any pull request run; failures repaired inside a run are not counted.", 10], "no failure in a final receipt");
+  const shut = [11, 12, 13, 14, 15], more = one([...quiet, ...shut.map((n) => run(`c${n}`, n, "lint", "pass"))], [...rows, ...shut.map((n) => row(n, {}, { state: "closed" }))]);
+  yes(more.say.startsWith("Passed on all 10 merged changes it was counted on; 30 seconds measured over 15 runs."), more.say);
+  eq(one(ten.map((n) => run(`c${n}`, n, "lint", "pass", null))).say.includes("no time measured"), true, "no time is not 0 seconds");
+  eq(one(quiet.slice(0, 9)).say, "Not enough yet: 9 of 10 changes", "under the minimum");
+  const fixed = one([run("b1", 1, "lint", "fail"), run("b2", 1, "lint", "fail"), ...quiet]);
+  eq([fixed.told_apart, fixed.failed, fixed.runs], [1, 2, 12], "fail then pass on one pull request counts once");
+  eq(one([...quiet, run("c11", 11, "lint", "fail")], [...rows, row(11, {}, { state: "closed" })]).told_apart, 1, "failed and closed without a merge");
+  const back = one(quiet, [row(1, { stayed: false, category: "unknown" }, { reverted: { sha: "f" } }), ...rows.slice(1)]);
+  eq([back.taken_back, back.stood, back.say], [1, 9, "A pass did not hold on 1 of 10 merged changes (kind not read)."], "taken back");
+  eq(one(quiet, [row(1, { stayed: null }), ...rows.slice(1)]).too_early, 1, "too early");
+  eq(sc.checkValues(rows, [run("c1", 1, "old-name", "pass"), run("c2", 2, "new-name", "pass")]).map((v: { name: string }) => v.name), ["new-name", "old-name"], "a renamed check is two rows");
+  eq(sc.checkValues(rows, []), [], "no receipt, no row");
+  const card = { ...sc.cardOf({ repo: "github.com/acme/score", rows: [], people: [], unread: 0, open: 0, merge_without_review: [] }) };
+  yes(!sc.renderScorecard(card).includes("Checks, by"), "no record prints the card as before");
+  const page = sc.scorecardPage([{ ...card, rows: [], checks: { rows: sc.checkValues(rows, ten.map((n) => run(`c${n}`, n, "vitest:test/private-thing.test.ts", "pass"))), receipts_read: 10, receipts_not_read: 0, complete: true } }]);
+  yes(page.includes("- One check: Passed on all 10 merged changes") && !page.includes("private-thing"), page);
+  const said = sc.renderScorecard({ ...card, checks: { rows: [], receipts_read: 0, receipts_not_read: 2, complete: false } });
+  yes(said.includes("2 receipts were not read, so they are not counted.") && said.includes("The run record is not complete, so checks may be missing."), said);
 });
 
 console.log(lines.join("\n"));

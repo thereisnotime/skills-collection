@@ -24,10 +24,14 @@ const RUNTIMES: readonly [RegExp, string, (text: string) => string][] = [
   [/^\.java-version$/, "java", line],
   [/^\.go-version$/, "go", line],
   [/^rust-toolchain(\.toml)?$/, "rust", (t) => first(/channel\s*=\s*["']([^"']+)/)(t) || line(t)],
+];
+// Read after .tool-versions: a manifest states a range that is allowed, not the version pinned.
+const MANIFEST_RUNTIMES: typeof RUNTIMES = [
   [/^package\.json$/, "node", (t) => jsonAt(t, "engines", "node")],
   [/^pyproject\.toml$/, "python", first(/^requires-python\s*=\s*["']([^"']+)/m)],
   [/^go\.mod$/, "go", first(/^go\s+(\d[\w.]*)/m)],
   [/^global\.json$/, "dotnet", (t) => jsonAt(t, "sdk", "version")],
+  [/^sfdx-project\.json$/, "salesforce-api", first(/"sourceApiVersion"\s*:\s*"([\d.]+)"/)],
 ];
 const TOOL_NAME: Record<string, string> = { nodejs: "node", golang: "go" };
 
@@ -46,15 +50,19 @@ export function estateOf(repoDir: string): EstateFact[] {
       return statSync(join(repoDir, rel)).size > 2_000_000 ? "" : readFileSync(join(repoDir, rel), "utf8");
     } catch { return ""; }
   };
-  for (const [re, name, of] of RUNTIMES) {
-    for (const f of files.filter((x) => re.test(basename(x)))) {
-      const v = of(read(f));
-      if (v) add(`runtime:${name}`, v, f);
+  const runtimes = (table: typeof RUNTIMES): void => {
+    for (const [re, name, of] of table) {
+      for (const f of files.filter((x) => re.test(basename(x)))) {
+        const v = of(read(f));
+        if (v) add(`runtime:${name}`, v, f);
+      }
     }
-  }
+  };
+  runtimes(RUNTIMES);
   for (const f of files.filter((x) => basename(x) === ".tool-versions")) {
     for (const m of read(f).matchAll(/^([\w-]+)[ \t]+([^\s#]+)/gm)) add(`runtime:${TOOL_NAME[m[1]!] ?? m[1]!}`, m[2]!, f);
   }
+  runtimes(MANIFEST_RUNTIMES);
   for (const f of files.filter((x) => /^(Dockerfile([.-].*)?|.*\.Dockerfile)$/i.test(basename(x)))) {
     const stages = new Set<string>();
     for (const m of read(f).matchAll(/^FROM[ \t]+(?:--\S+[ \t]+)*(\S+)(?:[ \t]+AS[ \t]+(\S+))?/gim)) {
@@ -67,6 +75,10 @@ export function estateOf(repoDir: string): EstateFact[] {
       add(`image:${tagged ? ref.slice(0, colon) : ref}`, tagged ? ref.slice(colon + 1) : "", f);
     }
   }
-  for (const d of takeInventory(repoDir, "").dependencies) add(`library:${d.ecosystem}:${d.name}`, d.version, d.declared_in);
+  const inventory = takeInventory(repoDir, "");
+  for (const d of inventory.dependencies) add(`library:${d.ecosystem}:${d.name}`, d.version, d.declared_in);
+  // What the inventory could not read, carried to the Hub so it is said there. Vendored files and links between files say nothing about a version.
+  const unread = inventory.not_read.filter((x) => !/^(\d+ vendored|links between |Java classes )/.test(x));
+  if (unread.length) add("repo:not-read", String(unread.length), unread.join("; "));
   return [...out.values()].sort((a, b) => a.key.localeCompare(b.key));
 }

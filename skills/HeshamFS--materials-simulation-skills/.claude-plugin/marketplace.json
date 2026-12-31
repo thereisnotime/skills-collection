@@ -42,6 +42,7 @@
       "strict": false,
       "skills": [
         "./skills/hpc-deployment/hpc-runtime-doctor",
+        "./skills/hpc-deployment/pbs-job-script-generator",
         "./skills/hpc-deployment/slurm-job-script-generator"
       ]
     },
@@ -95,7 +96,8 @@
       "source": "./",
       "strict": false,
       "skills": [
-        "./skills/verification-validation/benchmark-and-mms-planner"
+        "./skills/verification-validation/benchmark-and-mms-planner",
+        "./skills/verification-validation/uncertainty-quantification"
       ]
     },
     {
@@ -147,6 +149,7 @@
         "./skills/ontology/ontology-mapper",
         "./skills/ontology/ontology-validator",
         "./skills/simulation-workflow/parameter-optimization",
+        "./skills/hpc-deployment/pbs-job-script-generator",
         "./skills/simulation-workflow/performance-profiling",
         "./skills/simulation-workflow/post-processing",
         "./skills/robustness/simulation-failure-triage",
@@ -154,6 +157,7 @@
         "./skills/simulation-workflow/simulation-validator",
         "./skills/hpc-deployment/slurm-job-script-generator",
         "./skills/core-numerical/time-stepping",
+        "./skills/verification-validation/uncertainty-quantification",
         "./skills/simulation-workflow/workflow-engine-mapper"
       ]
     }

@@ -26,7 +26,8 @@ import type { SourceRow } from "./store.ts";
 
 export type { Listed };
 export type ManyState = "to_add" | "added" | "already" | "skipped" | "failed" | "waiting";
-export interface ManyRow extends Listed { state: ManyState; why: string | null }
+/** again: a person named this disconnected row to be added after all. */
+export interface ManyRow extends Listed { state: ManyState; why: string | null; again?: boolean }
 export interface ManyRecord {
   schema: 1;
   id: string; // km-<12 hex>
@@ -42,6 +43,8 @@ export interface ManyRecord {
   /** The host's own sentence about what it lists, shown beside the table. */
   said: string | null;
   done_at: string | null;
+  /** Opaque generation set before a reviewed Hub add can touch a row. */
+  add_attempt?: string;
 }
 export interface ManyDeps {
   env?: NodeJS.ProcessEnv;
@@ -118,7 +121,8 @@ export function placeKind(place: string): "folder" | "owner" | "file" | "one" | 
 }
 /** The sentence for a place placeKind called none. */
 export function refuseSentence(place: string): string {
-  try { if (statSync(resolve(place)).isDirectory()) return NO_CHECKOUTS; } catch { /* not a folder */ }
+  const p = place.trim();
+  try { if (p && statSync(resolve(p)).isDirectory()) return NO_CHECKOUTS; } catch { /* not a folder */ }
   return UNKNOWN_PLACE;
 }
 
@@ -156,10 +160,6 @@ const canonicalPlace = (place: string): string => {
   const p = place.trim();
   return PREFIXED.test(p) || isAddress(p) ? p : resolve(p);
 };
-export function forget(k: Knowledge, id: string): void {
-  if (/^km-[0-9a-f]{12}$/.test(id)) rmSync(recordFile(k, id), { force: true });
-}
-
 /** One process adds a record at a time. A lock whose process is gone (a kill) is taken over. */
 function lock(k: Knowledge, id: string): () => void {
   mkdirSync(manyDir(k), { recursive: true, mode: 0o700 });
@@ -172,7 +172,7 @@ function lock(k: Knowledge, id: string): () => void {
       let held: { pid?: unknown; host?: unknown } = {};
       try { held = JSON.parse(readFileSync(file, "utf8")) as typeof held; } catch { /* unreadable: taken over */ }
       let alive = false;
-      if (typeof held.pid === "number" && held.host === hostname() && held.pid !== process.pid) { try { process.kill(held.pid, 0); alive = true; } catch { alive = false; } }
+      if (typeof held.pid === "number" && held.host === hostname()) { try { process.kill(held.pid, 0); alive = true; } catch { alive = false; } }
       if (alive) throw new ManyBusy(`Another process (${String(held.pid)}) is adding this list right now. Wait for it, then run the same command.`);
       try { unlinkSync(file); } catch { /* a racing process took it */ }
     }
@@ -197,15 +197,22 @@ const free = (k: Knowledge, deps: ManyDeps): number => (deps.freeKb ?? ((): numb
 const SKIPS: [keyof Pick<Listed, "archived" | "fork" | "empty">, string][] = [["archived", "archived"], ["fork", "a fork"], ["empty", "empty"]];
 const named = (anyway: readonly string[], name: string): boolean => anyway.some((a) => a.trim().toLowerCase() === name.toLowerCase() || name.toLowerCase().endsWith(`/${a.trim().toLowerCase()}`));
 
+const DISCONNECTED = "you disconnected it; add it by its own folder or address to bring it back";
+const wasDisconnected = (k: Knowledge, l: Listed): boolean => (l.folder !== null ? k.disconnected(l.folder) : l.address !== null && k.disconnectedAddress(l.address));
+
+/** The connected source of a row, if it has one. */
+const heldAs = (k: Knowledge, l: Listed): SourceRow | undefined => k.store.sources().find((s: SourceRow) => s.kind === "code" && (l.folder !== null ? s.location === l.folder : l.address !== null && s.name.toLowerCase() === keptName(l.address).toLowerCase()));
+
 /** Decides a row's state: already connected, skipped with its reason, or to add. */
 function placed(k: Knowledge, l: Listed, anyway: readonly string[]): ManyRow {
-  const sources = k.store.sources().filter((s: SourceRow) => s.kind === "code");
   const clean = { ...l, name: cleanQuoted(l.name, 200) };
-  const there = l.folder !== null ? sources.some((s) => s.location === l.folder) : l.address !== null && sources.some((s) => s.name.toLowerCase() === keptName(l.address!).toLowerCase());
-  if (there) return { ...clean, state: "already", why: null };
+  // connected and never read is not there yet: it is tried again
+  if (heldAs(k, l)?.commit_sha) return { ...clean, state: "already", why: null };
+  const gone = wasDisconnected(k, l);
+  if (gone && !named(anyway, l.name)) return { ...clean, state: "skipped", why: DISCONNECTED };
   const skip = SKIPS.find(([f]) => l[f]);
   if (skip && !named(anyway, l.name)) return { ...clean, state: "skipped", why: skip[1] };
-  return { ...clean, state: "to_add", why: null };
+  return { ...clean, state: "to_add", why: null, ...(gone ? { again: true } : {}) };
 }
 const bad = (l: Listed): string | null => {
   if (l.folder === null && l.address === null) return "the host gave no address to clone from";
@@ -310,7 +317,10 @@ export async function listPlace(k: Knowledge, place: string, o: { addAnyway?: st
 export function addAnyway(k: Knowledge, rec: ManyRecord, names: readonly string[]): ManyRecord {
   let changed = false;
   for (const r of rec.rows) {
-    if (r.state === "skipped" && SKIPS.some(([, why]) => why === r.why) && named(names, r.name) && bad(r) === null) { r.state = "to_add"; r.why = null; changed = true; }
+    if (r.state === "skipped" && (r.why === DISCONNECTED || SKIPS.some(([, why]) => why === r.why)) && named(names, r.name) && bad(r) === null) {
+      if (wasDisconnected(k, r)) r.again = true;
+      r.state = "to_add"; r.why = null; changed = true;
+    }
   }
   if (changed) { rec.done_at = null; rec.need_kb = needKb(rec.rows); save(k, rec); }
   return rec;
@@ -331,15 +341,18 @@ function clearHalf(k: Knowledge, address: string): void {
 }
 
 /** stop: the work does not go on after this row, and the rows after it wait with this sentence. */
-type Outcome = { state: "added" } | { state: "failed"; why: string; stop?: string } | { state: "waiting"; why: string; stop: string };
+type Outcome = { state: "added" } | { state: "skipped"; why: string } | { state: "failed"; why: string; stop?: string } | { state: "waiting"; why: string; stop: string };
 
 async function addRow(k: Knowledge, row: ManyRow, env: NodeJS.ProcessEnv): Promise<Outcome> {
   const target = row.folder ?? row.address;
   if (target === null) return { state: "failed", why: "there is nothing to add: no folder and no address" };
   const where = row.address ?? "";
   try {
+    // A list made before the person disconnected this one does not bring it back.
+    if (!row.again && wasDisconnected(k, row)) return { state: "skipped", why: DISCONNECTED };
     if (row.folder === null) clearHalf(k, target);
-    const source = k.connect(target);
+    const source = heldAs(k, row) ?? k.connect(target); // one connected earlier keeps its settings
+    delete row.again; // the choice is used up: a later disconnect holds
     const r = await k.sync(source, { drift: false });
     return r.ok ? { state: "added" } : { state: "failed", why: `connected, but not read: ${cleanQuoted(r.note ?? "no reason given", 250)}` };
   } catch (e) {
@@ -357,14 +370,23 @@ async function addRow(k: Knowledge, row: ManyRow, env: NodeJS.ProcessEnv): Promi
 /** Adds every row that waits (to add, waiting, or failed on an earlier go), one at a time, and writes the record after each. `each` is called once the row is on record.
  *  Safe to call again after a kill, a lost sign-in or a full disk: a row that is added stays added and a finished record adds nothing. When a sign-in or the host's
  *  answer stops the work, the rows after it wait; when the disk is full, that row fails and the rest wait. */
-export async function addListed(k: Knowledge, id: string, each: (row: ManyRow) => void = () => {}, deps: ManyDeps = {}): Promise<ManyRecord> {
+export async function addListed(k: Knowledge, id: string, each: (row: ManyRow) => void = () => {}, deps: ManyDeps = {},
+    claim?: { check: (current: ManyRecord) => void; saved: () => void }): Promise<ManyRecord> {
   const env = deps.env ?? process.env;
   let rec = readRecord(k, id);
   if (!rec) throw new ManyRefusal("There is no such list to add. List the place again.");
   if (rec.done_at !== null) return rec;
   const release = lock(k, id);
   try {
-    rec = readRecord(k, id)!;
+    rec = readRecord(k, id);
+    if (!rec) throw new ManyRefusal("There is no such list to add. List the place again.");
+    if (rec.done_at !== null) return rec;
+    if (claim) {
+      claim.check(rec);
+      rec.add_attempt = randomBytes(16).toString("hex");
+      save(k, rec);
+      claim.saved();
+    }
     let stop: { why: string } | null = null;
     for (const row of rec.rows) {
       if (!["to_add", "waiting", "failed"].includes(row.state)) continue;

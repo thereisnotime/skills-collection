@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Every way a text can reach a model endpoint (#741): the calls that hand one to a provider (an SDK query, a messages request, a protocol prompt, a claude or opencode command line,
 // the brief a session child reads, the text a hook adds to a session), and every function that builds a text for one. A call that is in no known gate, or a gate that lost its mask, fails, so a new
 // way out cannot skip util/redact.ts maskForModel. Read from the syntax tree, never by hand. The shell and Python commands of Loki have one way out, `internal model-call`
@@ -98,10 +99,32 @@ for path in sys.stdin.read().split("\\n"):
         calls = {getattr(c.func, "id", getattr(c.func, "attr", "")) for c in ast.walk(fn) if isinstance(c, ast.Call)}
         for n in [n for n in ast.walk(fn) if isinstance(n, ast.List)]:
             words = [e.value for e in n.elts if isinstance(e, ast.Constant)]
-            model = words[:1] in (["claude"], ["opencode"]) or ("-p" in words and words[0] != "ps") or ("run" in words and "--auto" in words)
+            # The program is the FIRST element. A list that starts another program (postgres, ps) or is data starts no model.
+            head = n.elts[0].value if n.elts and isinstance(n.elts[0], ast.Constant) else None
+            head = head.rsplit("/", 1)[-1] if isinstance(head, str) else None
+            named = head in ("claude", "opencode") or (head in ("env", "timeout", "nice", "nohup", "setsid", "stdbuf", "sudo") and any(isinstance(w, str) and w.rsplit("/", 1)[-1] in ("claude", "opencode") for w in words))
+            # a program held in a variable, or added to later (the list begins with a flag or "run"), is read by its flags
+            unnamed = head is None or head == "run" or head.startswith("-")
+            model = named or (unnamed and ("-p" in words or ("run" in words and "--auto" in words)))
             if model and len(words) < len(n.elts):
                 print("%s %s line %d" % ("through" if calls & {"model_call", "_model_command"} else "direct", path, n.lineno))`;
-const py = execFileSync("python3", ["-I", "-c", PY], { cwd: root, input: shipped.filter((f) => f.endsWith(".py")).join("\n"), encoding: "utf8" }).split("\n").filter(Boolean);
+const scan = (files: readonly string[]): string[] => execFileSync("python3", ["-I", "-c", PY], { cwd: root, input: files.join("\n"), encoding: "utf8" }).split("\n").filter(Boolean);
+const py = scan(shipped.filter((f) => f.endsWith(".py")));
+{
+  const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "loki-gates-")), planted = join(dir, "planted.py");
+  writeFileSync(planted, `def f(p, binary, port, core):
+    subprocess.run(["claude", "-p", p])
+    subprocess.run([binary, "-p", p])
+    subprocess.run(["timeout", "5", "/usr/bin/opencode", "run", p])
+    launch(["postgres", "-D", core, "-p", str(port)])
+    sha([core, "claude", "sonnet"])
+    argv = [binary]; argv += ["run", "--auto", p]
+`);
+  const seen = scan([planted]).map((l) => l.replace(/^.* line /, "line ")).sort();
+  rmSync(dir, { recursive: true, force: true });
+  leg("a planted unmasked start in Python is caught, and other lists are not", seen.join() === "line 2,line 3,line 4,line 7" && seen.length === 4, seen.join() || "nothing found");
+}
 through += py.filter((l) => l.startsWith("through ")).length;
 direct.push(...py.filter((l) => l.startsWith("direct ")).map((l) => l.slice(7)));
 if (process.env.GATES_LIST) for (const l of py) console.log(`python ${l}`);
@@ -109,7 +132,7 @@ leg(`every claude or opencode a shell or Python command starts is behind the mas
 
 // ---- who steps in when a model stops ----
 {
-  const { mkdtempSync, rmSync, readFileSync: readIt } = await import("node:fs"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
+  const { mkdtempSync, rmSync, statSync, readFileSync: readIt } = await import("node:fs"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
   const src = (f: string): string => `${root}/${f}`;
   const [pol, fo, co, mr, ty] = await Promise.all(["loki-ts/src/runner/router/policy.ts", "loki-ts/src/runner/provider_failover.ts", "loki-ts/src/util/company_endpoints.ts", "loki-ts/src/providers/model_routes.ts", "loki-ts/src/runner/types.ts"].map((f) => import(src(f))));
   const ladder: string[] = JSON.parse(readIt(src("providers/model_catalog.json"), "utf8")).providers.claude.model_policy.build, [weak, strong] = ladder as [string, string];
@@ -151,6 +174,9 @@ leg(`every claude or opencode a shell or Python command starts is behind the mas
   co.setPolicy(later, { org: "org-a", hosts: null, checkers: [] });
   co.keepPolicy("acme/api", { org: "org-a", hosts: null, checkers: [] }, env);
   leg("a yes an organisation took back does not come back from this machine's own file, with the Hub away too", !co.saidYesFor(host, later) && co.keptPolicy("acme/api", env)?.org === "org-a", JSON.stringify({ later, kept: co.keptPolicy("acme/api", env) }));
+  const kept = join(home, ".loki", "company-endpoints.json"), ino = statSync(kept).ino;
+  co.keepPolicy("acme/web", { org: "org-a", hosts: null, checkers: [] }, env);
+  leg("the kept endpoint list is replaced by rename, never written in place", statSync(kept).ino !== ino && co.keptPolicy("acme/api", env)?.org === "org-a", "written in place");
   const refused = (f: () => unknown): boolean => { try { f(); return false; } catch { return true; } }, { secureUrl } = await import(src("loki-ts/src/integrations/adapter.ts"));
   leg("the address where a cloud keeps a machine's keys gets no yes and no key, however it is written", refused(() => co.sayYes("169.254.169.254", env)) && refused(() => ep.sayStandInYes(db, "org-b", "169.254.169.254:80", "someone")) && ["https://169.254.169.254/x", "https://0xa9fea9fe/", "https://[fe80::1]/", "https://[::ffff:169.254.169.254]/"].every((u) => !secureUrl(u)) && secureUrl("https://git.example.com") && secureUrl("http://localhost:3000"), "169.254.169.254 was taken");
   // What a person reads: a checker that is the stand-in itself, and a run that ended because no model was left.

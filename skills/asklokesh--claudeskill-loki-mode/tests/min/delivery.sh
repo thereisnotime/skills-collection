@@ -46,6 +46,57 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need bun; need git; need python3; need node
 
+# Our own rehearsal of signed payment and shipment batches from two separate services, over SQLite and PostgreSQL ledgers.
+# Run alone (ten minutes on a four-core cloud machine; LOKI_REHEARSAL_TRIALS=1 is shorter): bash tests/min/delivery.sh --payments. It ends with a table of what was measured.
+if [ "${1:-}" = --payments ]; then
+    mkdir -p "$T/home"
+    if HOME="$T/home" bun --no-install --no-env-file "$ROOT/tests/min/fixtures/payment-rehearsal.ts" "$ROOT" "$T"; then ok "payment and shipment rehearsal"; else bad "payment and shipment rehearsal"; fi
+    finish; exit
+fi
+
+# `bash tests/min/delivery.sh schema`: only the column retirement rehearsal (SQLite, and a private Postgres when initdb, pg_ctl and postgres are here),
+# ending with a table of what was measured. As root Postgres does not start, so run it as an ordinary user.
+if [ "${1:-}" = schema ]; then
+    pg_bin="$(_min_postgres_bin)" && PATH="$PATH:$pg_bin"
+    mkdir -p "$T/schema/home"
+    HOME="$T/schema/home" bun --no-install --no-env-file "$ROOT/tests/min/fixtures/ship-program.ts" "$ROOT" "$T/schema" --drain-only
+    exit $?
+fi
+
+# The interrupted-payment rehearsal: the story on a SQLite Hub and, where there is a server, a Postgres one (LOKI_TEST_PG names a running one;
+# otherwise a private one is started here, which initdb refuses to root). Prints one table of what each run measured. All under $T, removed on exit.
+incident_rehearsal() {
+    local store res rc pgbin port
+    local -a run
+    if [ -z "${LOKI_TEST_PG:-}" ] && pgbin="$(_min_postgres_bin)" && port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')" &&
+        "$pgbin/initdb" -D "$T/pgdata" -A trust -U loki --locale=C -E UTF8 >"$T/pg-init.log" 2>&1 &&
+        "$pgbin/pg_ctl" -D "$T/pgdata" -l "$T/pg.log" -o "-p $port -c listen_addresses=127.0.0.1 -c unix_socket_directories=''" -w start >/dev/null 2>&1 </dev/null; then
+        rehearsal_pgbin="$pgbin" # not local: the trap runs after this function returns
+        trap '"$rehearsal_pgbin/pg_ctl" -D "$T/pgdata" -m immediate stop >/dev/null 2>&1; _min_cleanup' EXIT
+        LOKI_TEST_PG="postgres://loki@127.0.0.1:$port"
+    fi
+    : >"$T/measured"
+    for store in sqlite postgres; do
+        run=(env -u LOKI_TEST_PG bun --no-install --no-env-file)
+        if [ "$store" = postgres ]; then
+            if [ -z "${LOKI_TEST_PG:-}" ]; then echo "  SKIP: incident rehearsal on Postgres NOT RUN (no server: set LOKI_TEST_PG, or run as a user initdb accepts)"; continue; fi
+            run=(env "LOKI_TEST_PG=$LOKI_TEST_PG" bun --no-install --no-env-file --preload "$ROOT/tests/min/fixtures/on-postgres.ts")
+        fi
+        mkdir -p "$T/incident-$store/home"
+        res="$(HOME="$T/incident-$store/home" "${run[@]}" "$ROOT/tests/min/fixtures/ship-program.ts" "$ROOT" "$T/incident-$store" --incident-rehearsal 2>&1)"; rc=$?
+        if [ "$rc" = 0 ] && grep -q '^PASS P51 ' <<< "$res" && ! grep -q '^FAIL ' <<< "$res" && grep -q '^MEASURE ' <<< "$res"; then
+            ok "incident rehearsal ($store)"
+            sed -n "s/^MEASURE /$store	/p" <<< "$res" >>"$T/measured"
+        else
+            bad "incident rehearsal ($store) exit $rc: $(grep -v '^ ' <<< "$res" | head -5 | tr '\n' ' ')"
+        fi
+    done
+    echo "Our own rehearsal on this machine (stand-in provider and on-call, synthetic data), not a customer's. Each value: one run, n=1."
+    echo "The times follow the driver's own pace (it files each report and asks for the notice itself), so they are not production detection or paging latency."
+    awk -F'\t' 'BEGIN { printf "| %-8s | %-62s | %-14s |\n", "store", "measured", "value" } { printf "| %-8s | %-62s | %-14s |\n", $1, $2, $3 }' "$T/measured"
+}
+if [ "${1:-}" = --incident-rehearsal ]; then incident_rehearsal; finish; exit; fi
+
 # The walkthrough and the full suite use the same ordered evidence.
 journey_summary() {
     python3 -I -u -c '
@@ -110,30 +161,37 @@ delivery_tour() {
     python3 -IB - "$ROOT" "$T" <<'TOUR'
 from pathlib import Path
 import json, os, re, select, signal, socket, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
 
 root, temp = map(Path, sys.argv[1:])
+# A shell job started with & ignores interrupts, and children would inherit that; the interruption checks need the default.
+signal.signal(signal.SIGINT, signal.SIG_DFL)
 exe = root / "bin/loki"
-work, scratch, home = [temp / s for s in ("my shop", "local tour", "customer")]
-for folder in work, scratch, home:
-    folder.mkdir()
-(work / "order").write_text("uncommitted\n")
-(home / "profile").write_text("unchanged\n")
-trap = home / "entry.mjs"
-trap.write_text('require("fs").writeFileSync("unexpected", "bad"); process.exit(73);\n')
-env = dict(os.environ, HOME=str(home), TMPDIR=str(scratch), LOKI_TS_ENTRY=str(trap), LOKI_E10_ISSUE_JSON=str(trap),
-           GIT_INDEX_FILE=str(work / "index"), GIT_TRACE2_EVENT=str(home / "trace"))
 def check(ok, message):
     if not ok:
         raise RuntimeError(message)
-def preserved():
+# Each rehearsal gets its own caller folder, home and temp folder, so the slow ones can run side by side.
+def room(base):
+    work, scratch, home = [base / s for s in ("my shop", "local tour", "customer")]
+    for folder in work, scratch, home:
+        folder.mkdir(parents=True)
+    (work / "order").write_text("uncommitted\n")
+    (home / "profile").write_text("unchanged\n")
+    trap = home / "entry.mjs"
+    trap.write_text('require("fs").writeFileSync("unexpected", "bad"); process.exit(73);\n')
+    env = dict(os.environ, HOME=str(home), TMPDIR=str(scratch), LOKI_TS_ENTRY=str(trap), LOKI_E10_ISSUE_JSON=str(trap),
+               GIT_INDEX_FILE=str(work / "index"), GIT_TRACE2_EVENT=str(home / "trace"))
+    return work, scratch, home, env
+def preserved(at):
+    work, scratch, home, _ = at
     check(list(work.iterdir()) == [work / "order"] and (work / "order").read_text() == "uncommitted\n", "caller changed")
-    check(set(home.iterdir()) == {home / "profile",trap} and (home / "profile").read_text() == "unchanged\n", "home changed")
+    check(set(home.iterdir()) == {home / "profile",home / "entry.mjs"} and (home / "profile").read_text() == "unchanged\n", "home changed")
     check(not list(scratch.glob("loki-store.*")), "tour did not clean up")
 def listening(port):
     with socket.socket() as s:
         s.settimeout(0.3)
         return s.connect_ex(("127.0.0.1", port)) == 0
-def live_app(child):
+def live_app(child, scratch):
     # Inspect only this example's detached journey checkouts. app.pid can be the shell, so also check the listener.
     end = time.monotonic()+720
     while child.poll() is None and time.monotonic()<end:
@@ -155,11 +213,12 @@ def gone(pid):
         return False
     except ProcessLookupError:
         return True
-def run(cmd, stop=False):
-    with subprocess.Popen(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+def run(cmd, at, stop=False, extra={}):
+    work, scratch, _, env = at
+    with subprocess.Popen(cmd, cwd=work, env={**env, **extra}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         try:
             if stop == "app":
-                pid, port = live_app(child)
+                pid, port = live_app(child, scratch)
                 child.terminate()
             elif stop:
                 line, end = b"", time.monotonic()+90
@@ -171,7 +230,7 @@ def run(cmd, stop=False):
                         break
                     line += block
                 check(b"Building and testing inventory" in line, "no progress before interruption")
-                child.send_signal(signal.SIGINT)
+                child.send_signal(signal.SIGHUP if stop == "hangup" else signal.SIGINT)
             out, err = child.communicate(timeout=240 if stop else 900)
         finally:
             if child.poll() is None:
@@ -183,34 +242,40 @@ def run(cmd, stop=False):
                     break
                 time.sleep(0.1)
             check(gone(pid) and not listening(port), "stopped walkthrough left a service running")
-        preserved()
+        preserved(at)
         return child.returncode, out, err
 
+first = room(temp / "tour")
 for entry in [exe, root / "autonomy/loki"]:
     for args in [("--delivery","--live"), ("--live","--delivery"), ("--delivery=store",), ("--delivery","--json","--yes"), ("--delivery","--attempts","1")]:
-        rc, out, err = run([entry, "tour", *args])
+        rc, out, err = run([entry, "tour", *args], first)
         check(rc == 64 and not out and b"Usage: loki tour --delivery" in err, "mixed flags entered a different route")
 cmd = [exe, "tour", "--delivery"]
-rc, out, err = run(cmd + ["--help"])
+rc, out, err = run(cmd + ["--help"], first)
 check(rc == 0 and all(k in out for k in (b"simulated",b"Git",b"Node",b"Python 3")) and not err, "missing local help")
-env["TMPDIR"] = str(trap)
-rc, out, err = run(cmd + ["--json"])
+rc, out, err = run(cmd + ["--json"], first, extra={"TMPDIR": str(first[2] / "entry.mjs")})
 failure = json.loads(out)
 check(rc == 1 and not err and not failure["ok"] and failure["events"] == [] and bytes(temp) not in out, "unreadable startup failure")
-env["TMPDIR"] = str(scratch)
-rc, out, err = run(cmd, stop=True)
+with ThreadPoolExecutor(max_workers=4) as pool:
+    interrupted, hung_up, app_stopped, complete = [pool.submit(run, args, room(temp / name), stop) for name, args, stop in (
+        ("tour-interrupt", cmd, True), ("tour-hangup", cmd, "hangup"), ("tour-app", cmd + ["--json"], "app"), ("tour-full", cmd + ["--json"], False))]
+rc, out, err = interrupted.result()
 check(rc == 130 and b"stopped at your request" in err, "interruption did not drain")
-rc, out, err = run(cmd + ["--json"], stop="app")
+rc, out, err = hung_up.result()
+check(rc == 129 and not err, "closing the terminal did not drain")
+rc, out, err = app_stopped.result()
 stopped = json.loads(out)
 check(rc == 143 and not err and stopped["ok"] is False and "stopped at your request" in stopped["error"] and
       "complete" not in {r["step"] for r in stopped["events"]}, "incorrect result after stopping live app")
-rc, out, err = run(cmd + ["--json"])
+rc, out, err = complete.result()
 check(rc == 0 and not err and bytes(temp) not in out, "store run failed or leaked paths")
 data = json.loads(out)
 rows = data["events"]
 expected = "start building building building verified rules waiting merged merged merged rebuilt held tested tested production-held restored restored complete"
 check(data["ok"] is True and data["simulated"] == rows[0]["simulated"] and "code host" in data["simulated"], "missing disclosure")
 check([row["step"] for row in rows] == expected.split(), "missing, reordered or repeated step")
+check(all(type(r.get("since_previous_ms")) is int and r["since_previous_ms"] >= 0 for r in rows) and
+      sum(r["since_previous_ms"] for r in rows) > 1000, "a step carries no time")
 for group in [rows[1:4], rows[7:10]]:
     check([r["id"] for r in group] == ["inventory", "shelf", "catalog"], "wrong service order")
 for r in rows[7:10]:
@@ -229,9 +294,99 @@ if [ "$#" -eq 1 ] && [ "$1" = --tour ]; then
     exit $?
 fi
 
+# --lab: the lab rollout on a real local cluster (the LAB legs of fixtures/ship.ts). Not part of the suite: it needs Docker, kind, kubectl and openssl.
+# It makes one kind cluster, one image registry and one PostgreSQL, all named for this process, and removes them and the images it built when it ends.
+if [ "$#" -eq 1 ] && [ "$1" = --lab ]; then
+    for tool in docker kind kubectl openssl bun git; do command -v "$tool" >/dev/null || { echo "FAIL: --lab needs $tool on PATH" >&2; exit 2; }; done
+    docker info >/dev/null 2>&1 || { echo "FAIL: --lab needs a running Docker" >&2; exit 2; }
+    lab="loki-lab-$$"
+    export HOME="$T/lab-home" GIT_CONFIG_NOSYSTEM=1
+    # an exported KUBECONFIG would otherwise have kind and the legs write their users and contexts into the person's own file
+    export KUBECONFIG="$HOME/.kube/config"
+    mkdir -p "$HOME/.kube"
+    lab_down() {
+        kind delete cluster --name "$lab" >/dev/null 2>&1
+        docker rm -f -v "$lab-registry" "$lab-pg" >/dev/null 2>&1
+        [ -f "$T/lab-images" ] && while IFS= read -r image || [ -n "$image" ]; do docker image rm "$image" >/dev/null 2>&1; done < "$T/lab-images"
+        _min_cleanup
+    }
+    trap lab_down EXIT
+    trap 'exit 130' INT TERM
+    docker run -d --name "$lab-registry" -p 127.0.0.1::5000 registry:2 >/dev/null || exit 1
+    registry="$(docker port "$lab-registry" 5000/tcp | head -1)"; registry="${registry##*:}"
+    pg_password="$(openssl rand -hex 16)"
+    docker run -d --name "$lab-pg" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$pg_password" postgres:16-alpine >/dev/null || exit 1
+    pg="$(docker port "$lab-pg" 5432/tcp | head -1)"; pg="${pg##*:}"
+    read -r p1 p2 p3 p4 <<< "$(python3 -I -c 'import socket
+s=[socket.socket() for _ in range(4)]
+[x.bind(("127.0.0.1",0)) for x in s]
+print(*[x.getsockname()[1] for x in s])')"
+    cat > "$T/audit.yaml" <<'YAML'
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: ["RequestReceived"]
+rules:
+  - level: Metadata
+    verbs: ["create", "update", "patch", "delete"]
+    resources: [{group: "apps", resources: ["deployments", "deployments/scale"]}]
+  - level: None
+YAML
+    # restrict_oom_score_adj: a host that withholds CAP_SYS_RESOURCE (some VMs) cannot start the control plane without it; elsewhere it changes nothing here.
+    cat > "$T/kind.yaml" <<YAML
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+containerdConfigPatches:
+- |-
+  [plugins."io.containerd.cri.v1.runtime"]
+    restrict_oom_score_adj = true
+  [plugins."io.containerd.cri.v1.images".registry]
+    config_path = "/etc/containerd/certs.d"
+nodes:
+- role: control-plane
+  extraMounts:
+  - {hostPath: $T/audit.yaml, containerPath: /etc/kubernetes/audit.yaml, readOnly: true}
+  extraPortMappings:
+  - {containerPort: 30081, hostPort: $p1, listenAddress: "127.0.0.1"}
+  - {containerPort: 30082, hostPort: $p2, listenAddress: "127.0.0.1"}
+  - {containerPort: 30083, hostPort: $p3, listenAddress: "127.0.0.1"}
+  - {containerPort: 30090, hostPort: $p4, listenAddress: "127.0.0.1"}
+  kubeadmConfigPatches:
+  - |
+    kind: ClusterConfiguration
+    apiServer:
+      extraArgs:
+        audit-policy-file: /etc/kubernetes/audit.yaml
+        audit-log-path: /var/log/kubernetes/audit.log
+      extraVolumes:
+      - {name: audit-policy, hostPath: /etc/kubernetes/audit.yaml, mountPath: /etc/kubernetes/audit.yaml, readOnly: true, pathType: File}
+      - {name: audit-log, hostPath: /var/log/kubernetes, mountPath: /var/log/kubernetes, pathType: DirectoryOrCreate}
+YAML
+    echo "lab: creating the cluster $lab"
+    kind create cluster --name "$lab" --config "$T/kind.yaml" --wait 180s > "$T/kind.log" 2>&1 || { tail -30 "$T/kind.log"; exit 1; }
+    hosts="/etc/containerd/certs.d/localhost:$registry"
+    docker exec "$lab-control-plane" mkdir -p "$hosts"
+    printf '[host."http://%s:5000"]\n' "$lab-registry" | docker exec -i "$lab-control-plane" tee "$hosts/hosts.toml" >/dev/null
+    docker network connect kind "$lab-registry" || exit 1
+    for image in busybox:1.36 busybox:1.36.1; do
+        docker pull -q "$image" >/dev/null && docker tag "$image" "localhost:$registry/$image" && docker push -q "localhost:$registry/$image" >/dev/null || { echo "FAIL: cannot put $image in the lab registry" >&2; exit 1; }
+        echo "localhost:$registry/$image" >> "$T/lab-images"
+    done
+    for _ in $(seq 60); do docker exec "$lab-pg" pg_isready -U postgres -q && break; sleep 1; done
+    printf '{"cluster":"%s","registry":%s,"pg":%s,"pgPassword":"%s","kubectl":"%s","ports":{"preview":%s,"staging":%s,"production":%s,"edge":%s}}\n' \
+        "$lab" "$registry" "$pg" "$pg_password" "$(command -v kubectl)" "$p1" "$p2" "$p3" "$p4" > "$T/lab.json"
+    LOKI_LAB="$T/lab.json" SHIP_LEGS=LAB bun --no-install --no-env-file "$ROOT/tests/min/fixtures/ship.ts" "$ROOT" "$T"
+    rc=$?
+    lab_down
+    trap - EXIT
+    left="$(docker ps -aq --filter "name=$lab" | wc -l | tr -d ' ')"
+    echo "lab: $left containers of $lab left after cleanup"
+    [ "$rc" = 0 ] && [ "$left" = 0 ]
+    exit
+fi
+
 if [ "$#" -ne 0 ]; then
     if [ "$#" -ne 1 ] || [ "$1" != --journey ]; then
-        echo "Usage: bash tests/min/delivery.sh [--journey|--tour]" >&2
+        echo "Usage: bash tests/min/delivery.sh [--journey|--tour|--lab]" >&2
         exit 2
     fi
     if [ ! -f "$ROOT/loki-ts/dist/loki.js" ] || [ ! -d "$ROOT/loki-ts/node_modules" ] ||
@@ -257,7 +412,23 @@ fi
 
 echo "TEST: delivery stage (deploy on its Change, pipeline watch)"
 [ -f "$ROOT/loki-ts/dist/loki.js" ] || { echo "delivery: build loki-ts/dist first (cd loki-ts && bun run build)" >&2; exit 2; }
-if delivery_tour; then ok "tour: three services through rollback with clean cancellation"; else bad "tour: local delivery rehearsal"; fi
+# The walkthrough runs later, beside the drivers, on the PATH from before this suite's stubs.
+TOUR_PATH="$PATH"
+# The tour's worker is replaced by one that exits while a process it left holds its stdout open: the command returns and keeps every event line.
+# Planted defect: tour.ts without the drain after the worker ends (it waits for the holder).
+tourheld="$(cd "$ROOT/loki-ts" && TMPDIR="$T" TOUR_HOLDER="$T/tour-holder.pid" bun --no-env-file --config=/dev/null -e '
+const { runDeliveryTour } = await import("./src/ship/tour.ts");
+const spawn = Bun.spawn, log = console.log, said = [], out = [];
+Bun.spawn = (_argv, o) => spawn(["/bin/sh", "-c", `i=0; while [ $i -lt 400 ]; do i=$((i+1)); echo "loki:store-event {\\"step\\":\\"building\\",\\"words\\":\\"line $i\\"}"; done; echo "loki:store-event {\\"step\\":\\"complete\\",\\"words\\":\\"done\\"}"; sleep 30 & echo $! >> "$0"`, process.env.TOUR_HOLDER], o);
+console.log = (s) => said.push(s);
+for (const json of [false, true]) {
+  const at = Date.now(), rc = await runDeliveryTour(json), took = Date.now() - at;
+  const n = json ? JSON.parse(said.at(-1)).events.length : said.filter((s) => s.startsWith("Sample: ")).length;
+  out.push(`${rc} ${n} ${took < 15000}`);
+}
+log(out.join(" | "));' 2>&1 | tail -1)"
+if [ -f "$T/tour-holder.pid" ]; then while read -r p; do kill "$p" 2>/dev/null; done < "$T/tour-holder.pid"; fi
+[ "$tourheld" = "0 401 true | 0 401 true" ] && ok "tour: a worker that exits with its stdout held open: the command returns with every event line, with and without --json" || bad "tour: held stdout: $tourheld"
 # every Bun entry the deploy block makes is logged, so "nothing configured" can show it never asks for the delivery writer
 export LOKI_TS_ENTRY="$T/entry.mjs" C2_ENTRY_LOG="$T/entry.log"
 printf 'require("fs").appendFileSync(process.env.C2_ENTRY_LOG, process.argv.slice(2).join(" ") + (process.env.VERCEL_TOKEN ? " [VERCEL_TOKEN]" : "") + "\\n");\nif (process.env.C2_PID_LOG) require("fs").appendFileSync(process.env.C2_PID_LOG, process.pid + " " + process.argv.slice(2).join(" ") + "\\n");\nif (process.env.C2_IGNORE_TERM) process.on("SIGTERM", () => {});\nawait import(%s);\n' "\"$ROOT/loki-ts/dist/loki.js\"" > "$LOKI_TS_ENTRY"
@@ -278,7 +449,7 @@ if [ "${1:-}" = --yes ] && [ -n "${STUB_SITE:-}" ]; then # a preview: what was u
 fi
 echo "token=${VERCEL_TOKEN:-none}" >> "${STUB_ENV_LOG:-/dev/null}"
 echo "args=$*" >> "${STUB_ARGS_LOG:-/dev/null}"
-echo "Deploying (stub)"; exit "${STUB_RC:-0}"
+echo "Deploying (stub)"; [ -n "${STUB_LIVE:-}" ] && echo "$STUB_LIVE"; exit "${STUB_RC:-0}"
 SH
 cat > "$BIN/gh" <<'SH'
 #!/usr/bin/env bash
@@ -296,7 +467,8 @@ cat > "$BIN/neon" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >> "${STUB_NEON_LOG:-/dev/null}"
 case "$1 $2" in
-  "projects create") [ "${STUB_NEON_RC:-0}" = 0 ] || { echo "ERROR: project limit reached" >&2; exit "$STUB_NEON_RC"; }
+  "projects create") [ "${STUB_NEON_RC:-0}" != kill ] || kill -9 $$
+     [ "${STUB_NEON_RC:-0}" = 0 ] || { echo "ERROR: project limit reached" >&2; exit "$STUB_NEON_RC"; }
      printf '{"project":{"id":"quiet-moon-%s","name":"%s"},"connection_uris":[{"connection_uri":"postgresql://app:pw-of-this-preview@db.example/neondb?sslmode=require"}]}\n' "$(wc -l < "$STUB_NEON_LOG" | tr -d ' ')" "$4" ;;
   "projects delete") exit "${STUB_NEON_RM_RC:-0}" ;;
   *) exit 9 ;;
@@ -514,7 +686,8 @@ sealrun "$R" chg-d4l; t0=$(date +%s); run "$R" LOKI_DELIVERY_RECORD_TICKS=5; t1=
 [ "$RC" = 0 ] && [ "$(grep -c 'took too long' <<< "$ERR")" = 1 ] && ! grep -q 'locked by another writer' <<< "$ERR" && [ $((t1 - t0)) -lt 10 ] && [ ! -s "$R/.loki/delivery/events.jsonl" ] && ok "D4 a stuck writer is stopped at the bound: exit 0, one stderr line, $((t1 - t0)) s" || bad "D4 stuck: rc $RC $((t1 - t0)) s err $ERR"
 
 R="$(mkrepo d4k)"; mkdir -p "$R/.loki/delivery"; : > "$R/.loki/delivery/events.jsonl.lock"; : > "$T/pids"
-sealrun "$R" chg-d4k; run "$R" LOKI_DELIVERY_RECORD_TICKS=5 C2_PID_LOG="$T/pids" C2_IGNORE_TERM=1; wpid="$(sed -n 's/^\([0-9]*\) internal delivery-record.*/\1/p' "$T/pids" | sed -n 1p)"; sleep 0.5
+sealrun "$R" chg-d4k; run "$R" LOKI_DELIVERY_RECORD_TICKS=5 C2_PID_LOG="$T/pids" C2_IGNORE_TERM=1; wpid="$(sed -n 's/^\([0-9]*\) internal delivery-record.*/\1/p' "$T/pids" | sed -n 1p)"
+for _ in $(seq 1 10); do kill -0 "$wpid" 2>/dev/null || break; sleep 0.05; done
 [ -n "$wpid" ] && ! kill -0 "$wpid" 2>/dev/null && [ "$RC" = 0 ] && ok "D4 a stuck writer that ignores SIGTERM is killed at the bound, not left running" || bad "D4 writer pid '$wpid' alive or rc $RC: $ERR"
 
 # ---- D5. the pipeline watch (observed) ----
@@ -600,16 +773,97 @@ has "D7 an intact performed deploy reads performed by Loki, signed" "$(st)" "per
 # acceptHeld: no health probe -> D7; layersOf: count deploys only -> D7; readOnlyDoor: leave location alone -> D8
 # Not yet planted (the join of 13.0 with deploy.ts): deploy.ts executeForTarget: call execute() directly -> P4; providerIo: mask never -> P4
 # Each driver must finish successfully as well as report its individual results.
-# The Postgres leg runs only with LOKI_TEST_POSTGRES_URL.
+# Postgres conformance uses a private loopback cluster and is mandatory for the enterprise rehearsal.
+# Four parts side by side; the walkthrough makes its own HOMEs and folders, and each driver has its own HOME and folder. Results are read back in the order below.
+delivery_leg() {
+    if [ "$1" = tour ]; then PATH="$TOUR_PATH" delivery_tour; return; fi
+    mkdir -p "$T/$1/home"
+    HOME="$T/$1/home" bun --no-install --no-env-file "$ROOT/tests/min/fixtures/$1.ts" "$ROOT" "$T/$1"
+}
+_min_parts delivery_leg "tour" "ship" "ship-program" "ship-adapters ship-open-targets deliver-line"
+_min_part_out tour
+printf '%s\n' "$part_out"
+if [ "$part_rc" = 0 ]; then ok "tour: three services through rollback with clean cancellation"; else bad "tour: local delivery rehearsal"; fi
+# Planted defect: cli.ts naming only runDeliveryTour, which lets the build drop the export the tour's worker calls.
+grep -qE 'export\{[^}]*runStore' "$ROOT"/loki-ts/dist/loki-*.js && ok "tour: the built chunk keeps the export its worker calls" || bad "tour: the build dropped the tour worker's export"
 for f in ship ship-program ship-adapters ship-open-targets deliver-line; do
-    mkdir -p "$T/$f/home"
-    res="$(HOME="$T/$f/home" bun --no-install --no-env-file "$ROOT/tests/min/fixtures/$f.ts" "$ROOT" "$T/$f" 2>&1)"
-    rc=$?
+    _min_part_out "$f"
+    res="$part_out" rc="$part_rc"
     while IFS= read -r l; do
         case "$l" in PASS\ *) ok "$f ${l#PASS }" ;; SKIP\ *) printf '%s\n' "$l" ;; FAIL\ *) bad "$f ${l#FAIL }" ;; esac
     done <<< "$res"
     [ "$rc" = 0 ] || bad "$f exited $rc"
     grep -q '^PASS ' <<< "$res" || bad "$f printed no passing legs: $(head -3 <<< "$res" | tr '\n' ' ')"
+    case "$f" in
+        ship)
+            _min_enterprise_gate GITOPS_MOVE "$rc" "$res" \
+                "operator_confirmation|PASS Q2 a gitops deploy waits for a person: the address that answers may still be the build before it, so nothing moves on by itself" \
+                "late_authority|PASS Q3b GitOps rechecks the original queue and window after local preparation before sending" \
+                "interrupted_acceptance|PASS Q3c an interrupted acceptance reopens its signed reversal once and leaves the application held" \
+                "unknown_push|PASS Q4 an unconfirmed GitOps push keeps the migration until explicit recovery, and a failed reversal stays held" \
+                "controller_observation|PASS Q2a accepted GitOps needs a fresh independent controller report for the signed builder image"
+            _min_enterprise_gate SCHEMA_WRITE_AUTHORITY "$rc" "$res" \
+                "prewrite_holds|PASS M1b authority lost during migration proof preserves the original installation and data" \
+                "prefix_held|PASS M1c a later live migration rechecks authority and reverses only the applied prefix" \
+                "single_use_move|PASS M1d one deployment approval covers both live migrations and dispatch once" \
+                "uncertain_commit_held|PASS M6b a lost commit response holds without reversing any live SQL" \
+                "direct_reversal_readback|PASS a stock SQLite rollback with a lost reversal reply requires exact readback and separate acceptance" \
+                "automatic_reversal_readback|PASS R1a a lost automatic SQLite reversal reply needs readback and separate acceptance"
+            _min_enterprise_gate MERGE_WITHDRAWAL "$rc" "$res" \
+            "reviews|J20_WITHDRAWN reviews" "permission|J20_WITHDRAWN permission" "head|J20_WITHDRAWN head" \
+            "target|J20_WITHDRAWN target" "lost_reply|J20_WITHDRAWN lost" \
+            "j20|PASS J20 a verified pull request merges without a person and goes through rehearsal, a named production yes and rollback" ;;
+        ship-open-targets)
+            _min_enterprise_gate GITOPS_RETRY "$rc" "$res" \
+                "lost_reply|PASS O17 a missing commit ID cannot delete a branch and only one exact remote ref can confirm a cut push (stand-in)" \
+                "branch_change|PASS O18 a competing writer to the same GitOps path is never overwritten by retry (stand-in)" \
+                "reauthorized|PASS GitOps retries a rejected push only while the original invocation is authorized (stand-in)" \
+                "same_destination|PASS GitOps refuses a push URL different from the pinned fetch repository (stand-in)" ;;
+        ship-program)
+            _min_enterprise_gate SCHEMA_RETIREMENT "$rc" "$res" \
+                "delayed_held|DRAIN_CHECK delayed_held" "missing_held|DRAIN_CHECK missing_held" \
+                "retirement_applied|DRAIN_CHECK retirement_applied" "old_reader_restored|DRAIN_CHECK old_reader_restored" \
+                "sealed_drain_reversal|PASS schema retirement requires every sealed partition and a successful previous reader on reversal"
+            _min_enterprise_gate HOSTED_PAYMENTS "$rc" "$res" \
+                "swapped_two_failed|P51_CHECK swapped_two_failed" "expired_refused|P51_CHECK expired_refused" \
+                "unsettled_held|P51_CHECK unsettled_held" "partial_unknown|P51_CHECK partial_unknown" "duplicate_outstanding|P51_CHECK duplicate_outstanding" \
+                "p50|PASS P50 two signed reports must match the intake and the actual result of every order before staging" \
+                "p51|PASS P51 hosted payment reports reconcile each order against both live releases" ;;
+        deliver-line) _min_enterprise_gate QUEUE_RECOVERY "$rc" "$res" \
+            "lost_enqueue|QUEUE_CHECK lost_enqueue" "signed_entry|QUEUE_CHECK signed_entry" \
+            "two_restarts|QUEUE_CHECK two_restarts" "unconfirmed_final|QUEUE_CHECK unconfirmed_final" \
+            "withdrawn_both|QUEUE_CHECK withdrawn_both" "late_success|QUEUE_CHECK late_success" \
+            "signed_removal|QUEUE_CHECK signed_removal" ;;
+        ship-adapters) _min_enterprise_gate ROLLOUT_OWNERSHIP "$rc" "$res" \
+            "replica_scale|T6_OWNERSHIP replica_scale_preserved" "sidecar_no_patch|T6_OWNERSHIP restarted_sidecar_no_patch" \
+            "t6|PASS T6 kubernetes deploy and rollback test and write one installation at a time, with a stand-in kubectl (stand-in)" \
+            "t8|PASS T8 the postgres adapter conforms on a private loopback cluster (local PostgreSQL)" ;;
+    esac
+    if [ "$f" = ship-program ] && [ "${LOKI_ENTERPRISE_SIMULATION:-0}" = 1 ]; then
+        ship_fails="$(grep -c '^FAIL ' <<< "$res" || true)"
+        revoked_approval_held=false
+        closed_window_held=false
+        workspace_delivery=false
+        interrupted=false
+        grep -Fxq "PASS A later service's withdrawn approval stops the first queued dispatch" <<< "$res" && revoked_approval_held=true
+        grep -Fxq "PASS A later service's closed window stops the first queued dispatch" <<< "$res" && closed_window_held=true
+        [ "$rc" -lt 128 ] || interrupted=true
+        if [ "$rc" = 0 ] && [ "$ship_fails" = 0 ] &&
+            [ "$(grep -Fxc "PASS P18b workspace delivery retains the owner's approved service identities and starting commits" <<< "$res" || true)" = 1 ]; then
+            workspace_delivery=true
+        fi
+        printf 'ENTERPRISE_SHIP_PROGRAM {"rc":%s,"fail_count":%s,"interrupted":%s,"revoked_approval_held":%s,"closed_window_held":%s,"workspace_delivery":%s}\n' \
+            "$rc" "$ship_fails" "$interrupted" "$revoked_approval_held" "$closed_window_held" "$workspace_delivery"
+        [ "$rc" = 0 ] && [ "$ship_fails" = 0 ] && [ "$revoked_approval_held" = true ] &&
+            [ "$closed_window_held" = true ] && [ "$workspace_delivery" = true ] ||
+            bad "ship-program did not complete both dispatch holds and the workspace delivery case"
+        if [ "$rc" = 0 ] && ! grep -q '^FAIL ' <<< "$res" &&
+            [ "$(grep -c '^ENTERPRISE_DELIVERY ' <<< "$res")" = 2 ]; then
+            sed -n '/^ENTERPRISE_DELIVERY /p' <<< "$res"
+        else
+            bad "ship-program did not complete both enterprise delivery scenarios"
+        fi
+    fi
     if [ "$f" = ship ] && [ -z "${SHIP_LEGS:-}" ]; then
         if journey_summary check "$T/$f" <<< "$res"; then
             ok "ship completed the two-service journey and refused partial or reordered results"
@@ -802,9 +1056,11 @@ serving() { # serving <repo> [a line for the server]
 mkapp() { local r; r="$(serving "$(mkrepo "$1")" "${2:-}")"; printf 'export const url = process.env.DATABASE_URL;\n' > "$r/db.js"; printf 'SECRET=never-ship\n' > "$r/.env"; printf '.env\n' > "$r/.gitignore"; git -C "$r" add -A && git -C "$r" commit -qm app; printf '%s' "$r"; }
 pvstate() { cat "$1"/.loki/previews/pv-*.json; }
 R="$(mkapp d17)"; run "$R" DEST=preview "${HE[@]}"; d17="$OUT$ERR"; PV="$(sed -n 's/.*loki deploy down \(pv-[0-9a-f-]*\).*/\1/p' <<< "$OUT" | sed -n 1p)"
-[ "$RC" = 0 ] && grep -q "Live preview:.* $STUB_LINK" <<< "$OUT" && grep -q "Label: preview of an unproven build. Not VERIFIED: no Loki run of this commit has a receipt." <<< "$OUT" && grep -q "Host: Vercel" <<< "$OUT" && grep -q "Health: it answers (HTTP 200)" <<< "$OUT" && grep -q "Safety list: nothing found" <<< "$OUT" \
+[ "$RC" = 0 ] && grep -q "Live preview:.* $STUB_LINK" <<< "$OUT" && grep -q "Label: preview of an unproven build. Not VERIFIED: no Loki run of this commit has a receipt." <<< "$OUT" && grep -q "Host: Vercel" <<< "$OUT" && grep -q "Build on this link: not confirmed" <<< "$OUT" && grep -q "Health: it answers (HTTP 200)" <<< "$OUT" && grep -q "Safety list: nothing found" <<< "$OUT" \
     && ok "D17 a build with no receipt gets a live preview; the statement says it is a preview of an unproven build and names the host, the address and the health result" || bad "D17 unproven preview: rc $RC $(mask "$OUT") $ERR"
 has "D17 the link page served with the preview carries the label" "$(cat "$STUB_SITE/public/.well-known/loki-preview.html" 2>&1)" "preview of an unproven build"
+has "D17 a preview with no target has its pages read for accessibility" "$d17" "accessibility"
+has "D17 pages of a link that returned no build record are filed under no commit" "$d17" "which build answered is not confirmed"
 grep -q "Link page to share: $STUB_LINK/.well-known/loki-preview.html" <<< "$OUT" && ok "D17 the link page to share is the one the preview serves" || bad "D17 link page: $OUT"
 [ "$(sed -n 1p "$STUB_NEON_LOG")" = "projects create --name loki-preview-$PV --output json" ] && grep -q 'args=--yes -e DATABASE_URL=postgresql://app:pw-of-this-preview@' "$STUB_ARGS_LOG" && ok "D17 the preview gets a database of its own, given to the app as DATABASE_URL" || bad "D17 database: $(cat "$STUB_NEON_LOG") $(cat "$STUB_ARGS_LOG")"
 [ -n "$PV" ] && ! grep -q 'pw-of-this-preview' <<< "$d17" && ! grep -rq 'pw-of-this-preview' "$R/.loki" && ok "D17 the database address and password are in no output, state or record" || bad "D17 the database address leaked"
@@ -815,12 +1071,21 @@ v="$(cd "$R" && bun "$LOKI_TS_ENTRY" engine10 verify "$(ls "$R"/.loki/deploys/*.
 o="$(cd "$R" && bun "$LOKI_TS_ENTRY" deploy down "$PV" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && grep -q "projects delete quiet-moon-1" "$STUB_NEON_LOG" && grep -q "remove=remove ${STUB_LINK#http://} --yes" "$STUB_ARGS_LOG" && ok "D17 loki deploy down removes the preview and its database, by the names the signed state holds" || bad "D17 down: rc $rc $o"
 has "D17 loki deploy previews lists it as removed" "$(cd "$R" && bun "$LOKI_TS_ENTRY" deploy previews 2>&1)" "$PV  removed"
+R2="$(mkrepo d17a)"; sealrun "$R2" chg-d17a; run "$R2" STUB_LIVE="$STUB_LINK" "${HE[@]}"
+has "D17 a deploy with no target has its live pages read for accessibility" "$OUT" "accessibility"
 R="$(mkapp d17v)"; sealrun "$R" chg-d17v; run "$R" DEST=preview "${HE[@]}"
 [ "$RC" = 0 ] && grep -q "Label: preview of a VERIFIED build" <<< "$OUT" && [ "$(cd "$R" && bun "$LOKI_TS_ENTRY" engine10 verify "$(ls "$R"/.loki/deploys/*.json | sed -n 1p)" 2>&1 | sed -n 2p)" = "verdict: VERIFIED" ] && ok "D17 a preview of a VERIFIED build says that, and its record verifies" || bad "D17 proven: rc $RC $(mask "$OUT") $ERR"
+R="$(mkapp d17h)"; run "$R" DEST=preview "${HE[@]}" H_URL=http://127.0.0.1:1/
+[ "$RC" = 0 ] && grep -q "Only the path of --health-url is used for a preview" <<< "$OUT" && grep -q "Health: it answers (HTTP 200)" <<< "$OUT" && ok "D17 --health-url of another host does not stand in for the preview" || bad "D17 health url: rc $RC $OUT"
+R="$(mkapp d17q)"; : > "$STUB_NEON_LOG"; run "$R" DEST=preview STUB_LINK= "${HE[@]}"; PVQ="$(basename "$(ls "$R"/.loki/previews/pv-*.json)" .json)"
+o="$(cd "$R" && bun "$LOKI_TS_ENTRY" deploy down "$PVQ" 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q "does not know whether Vercel made a deployment" <<< "$o" && ! grep -q "is removed\|are removed" <<< "$o" && ok "D17 a publish that gave no address is never reported as removed" || bad "D17 unknown host: rc $rc $o"
 R="$(mkapp d17f)"; : > "$STUB_NEON_LOG"; run "$R" DEST=preview STUB_RC=3 "${HE[@]}"
 [ "$RC" = 3 ] && grep -q "projects delete" "$STUB_NEON_LOG" && grep -q '"state": "failed"' <<< "$(pvstate "$R")" && [ ! -d "$R/.loki/deploys" ] && ok "D17 a deploy the host refuses leaves no database behind and is not called a preview" || bad "D17 failed deploy: rc $RC $(cat "$STUB_NEON_LOG") $ERR"
 R="$(mkapp d17n)"; run "$R" DEST=preview STUB_NEON_RC=1 "${HE[@]}"
 [ "$RC" = 1 ] && grep -q "project limit reached" <<< "$ERR" && ok "D17 no database, no preview: the provider's reason is shown" || bad "D17 neon refusal: rc $RC $ERR"
+R="$(mkapp d17k)"; run "$R" DEST=preview STUB_NEON_RC=kill "${HE[@]}"
+[ "$RC" = 1 ] && grep -q "is in your Neon account, delete it there" <<< "$ERR" && ok "D17 a database creation that was cut off says a project may be left at Neon" || bad "D17 neon cut off: rc $RC $ERR"
 R="$(mkapp d17d)"; : > "$STUB_SITE.down"; run "$R" DEST=preview "${HE[@]}"; rm -f "$STUB_SITE.down"
 [ "$RC" = 4 ] && grep -q "it does not answer (last status 500)" <<< "$OUT" && ! grep -q "Live preview:" <<< "$OUT" && ok "D17 an address that does not answer is not called a live preview (exit 4)" || bad "D17 down link: rc $RC $OUT"
 # A local boot failure and a hosted wall both withhold app health. Only the wall reached the host.
@@ -903,5 +1168,17 @@ case "$(h1v pr)" in "A reviewer found a fault and it is still open: backend/src/
 case "$(h1v section)" in *"<details>"*"Id: D-"*"candidatesFor sends the notice twice for one ticket"*"</details>"*) ok "H1 the pull request keeps the whole finding and its id in a details block" ;; *) bad "H1 details block: $h1" ;; esac
 [ "$(h1v noWord)" = true ] && ok "H1 no line of the console or the pull request holds the word DEFECT" || bad "H1 the word DEFECT is shown: $h1"
 case "$(h1v gate)" in *"a reviewer's finding is open: "*) ok "H1 the deploy gate does not take a build whose stored VERIFIED has a finding open, and says why" ;; *) bad "H1 gate: $h1" ;; esac
+
+echo "TEST: the numbers read between deploys (service record)"
+if [ -d "$ROOT/packages/control-plane/node_modules" ]; then
+    mkdir -p "$T/svcnum/home"
+    res="$(HOME="$T/svcnum/home" bun "$ROOT/tests/min/fixtures/service-numbers.ts" "$ROOT" "$T/svcnum" 2>&1)"; rc=$?
+    [ "$rc" = 0 ] || bad "service numbers driver exited $rc: $(printf '%s' "$res" | tail -3)"
+    while IFS= read -r l; do case "$l" in PASS\ *) ok "service numbers: ${l#PASS }" ;; FAIL\ *) bad "service numbers: ${l#FAIL }" ;; esac; done <<< "$res"
+else echo "SKIP: service numbers (packages/control-plane is not installed)"; fi
+
+mkdir -p "$T/cr"; cr="$(HOME="$T/cr" bun "$ROOT/tests/min/fixtures/condition-readings.ts" 2>&1)" && ok "each agreement condition gets its own reading" || bad "condition-readings: $cr"
+
+incident_rehearsal
 
 finish

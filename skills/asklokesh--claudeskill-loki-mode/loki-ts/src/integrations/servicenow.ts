@@ -25,7 +25,7 @@
 // Off unless LOKI_SERVICENOW_URL (https, or http only to a loopback host) and a credential are set and LOKI_WRITEBACK_ISSUE holds a ServiceNow
 // number. Requests never follow a redirect. Never throws.
 import { createHash } from "node:crypto";
-import { type AdapterResult, type ChangeRecordInput, type Ticket, type TicketRef, type TicketingAdapter, httpFailure, instanceOf, secretFingerprint, secureUrl, shown, thrownFailure } from "./adapter.ts";
+import { type AdapterResult, type ChangeRecordInput, type Ticket, type TicketRef, type TicketingAdapter, httpFailure, instanceOf, secretFingerprint, secureUrl, shown, thrownFailure, provenVerdict } from "./adapter.ts";
 import { type OutboxKind, idempotencyKey } from "../util/outbox.ts";
 
 type Env = Record<string, string | undefined>;
@@ -51,6 +51,10 @@ export type ServiceNowAdapter = TicketingAdapter & {
   hasNote(ref: TicketRef, text: string): Promise<AdapterResult<"found" | "absent" | "unknown">>;
   /** One PATCH carrying the note and, when given, the state: a single update so a phase is one write. */
   noteAndState(ref: TicketRef, text: string, state: string | null, internal?: boolean, probe?: () => Promise<"found" | "absent" | "unknown">): Promise<AdapterResult>;
+  /** One page of the incident table, read only. total is the instance's X-Total-Count header, null when it sends none. */
+  incidentPage(query: string, fields: string, offset: number, size: number): Promise<AdapterResult<{ status: number; rows: unknown[] | null; total: number | null }>>;
+  /** The record's page on the instance, without any user name or password the base URL may carry. */
+  incidentUrl(sysId: string): string | null;
 };
 
 export function serviceNowAdapter(env: Env = process.env, stop?: AbortSignal): ServiceNowAdapter {
@@ -62,7 +66,7 @@ export function serviceNowAdapter(env: Env = process.env, stop?: AbortSignal): S
   };
   const enabled = (): boolean => secureUrl(base()) && auth() !== null; // https, or http only to loopback
   /** maxBytes: read at most this much of the body (the journal probe); a longer body comes back as text with truncated set and json null. */
-  const req = async (method: string, path: string, what: string, body?: unknown, maxBytes?: number): Promise<AdapterResult<{ status: number; json: unknown; text?: string; truncated?: boolean }>> => {
+  const req = async (method: string, path: string, what: string, body?: unknown, maxBytes?: number): Promise<AdapterResult<{ status: number; json: unknown; text?: string; truncated?: boolean; total?: number | null }>> => {
     try {
       const r = await fetch(`${base()}${path}`, {
         method, signal: stop ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), stop]) : AbortSignal.timeout(TIMEOUT_MS), redirect: "error", // stop: a spool drain's deadline // a redirect would carry the body (and on a same-host hop the credentials) elsewhere
@@ -79,7 +83,8 @@ export function serviceNowAdapter(env: Env = process.env, stop?: AbortSignal): S
       }
       let json: unknown = null;
       try { json = await r.json(); } catch { /* no body */ }
-      return { ok: true, value: { status: r.status, json } };
+      const count = r.headers.get("x-total-count");
+      return { ok: true, value: { status: r.status, json, total: count && /^\d+$/.test(count) ? Number(count) : null } };
     } catch (e) { return thrownFailure(what, e); }
   };
   type Row = Record<string, unknown>;
@@ -99,6 +104,7 @@ export function serviceNowAdapter(env: Env = process.env, stop?: AbortSignal): S
     if (!NUMBER_RE.test(ref.key)) return { ok: false, reason: `${what}: not a ServiceNow number`, retryable: false };
     const r = await findOne(tableOf(ref.key), "number", ref.key, "sys_id,number,short_description,description,state", `${what} lookup`);
     if (!r.ok) return r;
+    if (r.value && r.value["number"] !== ref.key) return { ok: false, reason: `${what}: the returned record does not match the ticket number`, retryable: false };
     return r.value ? { ok: true, value: r.value } : { ok: false, reason: `${what}: ${ref.key} not found`, retryable: false };
   };
   /** One PATCH; the record as returned (sys_id and state, sysparm_fields) once the sys_id matches. */
@@ -114,23 +120,34 @@ export function serviceNowAdapter(env: Env = process.env, stop?: AbortSignal): S
   const patch = async (ref: TicketRef, fields: Record<string, string>, what: string): Promise<AdapterResult> => { const r = await patchRow(ref, fields, what); return r.ok ? { ok: true, value: undefined } : r; };
   /** The note and the phase state in one PATCH, then the state the record reports is compared with the one asked for. The Table API documents
    *  400 for a bad request on PATCH; it does not say whether an instance rejects an unknown state value with 400, stores it, or keeps the old
-   *  state, and business rules or data policies may refuse the update with other codes. So: a 4xx (not 404) with a state resends the note alone,
-   *  and a 200 whose returned state differs is reported as not applied. Either way the note is kept and the entry is final, not retried. A 5xx on
-   *  the combined PATCH sends the note alone, then the state on its own: retrying the whole PATCH could fail every time and never save the note. */
+   *  state, and business rules or data policies may refuse the update with other codes. A definitive 4xx can fall back to the note alone.
+   *  With a marker probe, a 5xx requires read-back before retrying either part of a combined update. */
   const noteAndState = async (ref: TicketRef, text: string, state: string | null, internal?: boolean, probe?: () => Promise<"found" | "absent" | "unknown">): Promise<AdapterResult> => {
     const field = noteField(internal);
     if (!state) return patch(ref, { [field]: text }, "ServiceNow note");
     const row = await lookup(ref, "ServiceNow note and state change");
-    if (!row.ok) return row;
+    if (!row.ok) return { ...row, unwritten: true };
     const id = row.value["sys_id"] as string, r = await patchRow(ref, { [field]: text, state }, "ServiceNow note and state change", id);
     if (r.ok) return String(r.value["state"] ?? "") === state ? { ok: true, value: undefined } : { ok: false, reason: `ServiceNow state ${state} not applied (the note was saved; the record reports state ${shown(r.value["state"])})`, retryable: false };
     const st = (r as { status?: number }).status;
     if (st !== undefined && st >= 500) { // the state may be what the instance chokes on: save the note alone, then try the state on its own
-      // The combined PATCH may have landed before its 5xx. With a marker probe (outbox and marker on) the note is sent alone only when the probe says
-      // it is absent; when the probe cannot tell, it is not sent again and is reported unconfirmed. Without one, the note is sent alone as before.
-      const seen = probe ? await probe() : "absent";
-      if (seen === "absent") { const note = await patchRow(ref, { [field]: text }, "ServiceNow note", id); if (!note.ok) return note; }
-      else if (seen === "unknown") process.stderr.write(`writeback: ServiceNow note for ${ref.key} unconfirmed after a ${st} on the note-and-state update; not sent again, the state is sent alone\n`);
+      if (probe) {
+        const seen = await probe();
+        if (seen === "unknown") return { ok: false, reason: `ServiceNow note and state for ${ref.key} unconfirmed after HTTP ${st}`, retryable: true, unsure: true };
+        const current = await lookup(ref, "ServiceNow state recovery");
+        if (!current.ok) return current;
+        if (current.value["sys_id"] !== id) return { ok: false, reason: "ServiceNow state recovery stopped because the ticket identity changed", retryable: false };
+        if (seen === "absent") {
+          const note = await patchRow(ref, { [field]: text }, "ServiceNow note", id);
+          if (!note.ok) return note;
+          return String(note.value["state"] ?? "") === state ? { ok: true, value: undefined }
+            : { ok: false, reason: `ServiceNow state ${state} held after an unconfirmed update; the note was saved without changing state`, retryable: false };
+        }
+        return String(current.value["state"] ?? "") === state ? { ok: true, value: undefined }
+          : { ok: false, reason: `ServiceNow state ${state} not applied (the note was saved; the record now reports state ${shown(current.value["state"])})`, retryable: false };
+      }
+      const note = await patchRow(ref, { [field]: text }, "ServiceNow note", id);
+      if (!note.ok) return note;
       const s2 = await patchRow(ref, { state }, "ServiceNow state change", id);
       if (!s2.ok) return { ok: false, reason: `ServiceNow state ${state} failed after the note was saved alone (${s2.reason.replace(/^ServiceNow state change /, "")})`, retryable: false };
       return String(s2.value["state"] ?? "") === state ? { ok: true, value: undefined } : { ok: false, reason: `ServiceNow state ${state} not applied (the note was saved; the record reports state ${shown(s2.value["state"])})`, retryable: false };
@@ -174,6 +191,16 @@ export function serviceNowAdapter(env: Env = process.env, stop?: AbortSignal): S
       return String(r.value["state"] ?? "") === state ? { ok: true, value: undefined } : { ok: false, reason: `ServiceNow state ${state} not applied (the record reports state ${shown(r.value["state"])})`, retryable: false };
     },
     noteAndState,
+    async incidentPage(query, fields, offset, size) {
+      const q = new URLSearchParams({ sysparm_query: query, sysparm_fields: fields, sysparm_limit: String(size), sysparm_offset: String(offset), sysparm_exclude_reference_link: "true" });
+      const r = await req("GET", `/api/now/table/incident?${q.toString()}`, "ServiceNow incident list");
+      if (!r.ok) return r;
+      const list = (r.value.json as { result?: unknown } | null)?.result;
+      return { ok: true, value: { status: r.value.status, rows: r.value.status === 200 && Array.isArray(list) ? list : null, total: r.value.total ?? null } };
+    },
+    incidentUrl(sysId) {
+      try { const u = new URL(base()); return `${u.origin}${u.pathname.replace(/\/+$/, "")}/nav_to.do?uri=${encodeURIComponent(`/incident.do?sys_id=${sysId}`)}`; } catch { return null; }
+    },
     async createChangeRecord(input: ChangeRecordInput): Promise<AdapterResult<{ key: string; id: string }>> {
       if (!CORRELATION_RE.test(input.correlationId)) return { ok: false, reason: "ServiceNow change: bad correlation id", retryable: false };
       const pick = (row: Row): AdapterResult<{ key: string; id: string }> => typeof row["number"] === "string" ? { ok: true, value: { key: row["number"] as string, id: row["sys_id"] as string } } : { ok: false, reason: "ServiceNow change not confirmed", retryable: true };
@@ -203,7 +230,7 @@ type Step = { kind: OutboxKind; target: "servicenow"; instance: string | null; k
  *  LOKI_SERVICENOW_CHANGE=1, one change_request keyed on the pull request so every replay and every later run finds the same record. */
 export function serviceNowWriteback(key: string, i: { phase?: string; verdict: string; prUrl: string | null }, text: string, env: Env = process.env): Step[] {
   const a = serviceNowAdapter(env), ref: TicketRef = { system: "servicenow", key };
-  const P = (i.phase ?? "done").toUpperCase(), state = P === "STARTED" || P === "BLOCKED" || P === "DONE" ? (env[`LOKI_SERVICENOW_${P}_STATE`] ?? "").trim() : "";
+  const P = (i.phase ?? "done").toUpperCase(), state = P === "STARTED" || P === "BLOCKED" || (P === "DONE" && provenVerdict(i.verdict)) ? (env[`LOKI_SERVICENOW_${P}_STATE`] ?? "").trim() : "";
   const internal = env.LOKI_SERVICENOW_NOTE_FIELD !== "comments";
   const steps: Step[] = [{ kind: "ticket.note_status", target: "servicenow", instance: a.instance(), payload: { ref: key, text, status: state, internal: internal ? "1" : "0" }, now: () => a.noteAndState(ref, text, state || null, internal) }];
   if (env.LOKI_SERVICENOW_CHANGE === "1" && P === "DONE" && i.prUrl) {

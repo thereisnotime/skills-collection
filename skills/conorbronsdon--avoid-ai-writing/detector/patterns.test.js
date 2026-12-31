@@ -946,6 +946,18 @@ test('chatbot artifacts score as P0 critical', () => {
   assert.equal(AIDetector.SEVERITY_LABELS[chatbotIssues[0].severity], 'P0');
 });
 
+test('#663: chatbot artifacts fire before whitespace and at end of text', () => {
+  const tail = 'The balance fell last quarter because two customers paid early.';
+  for (const phrase of ['Great question!', 'Certainly!', 'Absolutely!', 'Excellent point!']) {
+    const r = AIDetector.analyzeText(`${phrase} ${tail}`);
+    const chatbotIssues = r.issues.filter((i) => i.type === 'chatbot');
+    assert.equal(chatbotIssues.length, 1, `${phrase} followed by a space should flag as chatbot`);
+  }
+  const atEnd = AIDetector.analyzeText(`The balance fell last quarter because two customers paid early. Certainly!`);
+  const atEndIssues = atEnd.issues.filter((i) => i.type === 'chatbot');
+  assert.equal(atEndIssues.length, 1, 'a chatbot phrase at the end of the text should flag');
+});
+
 test('crypto-shill social post with hashtag block + bullet-NP lists flags', () => {
   // Reported 2026-05-16 as a "skipped" detection. Avoids every Tier 1
   // word ("delve", "robust", "leverage") and substitutes synonyms the
@@ -1839,6 +1851,81 @@ test('tier1-clarity leaves "features" alone as a plural noun', () => {
   ]) {
     assert.equal(featuresHit(text), undefined, `"features" read as a verb in: ${text}`);
   }
+});
+
+test('#662: comprehensive income and the noun leverage stay clean', () => {
+  const pad = ' The team wrote this short note for the weekly summary and shared it.';
+  const tier1 = (text) => AIDetector.analyzeText(text + pad).issues
+    .filter((i) => i.type === 'tier1').map((i) => i.text.toLowerCase()).sort();
+  for (const text of [
+    // Coca-Cola and Caterpillar, 2020 Form 10-K.
+    "The related consolidated statements of income, comprehensive income, shareowners' equity and cash flows for each of the three years in the period ended December 31, 2020.",
+    "Cat Financial's six-month covenant leverage ratio was 6.74 to 1 and year-end covenant leverage ratio was 6.95 to 1.",
+    'We use financial metrics that focus on liquidity, leverage, cash flow and margins.',
+    'Accumulated other comprehensive loss rose.',
+    'Comprehensive (loss) income was lower.',
+    'Other comprehensive\nincome fell.',
+    'Consolidated Statements of Comprehensive Income (Loss) follow.',
+    'Leverage declined to 2.1 times earnings.',
+    'Leverage: 3.1 times at year end.',
+    'The company reduced leverage during the year.',
+    'Management monitors capital, liquidity and leverage.',
+    'The increase in leverage reflects new debt.',
+    'The risk is due to leverage and currency exposure.',
+    'That gives us more leverage with suppliers.',
+    'Funds use leverage to raise returns.',
+    'We remain in compliance with our leverage covenant.',
+    "The firm's leverage rose again.",
+    'High-leverage work goes to the senior team.',
+    'Think about these new leverage points.',
+    'The power and leverage you can create is large.',
+    'The company lowered leverage and raised its dividend.',
+    'Debt leverage reflects the borrowing levels of the company.',
+    'Leverage stood at 2.1 times earnings.',
+    'Leverage grew during the year.',
+    'A comprehensive loss of $2 million was recorded.',
+    'Other comprehensive\n        income fell.',
+  ]) assert.deepEqual(tier1(text), [], text);
+
+  for (const text of [
+    'We leverage our network to grow faster.',
+    'We leverage ratios to evaluate performance.',
+    'They leverage points to reward customers.',
+    'Teams leverage the platform for reviews.',
+    'Companies that leverage data win more often.',
+    'There are many tools you can leverage.',
+    'Learn how to leverage, extend and deploy the tool.',
+    'We build and leverage internal tools.',
+    'They leverage in-house tools for this.',
+    'Leverage our platform to grow.',
+    "Let's leverage what we have.",
+    'We leverage\na shared cache for builds.',
+    'Startups leverage machine learning and data.',
+  ]) assert.deepEqual(tier1(text), ['leverage'], text);
+  for (const text of [
+    'We wrote a comprehensive guide for new staff.',
+    'A comprehensive incoming inspection plan helps.',
+    'A comprehensive income tax guide is on the shelf.',
+    'A comprehensive loss prevention plan is in place.',
+    'The report is comprehensive\n\n        income is covered later.',
+    'Comprehensive income reporting needs a comprehensive review.',
+  ]) assert.deepEqual(tier1(text), ['comprehensive'], text);
+  assert.deepEqual(tier1('We leverage a comprehensive framework to help every customer reach their goals.'),
+    ['comprehensive', 'leverage']);
+  assert.deepEqual(tier1('The review was non-comprehensive.'), []);
+});
+
+test('#662: a passed-over leverage or comprehensive is not highlighted', () => {
+  const noun = 'The covenant leverage ratio and comprehensive income are in the notes.';
+  const verb = 'We leverage a comprehensive framework to help every customer reach their goals.';
+  const result = AIDetector.analyzeText(`${noun} ${verb}`);
+  assert.equal(result.highlight_sentence_for_ai.length, 1);
+  assert.equal(result.highlight_sentence_for_ai[0].start, noun.length + 1);
+
+  // Every flagged use is highlighted, not only the first.
+  const gap = 'The bus was late. It rained at noon. Lunch was soup.';
+  const twice = AIDetector.analyzeText(`We leverage the cache. ${gap} Teams leverage the queue.`);
+  assert.equal(twice.highlight_sentence_for_ai.length, 2);
 });
 
 test('features: noun findings never inherit verb highlight regions', () => {
@@ -4156,6 +4243,18 @@ test('#505-#507: the new frames stay linear on adversarial input', () => {
   for (const [name, build, base] of attacks) {
     const { small, large } = timeScaling(build, base);
     assert.ok(large < small * 8, `${name}: 4x input took ${(large / small).toFixed(1)}x time (${small.toFixed(1)}ms vs ${large.toFixed(1)}ms)`);
+  }
+});
+
+test('a run of abbreviation dots after "not simply" scans in bounded time', () => {
+  // Two branches of NP_CLAUSE_CHAR once matched the same dot, so each extra
+  // "v." doubled the scan. 24 of them took over 3 s; now it is milliseconds.
+  const lead = 'The team met on Monday to review the plan. It is not simply ';
+  for (const token of ['v.', 'p.', 'u.s.']) {
+    const started = performance.now();
+    AIDetector.analyzeText(lead + token.repeat(24));
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed < 1000, `24 x "${token}" took ${elapsed.toFixed(0)}ms`);
   }
 });
 
@@ -7799,13 +7898,16 @@ test('#501: malformed, ambiguous, multiline, non-blank-bounded, and fence-crossi
     ['tag inside comment', '<!-- <div> -->\n\n' + fence + '\n\n' + DASH_PROSE, [1], [1]],
     ['extra --> inside comment', '<!-- a --> b -->\n\n' + fence + '\n\n' + DASH_PROSE, [1], [1]],
     ['angle bracket > inside comment', '<!-- a > b -->\n\n' + fence + '\n\n' + DASH_PROSE, [1], [1]],
-    ['HTML5 --!> closer', '<!-- a --!>\n\n' + fence + '\n\n' + DASH_PROSE, [1], []],
+    // CommonMark ends a comment block only at "-->", so these two run to the end
+    // of the text: the list-item fence stays refused, and its closer line opens
+    // no fence in raw HTML, so plain mode reads all the text (#501).
+    ['HTML5 --!> closer', '<!-- a --!>\n\n' + fence + '\n\n' + DASH_PROSE, [5], []],
     ['HTML5 --!> before -->', '<!-- a --!> b -->\n\n' + fence + '\n\n' + DASH_PROSE, [1], [1]],
     ['abbreviated <!-->', '<!-->\n\n' + fence + '\n\n' + DASH_PROSE, [1], [1]],
     ['abbreviated <!--->', '<!--->\n\n' + fence + '\n\n' + DASH_PROSE, [1], [1]],
     ['abbreviated <!--> with trailing -->', '<!--> x -->\n\n' + fence + '\n\n' + DASH_PROSE, [1], [1]],
     ['abbreviated <!---> with trailing -->', '<!---> x -->\n\n' + fence + '\n\n' + DASH_PROSE, [1], [1]],
-    ['unclosed comment before fence', '<!-- unclosed\n\n' + fence + '\n\n' + DASH_PROSE, [1], []],
+    ['unclosed comment before fence', '<!-- unclosed\n\n' + fence + '\n\n' + DASH_PROSE, [5], []],
     ['unclosed comment after fence', fence + '\n\n' + DASH_PROSE + '\n\n<!-- unclosed', [1], [1]],
     ['multiline comment', '<!--\nnote\n-->\n\n' + fence + '\n\n' + DASH_PROSE, [1], [1]],
     ['4-space indented comment', '    <!-- note -->\n\n' + fence + '\n\n' + DASH_PROSE, [1], [1]],
@@ -7854,11 +7956,11 @@ test('#501: malformed, ambiguous, multiline, non-blank-bounded, and fence-crossi
     }
   }
 
-  // A multiline HTML comment wrapping a list-item fence stays refused (plain sees the fence
-  // unmasked as before; rendered-markdown masks the entire comment so prose after it is read).
+  // A multiline HTML comment wrapping a list-item fence stays refused (plain reads the comment
+  // text, and the closer line opens no fence there; rendered-markdown masks the entire comment).
   const wrappedByComment = '<!--\n' + fence + '\n-->\n\n' + DASH_PROSE;
   for (const doc of [wrappedByComment, wrappedByComment.replace(/\n/g, '\r\n')]) {
-    assert.deepEqual(dashCount(doc, 'plain'), [1], 'multiline comment wrapping list fence stays refused in plain');
+    assert.deepEqual(dashCount(doc, 'plain'), [5], 'multiline comment wrapping list fence stays refused in plain');
     const rendered = AIDetector.analyzeText(doc, { sourceMode: 'rendered-markdown' });
     assert.equal(rendered.stats.maskedHtmlComments, 1, 'multiline comment wrapping list fence is masked in rendered-markdown');
     assert.deepEqual(dashCount(doc, 'rendered-markdown'), [4], 'prose after multiline comment is read in rendered-markdown');
@@ -8563,6 +8665,162 @@ test('differential snapshots: a missing property differs from one set to undefin
     assert.equal(checker.check('g', 'case', 'plain', lookalike), 'case (plain)', 'a literal marker-shaped object must not match undefined');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// #501: a fence line inside an HTML block is raw HTML text (CommonMark 4.6), so
+// it must not hide the prose after the block.
+const FENCE_IN_HTML_501 = [
+  ['div', '<div>\n~~~\n</div>'],
+  ['div, backticks with an info string', '<div class="note">\n```js\n</div>'],
+  ['uppercase tag', '<DIV>\n~~~\n</DIV>'],
+  ['closing tag starts the block', '</div>\n~~~'],
+  ['multi-line comment', '<!--\n~~~\n-->'],
+  ['comment closed on the fence line', '<!--\n~~~ -->'],
+  ['comment with a blank line', '<!--\nnote\n\n~~~\n\n-->'],
+  ['pre with a blank line', '<pre>\n\n~~~\n</pre>'],
+  ['processing instruction', '<?php\n\n~~~\n?>'],
+  ['declaration', '<!DOCTYPE\n~~~\nhtml>'],
+  ['CDATA', '<![CDATA[\n\n~~~\n]]>'],
+  ['block right after a paragraph', 'Intro text.\n<div>\n~~~\n</div>'],
+  ['a closer of the wrong character', '<div>\n~~~\n```\n</div>'],
+  ['comment inside a div', '<div>\n<!-- note -->\n~~~\n</div>'],
+  ['blockquote-shaped line inside a div', '<div>\n> quoted text\n~~~\n</div>'],
+  ['zero-width character before the fence', 'a\u200Bb <i>x</i>\n\n<div>\n~~~\n</div>'],
+  ['div after frontmatter', '---\ntitle: x\n---\n\n<div>\n~~~\n</div>'],
+  ['lone inline tag', '<b>\n~~~\n</b>'],
+  ['lone tag with attributes', 'Intro.\n\n<a class=x href="/y" hidden>\n~~~\n</a>'],
+  ['lone closing tag', '</span>\n~~~'],
+  ['lone tag after an HTML block', '<!-- note -->\n<b>\n~~~\n</b>'],
+  ['pre after an indented lone tag that may be in a list', '- item\n> quote\n\n  <b>\n<pre>\n~~~\n</pre>'],
+  ['lone tag after a heading', '# Heading\n<b>\n~~~\n</b>'],
+  ['lone tag after a heading underline', 'Heading\n---\n<b>\n~~~\n</b>'],
+  ['lone tag after a thematic break', '***\n<b>\n~~~\n</b>'],
+  ['lone tag after a closed fence', '```\ncode\n```\n<b>\n~~~\n</b>'],
+  ['indented tag after a fence holding a list-shaped line', '~~~\n- example\n~~~\n\n  <div>\n~~~\n</div>'],
+  ['indented tag after an HTML block holding a list-shaped line', '<pre>\n- example\n</pre>\n\n  <div>\n~~~\n</div>'],
+  ['indented tag after a list and a heading', '- item\n# Heading\n  <div>\n~~~\n</div>'],
+  ['indented tag', '  <div>\n  ~~~\n  </div>'],
+  ['indented tag after a list has ended', '- item\n\nText.\n\n  <div>\n~~~\n</div>'],
+  ['comment opener in a code span', '<div>\n`<!--`\n~~~\n</div>'],
+  ['comment opener in indented code', '<pre>\n\n    `<!--`\n~~~\n</pre>'],
+  ['two comments on one line', '<div>\n<!-- a --> <!-- b\n~~~\n-->\n</div>'],
+  ['ignore region inside a comment-free div', '<div>\n<!-- avoid-ai-writing:ignore-start -->\nspecimen\n<!-- avoid-ai-writing:ignore-end -->\n~~~\n</div>'],
+];
+
+test('#501: a fence line inside an HTML block does not hide the prose after it', () => {
+  for (const [name, block] of FENCE_IN_HTML_501) {
+    for (const eol of ['\n', '\r\n', '\r']) {
+      const text = `${block}\n\n${DASH_PROSE}`.replace(/\n/g, eol);
+      for (const sourceMode of ['plain', 'rendered-markdown']) {
+        assert.deepEqual(dashCount(text, sourceMode), [4], `${name} (${sourceMode}, ${JSON.stringify(eol)})`);
+      }
+    }
+  }
+});
+
+test('#501: fences that are not cut off by an HTML block still mask their code', () => {
+  const code = '~~~\nx — y\n~~~';
+  const cases = [
+    ['blank line ends the block', `<details>\n<summary>Log</summary>\n\n${code}\n\n</details>`],
+    ['after a closed block', `<div>\nhi\n</div>\n\n${code}`],
+    ['after a one-line comment', `<!-- note -->\n${code}`],
+    ['opened and closed inside one block', `<div>\n${code}\n</div>`],
+    ['opened and closed inside a comment', `<!--\n${code}\n-->`],
+    ['HTML inside a fence', '~~~html\n<div>\nx — y\n~~~'],
+    ['inline tag in a paragraph', `Some <div> text.\n\n${code}`],
+    ['tag name that only starts like a block tag', `<divider>\n\n${code}`],
+  ];
+  for (const [name, block] of cases) {
+    for (const sourceMode of ['plain', 'rendered-markdown']) {
+      assert.deepEqual(dashCount(`${block}\n\n${DASH_PROSE}`, sourceMode), [4], `${name} (${sourceMode})`);
+    }
+  }
+  // Must still hide: each fence is unclosed and outside any HTML block. An
+  // indented tag after a list item may belong to it, so it keeps the earlier
+  // reading, and a lone inline tag cannot interrupt a paragraph.
+  const hidden = [
+    ['after a closed block', '<div>\nhi\n</div>\n\n~~~'],
+    ['after a blank line in the block', '<div>\n\n~~~'],
+    ['a tag inside an ignore region', '<!-- avoid-ai-writing:ignore-start -->\n<textarea>\n<!-- avoid-ai-writing:ignore-end -->\n\n~~~'],
+    ['a tag inside an indented block', '  <div>\n<pre>\n\n~~~'],
+    ['an indented tag in a list item', '- item\n\n  <div>\n  ~~~\n  </div>'],
+    ['a list inside a list item\'s unclosed fence', '- item\n\n  ```\n- item two\n\n  ```\n  <div>\n  ~~~\n  </div>'],
+    ['a lone inline tag after text', 'Text\n<b>\n~~~\n</b>'],
+    ['a tag followed by text', '<b> text\n~~~\n</b>'],
+    ['a malformed tag', '<b =x>\n~~~\n</b>'],
+    ['a no-break space after a block tag name', '<div\u00a0a>\n~~~'],
+    ['a no-break space after a code tag name', '<pre\u00a0a>\n~~~'],
+    ['a tag in frontmatter', '---\ntitle: x\n<pre>: value\n---\n~~~'],
+    ['a comment in a frontmatter value', '---\nnote: |\n<!-- open\n---\n~~~'],
+  ];
+  for (const [name, block] of hidden) {
+    for (const sourceMode of ['plain', 'rendered-markdown']) {
+      assert.deepEqual(dashCount(`${block}\n\n${DASH_PROSE}`, sourceMode), [], `${name} (${sourceMode})`);
+    }
+  }
+});
+
+test('#501: an ignore marker after a fence line in an HTML block is read', () => {
+  const text = `<div>\n~~~\n</div>\n\n<!-- avoid-ai-writing:ignore-start -->\n\n${DASH_PROSE}\n\n<!-- avoid-ai-writing:ignore-end -->\n\n${DASH_PROSE}`;
+  for (const sourceMode of ['plain', 'rendered-markdown']) {
+    assert.equal(AIDetector.analyzeText(text, { sourceMode }).stats.ignoredRegions, 1, sourceMode);
+    assert.deepEqual(dashCount(text, sourceMode), [4], sourceMode);
+  }
+});
+
+test('#501: a fence line in a comment inside an HTML block pairs with none outside it', () => {
+  const block = '<div>\n<!-- note\n~~~\n-->\n~~~\n</div>';
+  assert.deepEqual(dashCount(`${block}\n\n${DASH_PROSE}`, 'rendered-markdown'), [4]);
+  const later = `${block}\n\n<!-- a — b -->\n\n${DASH_PROSE}`;
+  const r = AIDetector.analyzeText(later, { sourceMode: 'rendered-markdown' });
+  assert.equal(r.stats.maskedHtmlComments, 2);
+  assert.deepEqual(dashCount(later, 'rendered-markdown'), [4]);
+  // A "<!--" inside code opens no comment.
+  for (const code of ['`<!--`', '<code><!--</code>']) {
+    const pair = `<div>\n${code}\n~~~\n</div>\n\n<!-- avoid-ai-writing:ignore-start -->\n\nx\n\n<!-- avoid-ai-writing:ignore-end -->`;
+    assert.equal(AIDetector.analyzeText(pair, { sourceMode: 'plain' }).stats.ignoredRegions, 1, code);
+  }
+  // The ignore-marker scan skips comments in plain mode too.
+  const ignored = `${block}\n\n<!-- avoid-ai-writing:ignore-start -->\n\n${DASH_PROSE}\n\n<!-- avoid-ai-writing:ignore-end -->\n\n${DASH_PROSE}`;
+  for (const mode of ['plain', 'rendered-markdown']) {
+    assert.equal(AIDetector.analyzeText(ignored, { sourceMode: mode }).stats.ignoredRegions, 1, mode);
+    assert.deepEqual(dashCount(ignored, mode), [4], mode);
+  }
+});
+
+test('#501: a backtick line with a backtick in its info string opens no fence in the comment scan', () => {
+  // CommonMark 4.5; the other fence trackers already read it this way.
+  for (const before of ['<div>\n```bad`info\n~~~\n</div>', '```npm install``` is the first step.']) {
+    const text = `${before}\n\n<!-- a note — with a dash -->\n\n${DASH_PROSE}`;
+    const r = AIDetector.analyzeText(text, { sourceMode: 'rendered-markdown' });
+    assert.equal(r.stats.maskedHtmlComments, 1, before);
+    assert.deepEqual(dashCount(text, 'rendered-markdown'), [4], before);
+  }
+});
+
+test('#501: a no-break space line in an ignore region does not end an HTML block', () => {
+  const text = `<div>\n<!-- avoid-ai-writing:ignore-start -->\n\u00a0\n<!-- avoid-ai-writing:ignore-end -->\n~~~\n</div>\n\n${DASH_PROSE}`;
+  for (const mode of ['plain', 'rendered-markdown']) assert.deepEqual(dashCount(text, mode), [4], mode);
+});
+
+test('#501: a fence line ending in a no-break space closes no fence in the marker scan', () => {
+  const code = '~~~\ncode\n~~~\u00a0\n<!-- avoid-ai-writing:ignore-start -->\n~~~';
+  for (const before of ['', '<div>\n~~~\n</div>\n\n']) {
+    for (const mode of ['plain', 'rendered-markdown']) {
+      assert.deepEqual(dashCount(`${before}${code}\n\n${DASH_PROSE}`, mode), [4], `${mode} ${before}`);
+    }
+  }
+});
+
+test('#501: HTML block scanning stays linear', () => {
+  const shapes = {
+    closed: (n) => '<div>\n~~~\n</div>\n\n'.repeat(n),
+    unclosed: (n) => '<!--\n~~~\n' + '<div>\n```\n'.repeat(n),
+  };
+  for (const [name, build] of Object.entries(shapes)) {
+    const { small, large } = timeScaling((n) => `${build(n)}\n${DASH_PROSE}`, 300);
+    assert.ok(large < small * 8, `${name}: ${large.toFixed(1)}ms vs ${small.toFixed(1)}ms`);
   }
 });
 

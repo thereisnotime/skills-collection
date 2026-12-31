@@ -16,6 +16,7 @@ import { finishedGoal } from "../workspace/index.ts";
 import { standInForge, STAND_IN_APP_ID } from "../integrations/git_plain.ts";
 import { withStandInForges } from "../integrations/other_hosts.ts";
 import { appendRun, appendOutcome, repoRecord, repoId } from "../util/repo_record.ts";
+import { historyDir } from "../commands/verify_pr_history.ts";
 import { confirmJourney } from "./journeys.ts";
 import { STATUS_NAME, allowAlone, trustedApp, deliverOn } from "./merge_policy.ts";
 import { rehearsedCommit } from "./providers.ts";
@@ -44,7 +45,7 @@ export async function runDeliveryTour(json: boolean): Promise<number> {
   const root = realpathSync(path), bin = join(root, "bin"), home = join(root, "home"), tmp = join(root, "tmp");
   for (const dir of [bin, home, tmp]) mkdirSync(dir, { mode: 0o700 });
   symlinkSync(process.execPath, join(bin, "bun"));
-  for (const tool of ["git", "node", "python3"]) {
+  for (const tool of ["git", "node"]) {
     const exe = Bun.which(tool);
     if (exe) symlinkSync(realpathSync(exe), join(bin, tool));
   }
@@ -64,21 +65,27 @@ export async function runDeliveryTour(json: boolean): Promise<number> {
   const child = Bun.spawn([process.execPath, "--no-install", "--no-env-file", "--config=/dev/null", "-e",
     `await (await import(${JSON.stringify(import.meta.path)})).runStore()`],
     { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "ignore", detached: true });
-  let interrupted = 0, timer: ReturnType<typeof setTimeout> | undefined;
+  let interrupted = 0, timer: ReturnType<typeof setTimeout> | undefined, drain: ReturnType<typeof setTimeout> | undefined;
   const stop = (status: number) => {
     if (interrupted) return;
     interrupted = status;
     try { child.kill("SIGTERM"); } catch { /* the worker exited */ }
     timer = setTimeout(() => killGroup(child.pid, "SIGKILL"), 210_000); // includes the 180s app startup timeout and stop
   };
-  const interrupt = () => stop(130), terminate = () => stop(143);
+  const interrupt = () => stop(130), terminate = () => stop(143), hangup = () => stop(129); // closing the terminal
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);
+  process.on("SIGHUP", hangup);
   const events: { step: string; words: string; sample: true }[] = [];
   try {
     const decoder = new TextDecoder();
     let pending = "";
-    for await (const bytes of child.stdout) {
+    // Once the worker has ended, only drain what it wrote: a process it left behind can hold the pipe open for ever.
+    const reader = child.stdout.getReader();
+    void child.exited.then(() => { drain = setTimeout(() => { reader.cancel().catch(() => {}); }, 500); });
+    for (;;) {
+      const { done, value: bytes } = await reader.read();
+      if (done) break;
       const lines = (pending + decoder.decode(bytes, { stream: true })).split("\n");
       pending = lines.pop()!;
       for (const line of lines) {
@@ -86,22 +93,25 @@ export async function runDeliveryTour(json: boolean): Promise<number> {
         const event = JSON.parse(line.slice(ROW.length));
         if (typeof event?.step !== "string" || typeof event.words !== "string") continue;
         events.push({ ...event, sample: true });
-        if (!json) console.log("Sample: " + event.words);
+        if (!json && interrupted !== 129) console.log("Sample: " + event.words); // after a hangup nobody is there to read
       }
     }
     const rc = await child.exited, last = events.at(-1)?.step;
     const ok = !interrupted && rc === 0 && last === "complete";
     const error = interrupted ? "The local example stopped at your request." :
-      !last || last === "start" ? "The example could not start. Check local Git, Node, Python 3 and temporary folder access." :
+      !last || last === "start" ? "The example could not start. Check local Git, Node and temporary folder access." :
       `The example stopped after '${last}'. Check local Git and loopback access. No live service was used.`;
+    if (interrupted === 129) return interrupted;
     if (json) console.log(JSON.stringify({ ok, events, simulated, ...(!ok ? { error } : {}) }));
     else if (!ok) process.stderr.write("loki: " + error + "\n");
     return interrupted || (ok ? 0 : 1);
   } finally {
     if (child.exitCode === null && child.signalCode === null) { stop(1); await child.exited; }
     clearTimeout(timer);
+    clearTimeout(drain); // after the worker has ended, so the timer it arms then is cleared too
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", terminate);
+    process.off("SIGHUP", hangup);
   }
 }
 
@@ -269,7 +279,7 @@ async function buildShop(root: string, services: Service[], tell: Tell, signal: 
 
 type Shop = Awaited<ReturnType<typeof buildShop>>;
 
-// Only the stand-in's review history is simulated. Its prior commits exist and have no verdict or signature.
+// Only the stand-in's review history and planted-fault record are simulated. Its prior commits exist and have no verdict or signature.
 // Use the ordinary policy check, including its refusal on a new repository. No allowance on any real host.
 async function priorReviews(root: string, dir: string, service: Service) {
   const repo = "standin.test/demo/" + service.id;
@@ -293,6 +303,13 @@ async function priorReviews(root: string, dir: string, service: Service) {
       edit: { kind: "as-delivered", commits: 0, base_merges: 0, files: 1, added: 1, deleted: 1, names: [] }, reverted: false, checks: null, later_fix: false,
       review: { others: 1, approvals: 1, asked: 0, rounds: 0, own: 0, open_minutes: null } });
   }
+  // The planted-fault record is simulated too: no wrong version was built or judged here, and every file says so.
+  const planted = historyDir(dir, "demo/" + service.id, "planted"), at = new Date().toISOString();
+  mkdirSync(planted, { recursive: true });
+  write(join(planted, "job.json"), JSON.stringify({ simulated: true, schema: "loki.verify-pr-planted/1", repo: "demo/" + service.id, host: "standin.test",
+    pid: 0, started_at: at, ended_at: at, prs: [101], versions: null }));
+  write(join(planted, "pr-101.json"), JSON.stringify({ simulated: true, pr: 101, done: true, not_made: 0,
+    rows: Array.from({ length: 10 }, (_, i) => ({ pr: 101, id: "example-" + i, kind: "removed", file: null, lines: null, wrong: true, suite: "fail", check: "failed", reason: "simulated", seconds: 0 })) }));
   const permission = await allow();
   assert(permission.ok, permission.say);
   const check = ".loki/journeys/stock.mjs";
@@ -350,13 +367,15 @@ async function mergeShop(root: string, services: Service[], built: Shop, tell: T
   const entries: LocalRehearsalEntry[] = [];
   for (const [i, s] of services.entries()) entries.push(await worker(root, s, built.steps[i]!));
   const local = localRehearsalHost(entries, process.env);
+  // A member asks for the signed merge order through the checkouts on this machine; a real run lists the program's home there.
+  repoRecord(built.home);
   const pass = async (mode: "plan" | "admit" | "advance") => {
     signal.throwIfAborted();
     const step = await rehearseMergePass(built.home, built.ask, local, mode, process.env);
     signal.throwIfAborted(); // wait for withAppAt to stop even a detached server before returning
     return step;
   };
-  tell("rules", "A new store cannot merge unattended. The example now supplies ten simulated earlier reviews per service and a local owner policy.");
+  tell("rules", "A new store cannot merge unattended. The example now supplies ten simulated earlier reviews per service, a simulated planted-fault record and a local owner policy.");
   const commits: string[] = [];
   for (const [i, entry] of entries.entries()) {
     const { sourceDir, workerDir, forge, pin, head, base } = entry, { id, base: before } = services[i]!;
@@ -601,9 +620,12 @@ export async function runStore() {
   assert.equal(Bun.which("claude"), join(root, "bin", "claude"));
   const controller = new AbortController(), { signal } = controller, stop = () => controller.abort();
   process.on("SIGTERM", stop);
+  let toldAt = performance.now();
   const tell: Tell = (step, words, data) => {
     signal.throwIfAborted();
-    process.stdout.write(ROW + JSON.stringify({ step, words, ...data }) + "\n");
+    const now = performance.now(), since_previous_ms = Math.round(now - toldAt); // where the time went: what ran between the line before and this one
+    toldAt = now;
+    process.stdout.write(ROW + JSON.stringify({ step, words, ...data, since_previous_ms }) + "\n");
   };
   try {
     tell("start", explain, { simulated });

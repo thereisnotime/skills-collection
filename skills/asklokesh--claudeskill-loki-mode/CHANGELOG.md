@@ -5,6 +5,697 @@ All notable changes to Loki Mode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v13.139.0 - A worker's large upload holds the Hub for less time
+
+### In the queue
+
+- A worker and `loki issues` find the commit identity of a run through the same step, signed in the way the queue says. A machine without `gh` still works without that identity.
+
+### In the Hub
+
+- The events of one upload are looked up and stored together, not one by one. With 500 events in one upload the Hub took 85 ms, before 310 ms, on Postgres (65 and 114 ms on SQLite, one machine, median of nine). Small uploads take about as long as before.
+- The list of work and the list of what needs you no longer start git for every registered repository on each read. What a repository's policy file says is kept until that file changes.
+- Montrics names cards about delivery or a service as that. Before, it called them cards about a change in every repository.
+
+## v13.138.0 - Traffic commands name the build that runs now
+
+### Delivery
+
+- `loki deploy program ID --isolate` and `--restore` give your command the build that is running now, also after a take-back or a later deploy. Before, they named the build the move had put in.
+- After a named approver closes a reversal of a database step that did not run in full, the steps still in the database are not run a second time.
+
+### In the Hub
+
+- `loki control tenancy` refuses an option it does not know and changes nothing. Before, a mistyped option was ignored and the command went on.
+- The reason a reading was refused goes away once that file is gone and the reading was recorded another way.
+- Live updates go on when a Hub answers the list of what needs you without saying what you may do. Before, the page stopped updating itself.
+
+### Checks
+
+- A change to a Python notebook whose cells compile is reported as checked again. Before, the check was listed as not run.
+- On a Linux machine without `ss` or `netstat`, a proof that starts a server can run. Loki reads the listening ports from the system itself. A port held by a process that is not yours is still refused.
+
+## v13.137.0 - The delivery tour runs to its end, and onboarding names your test command
+
+### First use
+
+- `loki tour --delivery` goes through the merges, the release and the rollback of its local shop again. Before, it stopped before its first merge. It no longer needs Python 3.
+- `loki onboard` names a test command for Maven, Gradle, .NET, Swift, Elixir, Ruby, PHP, CMake and bats projects too. It reads files only and runs nothing.
+
+### Delivery
+
+- A rollback in phases goes on past its first service.
+
+## v13.136.0 - Every command starts, and says what is wrong when it cannot
+
+### Commands
+
+- An option given without its value now says so. Before, many commands ended with nothing said.
+- Loki finds the bun that npm installs beside it, so npx and an install in a project folder start without a bun of your own.
+- `loki edit` shows its message and summary when a change fails, `loki config init` says when no choice was read, and `loki diff` names arguments git refused.
+- `loki start --deploy` and the options like it, given without a goal, say that they go with one.
+
+### Repaired
+
+- Reading the config as root could remove `/dev/null` from the machine. It no longer touches it.
+- A React file is no longer called untyped only because the JSX types of its project are not loaded.
+
+### In the Hub
+
+- The Hub's style sheets are smaller, and buttons, tables and cards share one look. The buttons of a goal's evidence are the standard ones now, and keep two columns on a phone.
+
+## v13.135.0 - Everyone who may read a repository sees what changed for customers
+
+### In the Hub
+
+- What changed for customers and the links of a journey are open to everyone who may read the repository, not only to the owner of the Hub. Each person sees their own repositories only, and the page says which. Adding a link stays the owner's.
+- Starting a playbook with a request id shows and records the work item it started. Before, the item was left without its id.
+
+### Goals
+
+- The account of a goal that has just finished counts the days up to its end. Before, it had no end date at that moment.
+
+## v13.134.0 - Long changes are read in parts, and pods ask only your cluster's DNS
+
+### Security
+
+- With network policies on, some pods of the chart could reach any address on port 53. In `values-enterprise.yaml` and `values-airgap.yaml` that was every destination. Every rule the chart writes for names now reaches the cluster's DNS pods only.
+- **Before you upgrade:** on OpenShift, with a node-local DNS cache, or where nodes give pods a cloud address to ask, set `security.networkPolicy.dns` first, or names stop resolving. `deploy/helm/cluster.py check` says STOP when the rule does not reach your DNS. An egress list you wrote yourself is used as written; put `- clusterDNS: true` in it to use the same rule. See "Cluster DNS" in `deploy/helm/README.md`.
+
+### Reviews
+
+- With a review size limit set, a long change is cut to that limit and then read in parts. Before, it went as one argument, which Linux refuses over 128 KiB, and the change was not reviewed. When a change was cut, the answer says so.
+- `loki review eval` sends a prompt over that size on standard input.
+
+### In the Hub
+
+- A Hub that is closing no longer writes a failure on a change across repositories. The next Hub goes on with it.
+- With Signals on, a payment that does not match its order is told to the channels you chose, once, and once more each time it comes back. No order number and no amount is sent.
+
+## v13.133.0 - Maven, Gradle and .NET suites run in loki verify, and deleting an organisation works on Postgres
+
+### Security
+
+- When Loki checks a Gradle repository it has Gradle run a small script that prints each test's result. That script lay at a fixed path in the shared temp folder, so on a machine used by several accounts another account could have put its own script there first. It now lies in a folder only your account can write, and is removed when Loki ends.
+- The Hub checks that an address for events or for a station is a public one, then sent to it by name. Whoever runs the name server of that address could have answered differently the second time and had a signed event posted inside your network. The Hub now sends to the very address it checked.
+
+### Checks
+
+- `loki verify` runs a Maven, Gradle, .NET or plain javac suite. Before, it said that no test framework was detected. A correct fix in Java, .NET, mocha, ava or a custom npm script reads CONCERNS today, because Loki has no before and after proof for those, and the answer says so.
+- When tests or a build stop because a package is missing, the answer names the package.
+- In a repository whose test runner Loki does not know, it says how to have your own tests run.
+
+### Goals and work
+
+- Giving a goal in the same words goes on with its open pull request also when a later run had already gone on with it. Before, a second pull request could be started.
+
+### In the Hub
+
+- On a Hub that keeps its data in Postgres, previewing or deleting an organisation could stop with a database type error once history had been moved between organisations. Both work.
+- On a Hub on your own computer, an organisation's admin can press Revoke or End sign-in on Access. Before, the button was refused. Keys of the Hub's owner and of workers stay the owner's to revoke.
+- A team that spent nothing reads the same on Metrics and on Teams. Metrics said $0.00 where nothing had been measured.
+- Runners says "Not known" for Running now until the work was counted.
+- A repair in packages/control-plane/src/server/routes/montrics.ts.
+
+### Deploy
+
+- Removing a database column after old queue jobs have drained can be rehearsed on a PostgreSQL server on your own machine, with `"engine": "postgres"` beside `drain`. Preview and staging rehearsals only.
+
+### Before and after pictures
+
+- On Linux the line that something the app started may still run could be left out. It is said again.
+
+## v13.132.0 - A restored organisation remembers who was removed, and the Hub's lists are faster
+
+### Security
+
+- `loki control backup <file> --org <id>` did not carry who was removed from the organisation. After such a copy was restored and company sign-in was set up again, a removed person who can still sign in at your identity provider was let in as a new viewer. The copy now carries it. Copies of the whole Hub were not affected.
+- If you restored an organisation from its own copy, look at Access and remove again whoever should not be there. An older copy still restores, and says that it does not know who was removed.
+
+### Installed with the chart
+
+- `loki control backup` works inside a Hub installed with the chart, for a store in a file. It checks that the Hub at that address has that very file open.
+- A written request that is queued to a chart worker runs. Before, each one stopped with "git identity is not set".
+
+### In the Hub
+
+- Lists, counts and searches answer faster on a large store. In our own test with 10,000 runs, 20 readers and 50 writers on a file store, 10 of 57 requests took over a second for the slowest twentieth of calls, down from 40. On Postgres under that load all 57 still do.
+- "Running now" on Runners matches the Running tab, and the checks page lists the repositories with the most work first.
+
+### Runs on Linux
+
+- What a run started is stopped at its end even when the machine's clock is corrected meanwhile. Before, a process could be left running and be reported as stopped.
+
+## v13.131.0 - Every command answers --help, and a yes to a deploy can be taken back
+
+### At the terminal
+
+- `loki <command> --help` and `loki help <command>` answer for every command and do no work. Before, many ended with an error and some ran the command.
+- `loki deploy yes --target T --environment E --by NAME --withdraw` takes back your own yes. Without `--commit` it takes back every yes of yours for that target and environment. A move that has not written yet stops. What is already deployed is not changed, and its checks and rollback go on. The Hub shows a yes that was taken back.
+- A spec file that is not there is reported as missing. Before, it was reported as an encoding fault.
+- `loki sandbox start` without `jq` says so before it makes anything.
+
+### Deploys to Kubernetes
+
+- When the cluster refuses an update because another controller changed the Deployment, and the change moves no data, the same command works again once that other change is undone. Nothing retries by itself.
+- Before an upgrade, `cluster.py check` stops a move to Recreate that Helm 4 would refuse, and says how to get there in two steps. It no longer stops Job installs that Helm carries out.
+
+### In the Hub
+
+- When some sessions have no full price, Metrics and its copied summary say "at least" that amount, and how many sessions have no price.
+- Home and Runners no longer ask for things an operator may not read.
+
+### Known fault
+
+- `loki tour --delivery` stops partway from the installed package and ends with exit 1. The docs say so until it is repaired.
+
+## v13.130.0 - Home, loki and the pull request say what changed, what waits and what happens next
+
+### In the Hub
+
+- Opening and closing a decision keeps your tab, your filters and your place, also after Back or a reload.
+- After you decide, you read what was recorded and can open the work. Before, you were told only that the item was gone from the list.
+- A viewer no longer sees other people's items as their own.
+- A running item shows its next stage, and queued work is listed.
+- "What changed for customers" follows the repository filter and says when a time is not known. It is for the owner only, and now says so.
+
+### At the terminal
+
+- `loki` alone lists what waits on the Hub, with a link, and what was last finished and merged. When the Hub does not answer or does not let you read, it says that is not known. It no longer says that nothing needs you when it could not look.
+- `loki` and `loki runs` cover every checkout Loki has recorded, and say how many folders were not looked into.
+- A review question you already answered, here or in the Hub, is not asked again when it was all that held the run.
+- When the record of a goal cannot be written because of its folder or its lock, the goal stops and says so. Before, that was a warning and the work could go on without a record.
+
+### On the pull request
+
+- It says who is affected and how, taken from the labelled lines of your request, or that the request does not say. The words are copied only onto a private repository.
+- It says that this run deploys nothing, and that what your own pipeline does is not known.
+- On a private repository, with `LOKI_CONTROL_PUBLIC_URL` set, it links the run's page in the Hub.
+
+### In 13.129.0, and missing from its notes
+
+- A command that Loki stops no longer keeps the run waiting for a child process it left behind.
+- A check that needs a database works on a machine without the `en_US.UTF-8` locale.
+- With `LOKI_E10_DEFAULT_BUDGETS=1` on Linux, a large change can be reviewed by Claude again. The receipt says what the review did not see.
+- On Linux, cleanup after a run finds a process that was started in the run's first second.
+- Once a newer Loki has changed the Hub's store, an older one from 13.129.0 on refuses in more places, and changes nothing there: `loki audit export`, `loki control prune --dry-run`, `loki control drill`, `loki answer --accept` and the Hub's ask tools.
+- A .NET library counts as tested only when a test project really refers to it.
+- The Python and TypeScript SDKs report an answer that is not from a Hub, or no answer, as an error with its reason. The MCP server marks a failed call as failed, with its reason.
+- `loki acp` refuses a file or a relative path as the working folder.
+- A healing gate that blocks because a boundary changed says so and shows the report. Before, it ended with no output.
+- Adding a repository that has nothing to read says that it is not searchable.
+
+## v13.129.0 - Your cost limit holds through a restart, Metrics answers five questions, and Bitbucket Cloud works
+
+### Correction
+
+- 13.127.0 said that `loki verify-pr` reads pull requests on Bitbucket Cloud. It refused them as coming from another host. It reads them from this version on.
+
+### Before you upgrade
+
+- `budgets.per_run_usd` in `loki.yaml` now caps a run, like `budgets.per_run`. The old example file set it to 5, and that now caps `loki start` too.
+- Runs whose process ended early, from before this version too, appear in Needs you with the reason. You can start them again or set them aside.
+- The first start adds indexes to the Hub's store. Copy the Hub first, as before every upgrade.
+
+### Cost limits
+
+- A long goal keeps the limit you set with `--max-cost` through a restart and through Continue in the Hub. A new `--max-cost` replaces it. "Go on with no limit" lifts it, while a limit in `loki.yaml` still applies.
+- A rerun in a fresh worktree counts what an earlier run spent before the budget stopped it. A lower limit given on `--resume` holds.
+
+### What changes for you
+
+- `loki start --attempts` keeps each attempt's change as a patch and prints where. The winner's pull request says why the others lost. A patch that looks like it holds a secret is not written.
+- A start refused before it began reads NOT STARTED with its reason, and `loki queue run` keeps it queued.
+- When Docker, GitHub or git is the problem on a first run, Loki says which part is wrong and what to do.
+
+- The agreement before a run shows its spend and time limits, and any fact given two ways, such as two owners or two deadlines. A disputed fact asks for your approval at the terminal. A run with nobody at the terminal does not stop for it.
+- `loki status` shows a single run's agreement after a restart. The pull request shows it too, and says whether a person approved it.
+- `loki compare-fixes` compares two or more fixes for one base commit with the same checks, in containers with no network. It is new and not yet in the main help.
+- A .NET repository split into projects is checked again: each test file runs against its own project, and a library counts as tested when the test projects that use it pass.
+- A Maven or Gradle module that the root build includes is checked from the root, for that module only.
+
+### In the Hub
+
+- Metrics opens with five answers for a week: what was worked on, what shipped, what it cost, what failed and what needs a decision. Step to an earlier week, or copy the summary. They replace the number tiles.
+- Lists, counts and live updates do less work on a large store. No time was measured.
+- A company tool whose key you forget stops at once. `loki control tools` shows each tool's state, and turns writing on or off.
+- On a Hub without organisations, error reports and chat find the repositories on your computer. Before, the Hub took them as not its own.
+- A question answered elsewhere is closed in its chat thread, and a channel told about a production problem hears when it is well again.
+- A run that was held or is not proven says so on its Jira, Linear or ServiceNow ticket, and no longer moves the ticket to done.
+- A goal preview comes back after a reload. A preview that was lost or changed gives your words back with a next step.
+- A single run's page shows its agreement, with limits and disputes.
+- Montrics shows decision figures with their sample size, and says "not known" where there is no sample.
+- The stop a Hub puts on itself after `loki control restore`, or after its database went back to an earlier state, can be lifted. Before, it answered "no such stop".
+
+### Settings that now do what they say
+
+- `loki config set provider NAME` takes effect. For the budget, the top model tier, the models and the issue provider, `loki config set` saves nothing, prints the line that works and ends with exit 2. Before, it reported success for a value no run read.
+- `loki config example` prints a file that `loki config validate` accepts. `loki report export --sarif` works.
+- In the Hub, search and filters on the Live history, connections and about pages survive a reload and a shared link.
+
+## v13.128.0 - loki rollback and loki deploy start again, and labels say what was checked
+
+### Upgrade if you have 13.126.0 or 13.127.0
+
+- In those two versions `loki rollback`, and `loki deploy` when it shows or runs a host's own command, ended with an error before they began. Both start again. 13.125.0 and earlier are not affected.
+
+### What changes for you
+
+- `loki deploy outcome PROGRAM --report` ends with a non-zero exit when an agreed condition was missed or cannot be read against its window, as it already did for a guard number. It prints one line per condition.
+- When two administrators save the same company sign-in or retention setting, the second save is refused and says the setting has changed.
+
+### What a label says
+
+- The pull request, the terminal and the issue comment say whether an independent review ran, and how the change was checked.
+- They name the head and the target commit the label holds for. `loki verify RUN_ID` says when the target has moved since.
+- A result lowered after the run reads the same in `loki runs`, `loki status`, the audit export and the Hub.
+- A combined pull request from `loki issues` is checked merged with today's target. A conflict, a failure or a moved target holds it.
+- With `loki issues watch --post`, the "checks passed" label comes off a pull request whose head has moved on.
+
+### Pull requests
+
+- `loki address` works on a pull request Loki did not open, when its branch is in the same repository. Without `--post` it lists the open items and starts nothing. With `--post` each fix becomes its own pull request into that branch.
+- The planted check reads outputs named with brackets, such as `outputs['name']`.
+
+### In the Hub
+
+- A company tool call that got no answer shows in Needs you, with "It happened" and "It did not happen".
+- An opened Montrics row links to its pull request.
+- The Work list shows each pull request's state and link, and when it was last read.
+- Words typed into steer, talk, remarks and recurring job forms survive a reload. Secrets are not kept.
+- A service whose review date has come shows in Needs you for the owner.
+- A version with fewer than 10 runs shows no VERIFIED percentage.
+- A wide change whose run process ended keeps showing its pull request state.
+
+### Fixed
+
+- A knowledge search with zoekt installed no longer answers from an index that has not read every repository.
+- Work on a goal with a long name is counted in that goal's figures.
+- A metric or source whose stored name grew when a secret was taken out can be removed again.
+- `loki deploy` no longer files the accessibility check of the old pages under the new build.
+
+## v13.127.0 - Check pull requests on more code hosts, take one over yourself, and see the Hub's health
+
+### What changes for you
+
+- These old names are gone. Each one exits 2 and names what to use: `loki run` (use `loki start`), `loki factory` (`loki start -v`), `loki serve` and `loki api` (`loki control serve`), `loki share` (`loki receipt share <run id>`). Change scripts that still call them.
+- A stopped run no longer starts over because you changed the agent. It stops with exit 2, names the agent it used and says how to go on, or how to start over with `--fresh`.
+- `loki control signals source-add` needs `--yes` to replace a source of the same name.
+- A run whose total cost is not known shows as unknown in `loki status --json` and `loki runs`, not as a figure worked out again.
+- A test suite that passes but leaves no report counts as not checked.
+
+### Pull requests
+
+- `loki verify-pr` takes pull requests on GitLab, Forgejo, Bitbucket Cloud and Azure DevOps as well as GitHub. Linked issues are read on GitHub only.
+- Put the label `loki-hands-off` on a pull request to work on it yourself. Loki starts nothing new there until you remove it.
+- Ask why on a pull request, and the answer comes from that run's record.
+- `loki verify-pr` and a planted run write a statement signed with your machine's key. `loki verify --pubkey KEY FILE` reads it, and `tools/statement-verify.py` checks it with only Python installed.
+- Changed database migrations are read by rules when a change is checked.
+
+### In the Hub
+
+- Settings shows the Hub's own health, problems first, each with its next step.
+- The start preview shows the agreement, and a term nobody gave reads "not given".
+- The plan review and the work page show who and what a change reaches.
+- On a goal, the owner can challenge a result and decide a proposed runbook change.
+- A missed production result stays open, says why and proposes a repair. Nothing starts until a person accepts it.
+- An incident whose recovery nobody measured comes back after 24 hours for a person to confirm.
+- A fact Loki learned has an owner, a review date and a last day you can change.
+- Metrics has a scorecard. A figure without enough data says so.
+- Repairs for keyboard and screen reader use on many screens.
+
+### Many repositories and older systems
+
+- `loki wide` can go on after a stop, and an owner's no gets a clear choice: send it anyway or leave it out.
+- A waiting pull request of a wide change is brought up to date when it conflicts with its base.
+- COBOL, copybook and JCL repositories get the list of what a change reaches, and the question before the build. The list follows calls, copybooks and tables further.
+- A change package for SAP, Salesforce or the mainframe says what was not checked, what was not read and the way back.
+
+### Running it for a team
+
+- `loki control copy` refuses while a Hub is running, counts every copied table on both sides, and leaves the old file stopped.
+- A worker asked to leave finishes the item it holds.
+- `loki control upgrade-preview` lists what an upgrade would change in the store. `loki control leave` helps you take your records out.
+- A copy of the Hub carries the public keys its receipts are checked with, so it can be checked on another computer.
+- After a Postgres failover that lost records, the Hub stops once, also when a second Hub shares the database.
+
+### Fixed
+
+- `loki modernize region`, `loki modernize retire` and `loki modernize <repo> --assess` reach their command.
+- `loki tour --delivery` no longer waits three minutes each time it starts an app.
+- The npm package is smaller.
+
+## v13.126.0 - Connect your company's tools, revoke access from the Hub, and see what a change reaches
+
+### What changes for you
+
+- `loki welcome`, `setup`, `quickstart`, `demo` and `wow` are gone. Each one exits 2 and names what to use. `loki start` is the first command, and `loki tour` still shows Loki at work.
+- One change in many repositories has one way: `loki wide`. Campaigns made from a written instruction stay readable and cannot be started or resumed.
+- Merging a kind of change without a reviewer now also needs wrong versions planted in that repository: at least 10 judged and none passed. An allow given earlier waits until `loki verify-pr --history planted` has run there.
+- An unattended production deploy now needs a target that can guard its own rollback, a healthy recorded running build and no unfinished data change.
+- `loki review eval run` and `report` use a case only after a person allows it with `loki review eval permit`.
+- Settings that nothing reads were removed from `loki config`. A file that still holds one loads, and one line names the setting that is ignored.
+- When a newer version changes the Hub's store, an older Hub that still runs on it stops and says so.
+
+### Connect your company's tools
+
+- In Settings, Connections, an administrator picks a tool from a list and signs in on the vendor's own page, or hands over a key. The sign-in is kept sealed for one organisation.
+- Runs read the linked ticket or page as untrusted text. A link that cannot be read is named.
+- Writing is off for every connection until an administrator turns it on. A tool whose description changed is held until a person looks at it.
+- One tool can be connected more than once, and Forget deletes what the Hub kept.
+
+### In the Hub
+
+- An approval card shows which checks ran, which failed and which did not run, and why this change waits for a person.
+- Revoke a key or end a sign-in under Access. An administrator can save a signed access statement for an auditor.
+- See where data goes, with the region pin and the audit streams.
+- Each production incident shows its steps from cause to recovery, and `loki control signals list` prints the same steps.
+- The Record tab downloads the public key named by a run's receipt.
+- A person who joins a Hub that already has work gets a first task.
+- Words you typed stay when a list refreshes or a save fails.
+
+### Know what a change touches
+
+- In a repository with ABAP, COBOL, Salesforce or SQL, the pull request says what the change reaches, what uses it and what was not read.
+- `loki report scorecard` lists checks whose passes did not hold on merged changes, or that never failed, with their measured time.
+- `loki chat` beside a run answers from that run's own record.
+- A stopped `loki wide` change can go on from where it was, and an owner who closed a pull request is asked about it once.
+- A new incident that waits for a person is told on the channels you chose.
+- Bitbucket Cloud and Azure DevOps can be named as code hosts with a token.
+
+### Fixed
+
+- `loki doctor` no longer passes a tool that is installed but does not start, and its JSON agrees with its text.
+- `loki issues run` with several issues at once now holds each issue, so another run cannot take the same one.
+- Container images hold the files they need, and the `loki` user can write where it must.
+- The SDKs, the GitHub App and loki-seal no longer report work as done when it was not.
+- Many results that were wrong, lost or shown as finished too early in the command line, the Hub, the plugin and the readers of older systems.
+
+### Removed
+
+- Three schemas and the instruction campaigns that nothing used any more, the five first-run commands above, and helper code that no part of Loki called.
+
+### Also new
+
+- `loki metrics` prints how often people asked again and how often work came back.
+- An editor can answer a waiting run and direct it through the MCP server.
+- Drift in cost, models and versions shows on screen.
+- Test counts are read from CTest, XCTest, Swift Testing and Bazel, and packages from Maven, Gradle, .NET and Swift.
+- A failure inside an MCP tool is reported as a failure, not as an empty answer.
+
+## v13.125.0 - More for every role in the Hub, honest records after a miss, and safer work on older systems
+
+### The Hub for every role
+
+- New work keeps its words and options when you close it, and unsent words survive a reload, going back and a new sign-in on the same tab.
+- Two people who edit the same access list or team budget are told, and the last save no longer wins silently.
+- The Hub now shows a stop in force, a failed refresh, lists that were cut short, project and per-person caps, audit stream health, queue depth and runner keys on the screens that already exist.
+- A cost that is not known is shown as unknown, never as zero or as part of a total that looks complete.
+
+### Wrong versions, planted on purpose
+
+- `loki verify-pr --history` can make altered copies of merged changes and judge them with the repository's own tests and with Loki, so you see which wrong versions are caught in your repository. Start, status and stop are in the terminal and on the Loki verify card in the Hub. It shows counts, never a rate, and an unknown result stays unknown.
+
+### Which change let a bug in
+
+- `loki review eval misses` names, for each bug fix, the change that let the bug in and whether each check it passed entered the lines that were fixed later. The same list is on the repository's Knowledge tab. A guess is marked as unconfirmed, and no person is named.
+- A run's page in the Hub lists the merged changes that rested on a check found wrong.
+
+### Older business systems
+
+- `loki modernize <repo> --assess` also reads COBOL programs, copybooks and JCL, and names what it could not read.
+- In a repository with a system the readers know, `loki start` tells the plan what depends on the units it touches, and waits for a person when something there was not read.
+- A deploy target with `"provider": "package"` writes a change package for your own change system and applies nothing.
+- `loki modernize region check` and `compare` compare recorded results of old and new code with a file-based stand-in. A case that did not run is never counted as equal.
+
+### Fixed
+
+- A checklist item with a command now always runs it, a proof that crashed or timed out is "not run", and a later milestone is no longer taken as done from an earlier one.
+- A box session that is stopped brings its work back and removes the box.
+- Helm: a retried workspace seed finishes, a new control token restarts the Hub and its workers, and the charts install in restricted namespaces.
+- Terraform and the composite GitHub actions fail with the real reason and no longer stop a valid deploy.
+- The scorecard counts each run once, and `loki improve` sees runs made in worktrees.
+
+### Removed
+
+- Code in the project model, helper, feature and runner modules that nothing called.
+
+## v13.124.0 - Say what you want in plain words, simpler Hub pages, and a safe way back from a failed release
+
+### Before you upgrade
+
+- Copy the Hub first (`loki control backup`, or your database server's own dump tool).
+- `loki` alone at a terminal now shows what needs you and the one next step. It no longer opens the Hub: use `loki dashboard`.
+- `loki provider show`, `loki provider list` and `loki provider help` now need the Bun engine, which the npm install includes. On a machine with no working bun they exit 1 and say how to fix it.
+- A script that calls `POST /v1/needs/accept-group` must now send `seen`, the items it was shown.
+
+### Plain words at the terminal
+
+- `loki fix the login bug` starts work, `loki check my changes` checks them, `loki stop the run` stops it. Loki says in one line what it will do, then does it. A sentence that is not clear gets one short question, and an empty reply starts nothing.
+- A release sentence only prints the release advice, an undo sentence only prints the plan, and merging by sentence asks first.
+- `loki --why <words>` says how the words were read and which command would run. It starts nothing.
+- `loki help` shows the few things most people need. Everything else is in `loki help all`.
+- Scripts and CI are not affected: without a terminal, commands work as before.
+
+### Vague requests
+
+- Before it builds, Loki reads the code a request points at, its history, related pull requests, linked tickets and the repository's rules, and writes a short brief. Each line is marked as said by the requester, found in a source, or assumed by Loki.
+- Something the requester did not say no longer counts as said. It is listed as an assumption in the pull request.
+- Loki asks at most one question, and only when no safe default exists. Before, it could ask up to three. An unattended run stops with that question.
+
+### Hub
+
+- Home, Work, the run page and Repositories each show one main button, chosen by what is on the screen. Rare actions are in one More menu. Every action that spends, merges, deploys or deletes keeps its confirmation.
+- Undo shows its plan at once. Applying it is still a press of its own.
+
+### Delivery
+
+- `loki deploy recovery` lets a named approver turn on the automatic take-back of a failed deploy, for a `local` target or a `command` target with a `serving` command. It is off until then. With a database, the take-back also reverses the migrations that release applied.
+- The Hub API can replace a production release that missed its outcome, after a second person approves that exact build. It is off for each repository until the Hub owner turns it on, both people must use the company's sign-in, and no Hub screen offers it yet. `docs/DEPLOYMENT.md` shows the requests and says what the Hub owner can still do alone.
+
+### Older business systems
+
+- `loki modernize <repo> --assess` names SAP ABAP (abapGit layout), Salesforce and SQL code found in a repository, with what depends on what, and lists what was not read. Loki reads these systems here. It changes nothing in them.
+
+### When a check turns out to be wrong
+
+- `loki undo --distrust --check <text>` lists the merged changes whose label rested on that check: still held up by another check, resting on nothing, or not possible to tell. It reads signed records only and changes nothing.
+
+### Fixed
+
+- Run retention keeps this month's runs for an organisation with a spending cap or a team budget, so the month's spend stays counted.
+- A run without a known price no longer reads as a cost of zero.
+- Time filters compare in the same time zone as the stored times.
+- Work handed back by a stopped or paused campaign is not started again.
+- Accepting a group of items covers only the items that were shown.
+- `loki control copy` refuses a target that is already set up.
+
+### Replaced
+
+- The theme button in the Hub's header is now in your own menu. Saved views and columns are in the More menu on Work.
+- Export in the bar for selected rows is gone. It exported the whole list, not the selection. Export is in the More menu on Work.
+- The bash copies of `loki provider show`, `list` and `help` are gone, and so is a second copy of the setup check in `loki doctor`.
+
+## v13.123.0 - Your own numbers beside Loki's, and clearer control of access, regions, deploys and handovers
+
+### Before you upgrade
+
+- Copy the Hub first (`loki control backup`, or your database server's own dump tool).
+- Upgrade every machine that deploys before you add `isolate` or `restore` to a `command` target in `.loki/policies.json`. Earlier versions refuse a policy file that names them.
+- If you use `LOKI_GITHUB_ACCESS=repo`, know that a classic GitHub token, and the usual `gh auth login`, reach further than one repository, so runs with them are refused. Leave it unset to work as before.
+- Upgrade every Hub that uses the same database before you pin an organisation to a region. An earlier version does not know the pin.
+- Runs on a provider other than Claude now use that provider for a review as well, which adds to their cost.
+
+### Metrics
+
+- An organisation admin's system can send the company's own numbers for a goal (`PUT /v1/montrics/business`). Metrics shows each with its source and the date it was measured, beside what Loki delivered and spent on that goal. Loki does not check these numbers. An audit retention setting also removes old ones.
+- Metrics shows spending limits and team budgets against this month's spend, and how many worker slots are in use. Each reader sees only what their role allows.
+
+### Access and organisations
+
+- The Hub owner can disconnect a repository from an organisation on the organisations page. Loki lists what was stopped and what stays. A runner working on it stops at its next check-in with the Hub.
+- `loki onboard access` says how far the GitHub sign-in reaches for one repository. With `--require` it exits 2 when the sign-in is known to reach further. `loki onboard pr --require` changes nothing in that case.
+- `LOKI_GITHUB_ACCESS=repo` refuses a run on a GitHub repository when the sign-in is known to reach further, or when its reach cannot be read. A fine-grained token states no reach, so it is reported as not readable and is not refused.
+- When a record of history moved to an organisation cannot be read, `loki control tenancy org history` shows it. After looking, a person can leave it with `--leave RECORD`, and it no longer blocks deleting the organisation. What it names that is still in the organisation is then deleted with it.
+- `loki control tenancy org region ORG REGION` pins an organisation to a region. Start each Hub with `LOKI_HUB_REGION=REGION`. A Hub that is elsewhere, or does not say where it is, refuses that organisation's new run records, files and queued work, and starts none of its work. What is already stored is not moved or deleted.
+- `loki control copy` and `loki control restore` refuse to put a pinned organisation outside its region.
+- After a Postgres failover that lost records, a running Hub stops everything until a person lifts the stop. A Hub that was restarted after the failover cannot tell.
+
+### Several tickets at once
+
+- `loki start` with several issues compares them first. A ticket that says it depends on another runs after it, on its branch. If the first one does not land, the second is not started and says why.
+- An exact copy, or a ticket that says it is a duplicate of another, is not run a second time.
+- A likely order, a likely duplicate, or two tickets that seem to ask for opposite things are shown and change nothing: both run. `--dry-run` prints the same comparison without a model call. It now reads the issues with `gh`.
+
+### Goals and workers
+
+- A goal handed to you is listed on Home and in the output of `loki queue list`, with who handed it over and why. Start it from the Hub and approve it again.
+- When a goal assigned to a worker on the Hub's own machine plans a further round, it waits for a new Go and then resumes the same assignment, also after a Hub restart. Goals with a pinned receiver or a set of writers are not covered: their later rounds stay held.
+- Team budgets shows how many regional workers are idle. A provider's usage limit is not counted, so an idle worker may still wait.
+- When access ends while a runner holds an item, the hold says when the old lease was to end.
+- Repository readiness also counts earlier tries that a later scan replaced.
+- A team budget counts a running run by the money set aside for it until its first cost arrives. A run with no limit has nothing set aside, so it still holds the team's budget until then.
+- Under a spending limit, reading a goal and judging how deep its plan must be are set aside before they start, like planning.
+
+### Providers
+
+- Runs on opencode, and on codex, gemini and Loki's own loop (early, not listed), are now asked for a proof of each acceptance line, as Claude runs are, and are held to it.
+- With no reviewer named, the run's own provider reviews the change in a throwaway copy. Name Claude as reviewer and the change is sent to Claude, as before.
+- When any provider says its work is unfinished, the run does not pass it as done.
+- The cost of review sessions is counted in the receipt.
+
+### Changes across repositories
+
+- When a pull request changes a shared GitHub workflow or action, `loki verify-pr` looks for its callers in the repositories connected with `loki knowledge add`. A caller that would break holds the result at NOT PROVEN. A caller on a pinned version or another branch is only noted.
+- The published result names no other repository. Run it on your own machine to see which ones.
+- A goal across several repositories is held the same way when its work breaks a caller. A single `loki start` run does not look for callers.
+
+### Delivery and outcomes
+
+- A Hub on the same machine takes the observer's next signed outcome window from a fixed file once a minute, so nobody has to submit each one. `loki deploy outcome` prints the path. A finished goal whose next reading is overdue appears in Needs you.
+- A named person can run your own `isolate` or `restore` command for a `command` target with `loki deploy outcome ... --isolate --by NAME` or `--restore --by NAME`. Loki does not read the traffic back, so check it on your platform.
+- A measured miss stays shown as missed after its observation expires. Before, it read as out of date. An expired miss cannot start a correction; that needs a fresh one.
+- `loki deploy outcome --allowed-by NAME` records who allowed a repair.
+- `loki deploy payments` also compares reports for production. It records nothing there.
+- Delivery stops when the code host has a different repository under the recorded name.
+- An approval in a merge queue is kept when its own merge moves the branch. If a later commit changed the same files, Loki does not deploy and says so.
+- Turning off auto-merge is confirmed by reading the pull request back. A change that is in the merge queue, already merged or closed is reported as such.
+- The delivery page names who can say yes to production. Notices about a repository on a second code host name the host.
+- `loki deploy serving --target T --environment E` asks the target which build serves now and changes nothing. It says so when the target cannot tell.
+- A local deploy is held when the process Loki started has exited, even if something else answers on its port. A port held by a process Loki cannot trace is reported as not confirmed. `loki deploy accept` refuses when another build is serving.
+- On Postgres or Neon, a move whose result was recorded as unknown can be closed with `loki deploy reconcile-data --intent MOVE`. After a repair by hand, say `repaired-applied` or `repaired-removed`. Loki does not reverse that data afterwards.
+
+### Installation
+
+- `deploy/helm/cluster.py` says what is in the way of an install or an upgrade without changing the cluster. It also bundles the images and chart for a network with no route out, and loads them into your registry. Each release carries it as `loki-mode-cluster-X.Y.Z.py`. See `deploy/helm/README.md`.
+
+### Fixed
+
+- An app that logs no address and starts a moment late is found on its port.
+- When cargo cannot start because rustup has no toolchain, Loki says which command fixes it.
+- The watch for hung commands works on a machine without IPv6.
+- The proof of a run's app can be read on the run page by people who cannot act on it.
+
+### Replaced
+
+- The organisations page offers a Disconnect button to the Hub owner. The `loki control tenancy org repos --remove` command still works.
+- "Free slots are unknown" on Team budgets is replaced by the count of idle workers.
+
+## v13.122.0 - Keep access, spending and history with the right people
+
+### Before you upgrade
+
+- Copy the Hub first (`loki control backup`). For a Hub on a database server, take the copy with that server's own dump tool. From this version a Hub refuses to start on a store whose layout a later version has migrated. Earlier versions do not check, so go back only by restoring a copy made before the upgrade.
+- Hubs run by the Helm chart or Docker Compose: copy the keys you handed to the Hub out of the old pod or container before you upgrade, and put them back after. They now stay on a volume, but the new pod cannot read the old one's disk. The commands are at the top of `values.yaml` and `docker-compose.yml`. Without this, paste the keys again in Settings.
+- At the first start, permissions agreed before the upgrade are withdrawn for every member except the Hub owner. Work those members had queued is held and has to be asked for again. An admin saves the access of a member's local goals again under People. An automatic repair switch turned on before the upgrade starts no repairs until it is turned on again.
+- Only an organisation admin or the Hub owner can set a queue priority other than 0.
+- Deployments to Postgres or Neon made before this version carry no record of the database's views, functions and grants. Their data is not reversed automatically; a person decides.
+
+### Access and organisations
+
+- Removing a member cancels their open queue work, or holds what cannot be cancelled, removes their devices and chat link, and lists what stays.
+- A permission taken away is not restored by giving it back. Work and approvals that rested on it must be asked for again.
+- Assigning a repository to an organisation brings along the history the Hub owner had for it, and Loki now records exactly what moved. Removing the repository, or deleting the organisation, gives that history back to the owner. What the organisation made itself stays with it.
+- History that was assigned before this version has no such record. Removing the repository does not return it, and deleting the organisation deletes it, as before. Take a backup before you delete an older organisation.
+- On a Hub that stores its data in Postgres, the Needs you list opens again and connected runners can report. Estate rules, change previews, chat, the project book and the comparison of outbound traffic answer there too.
+- `loki control tenancy org delete` removes one organisation: a dry run first, then `--confirm`. It names what it cannot remove.
+- An organisation's copy now carries its queue, grants and knowledge, with its spend caps, pools, model endpoints and stops. Restored work comes back held and restored grants come back ended.
+
+### Spending
+
+- Under a company cap or a team budget, a run with its own limit (`--max-cost`) has that amount set aside before it spends, so two such runs are not promised the same money. A run with no limit of its own sets nothing aside.
+- An amount held by a run that never reports its cost stays until the month ends or an admin releases it.
+- Parts of one goal wait for each other when the cap is short, instead of stopping. Goal planning counts too.
+
+### Queue and recovery
+
+- A restarted runner reports a run that already ended instead of running it again, and keeps a result the Hub did not yet accept. When it cannot read that result, the item is held for a person.
+- An item whose lost run may have pushed or opened a pull request is held for a person, when the Hub received the record of it.
+- An admin can set a goal's priority and hand a goal to another member before its planning begins. The earlier approval ends and the new person approves again.
+- Stopping a goal that spans several parts cancels its parts on the Hub. It does not restart while a part may still be running.
+- Two processes that open an older Hub store together no longer race to upgrade it.
+- A ServiceNow update whose first lookup failed keeps its state change and is sent on the next try. Before, only the note was sent.
+- The webhook receiver always answers an oversized request with 413. Before, the connection could close without an answer.
+
+### Onboarding
+
+- A repository you disconnect stays disconnected until you add it again by name.
+- A readiness scan that fails or stops early says why, and still counts every repository it listed.
+- `loki onboard` and `loki onboard org` end with the next command to run.
+
+### Delivery
+
+- Each database change is recorded before it starts. If it ends with no recorded result, the environment is held. A named approver can review and close that hold with `loki deploy reconcile-data`, which runs no SQL.
+- When Postgres or Neon does not answer after a change, Loki asks the server what happened to it and does not send it again.
+- A `command`, `cli` or pipeline deployment that failed or was cut off is treated as possibly written. Later moves wait until a named person confirms it.
+- A `command` target may name a `serving` command that prints the commit in service. Without a reading of the target, Loki says that what serves is not confirmed.
+- Turning delivery off takes back the merge approval Loki posted on an unmerged commit, and retries when the code host did not answer.
+- In a merge queue, a group is judged with every entry ahead of it. A group whose members' checks do not cover each other is refused, with advice to queue them one at a time.
+
+### Hub, figures and agents
+
+- Home shows a finished goal's last outcome reading and any missed target that is still open. Work shows open goals that change one repository.
+- An overdue payment incident raises a Need with acknowledge and escalate. When an incident returns after its repair ended, a person can start another repair.
+- The Hub owner can save, review and erase a regression example from a recovered production outcome. Nothing is queued until a person accepts the proposal.
+- One damaged record no longer takes the Metrics page down.
+- Unconfirmed, unread or withheld information is shown as such rather than as current or empty.
+- Montrics and `loki metrics` report wrong approvals and wrong holds from the merge record. Cost per kept change includes work that delivered nothing.
+- Cost per accepted change counts every recorded attempt of the change, each once. Before, an earlier attempt with a disputed record was left out and the rest was shown as the full cost. Now the full cost is not given until that attempt is settled.
+- Agents connected through MCP and the Python SDK see the Hub's label, holds and reason for a refusal, and check the spend cap before they start a run.
+
+### Installation
+
+- The npm package is smaller: it no longer holds the Hub's TypeScript source, which an installed copy does not run.
+- The control-plane Helm chart keeps the Hub's data claim on uninstall (`persistence.retainOnUninstall`), and the autonomi chart keeps a namespace it created. Delete them by hand when you want them gone.
+- `persistence.hubFiles.existingClaim` names a shared claim for the files and keys of several Hubs on one database. Without it, each Hub keeps only its own and loses them when its pod is replaced.
+- With network policy on, the webhook receiver has its own policy that allows DNS and the Hub only. If you set `security.networkPolicy.receiverEgress`, include both.
+
+## v13.121.1 - Align the Hub package and release source
+
+### Installation
+
+- Use 13.121.1 for the assigned work and recovery features introduced in 13.121.0. The earlier GitHub tag predates the Hub packaging correction.
+- Keep server-only dependencies out of the browser build. Learning now requires a deployment receipt or a review record before displaying protected release evidence.
+
+### Release scope
+
+- This packaging correction retains the existing opt-in settings. The full regression run and independent enterprise qualification remain outstanding.
+
+## v13.121.0 - Recover interrupted work and review the exact deployment
+
+### Hub and assigned work
+
+- Follow an issue to its original run. Review who owns a request and which evidence is missing before deciding how to resume.
+- Review the serving checkout at intake. For an independently checked dependency, the owner can enroll a separate reader and download a request for the exact completed output. The worker changes only the primary repository.
+- Use the optional local rehearsal catalog to restore a missing release manifest. The Hub distinguishes a recorded correction from a fresh measurement of the business outcome.
+
+### Delivery and recovery
+
+- Supply `--expected-deploy` with the reviewed deployment ID when accepting or rolling back a deployment. GitOps now distinguishes a pushed configuration from a controller observation of the running image.
+- Inspect interrupted local SQLite reversals with `loki deploy reconcile-data`. Unconfirmed changes remain held for review. Reconciliation does not repeat the write.
+- Back up the Hub database before upgrading. The new local options require explicit configuration. Full regression and enterprise qualification remain pending. This release does not enable production automation.
+
+## v13.120.0 - Follow an assigned goal from request to recovery
+
+### Hub and onboarding
+
+- Find stopped work, its owner and the next decision in Home. Keep the selected issue, run and evidence together when moving between Work and repository views.
+- Follow a goal by queue item ID. Review the approved plan, worker progress and retained output after an interruption. The Hub asks for review when it cannot establish what happened.
+- Use `loki onboard pilot-summary` to summarize first-use attempts, including unfinished work. Rehearsals and participant observations are reported separately.
+
+### Verification and delivery
+
+- Review the affected repositories and their revisions together. Local assignments can name a read-only dependency or a separately approved group of writers.
+- Recheck merge eligibility, the current review and the change window before dispatch. Inspect GitHub Enterprise Server queue state with `loki deliver observe` and an explicit host and repository ID.
+- Rehearse preview and staging with protected local artifacts. Record a missed target, link the repair and import a fresh signed measurement. A successful deployment alone cannot close the incident.
+- See accepted deployments separately from service health. Links from delivery metrics open the corresponding history. Unattributed activity stays outside recovery rates.
+
+### Private installation and upgrade
+
+- Review regional capacity, held work and worker details in the Hub. The Helm guide describes the local enterprise exercise and its evidence limits.
+- Back up the Hub database before upgrading. The new migrations retain start receipts and identify the source of work acknowledgements. Review older items when their original scope cannot be established.
+- The new local assignment and rehearsal options are off by default. This release does not turn on automatic merging, production deployment or remote access. The combined regression and enterprise qualification remain pending.
+
 ## v13.119.0 - Keep work assigned through Hub recovery
 
 ### Private installations

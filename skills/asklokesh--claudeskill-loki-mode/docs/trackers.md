@@ -26,6 +26,8 @@ The project key is case-insensitive (`jira:proj` is `jira:PROJ`). An item whose 
 
 A missing variable stops the run with an error that names it. A Linear HTTP 401, or a GraphQL response with errors and no data, also names `LINEAR_API_KEY`.
 
+To connect other outside tools, such as ServiceNow, Microsoft 365 or Sentry, see [connections.md](connections.md).
+
 ## Labels and comments
 
 Intake adds the issue's labels (Jira and Linear) to the task text, in an "Issue tracker context" section after the description. Comments are added only from people on the lists the trigger server already trusts to steer a run: `LOKI_JIRA_STEER_ACTORS` (Jira accountIds) and `LOKI_LINEAR_STEER_ACTORS` (Linear user ids), comma-separated, exact match. A display name never counts, and Loki's own comments are left out. With the list unset or empty, no comment is added. Kept comments also go into `issue.json` as a `comments` array, capped at 16 KB with the newest kept; the rest are only counted.
@@ -37,9 +39,11 @@ When the run starts from a `jira:` or `linear:` ref, `loki start` exports `LOKI_
 - done: a comment with the verdict, the PR URL and the receipt sha256.
 - blocked: a comment that the run needs input, with the reason.
 - failed: a comment that the run ended without a PR, with the reason.
-- started: supported by the contract, with its own comment text; the engine does not emit it today.
+- started: a comment that Loki started work, sent when a run begins (not on a resume).
 
-Optional status moves happen only on done: `LOKI_JIRA_DONE_TRANSITION` (a Jira transition id) and `LOKI_LINEAR_DONE_STATE` (a Linear workflow state id). Failures warn on stderr and never change a verdict or exit code. Tokens are never logged.
+Optional status moves happen on started, blocked and done: `LOKI_JIRA_{STARTED,BLOCKED,DONE}_TRANSITION` (Jira transition ids) and `LOKI_LINEAR_{STARTED,BLOCKED,DONE}_STATE` (Linear workflow state ids). Failures warn on stderr and never change a verdict or exit code. Tokens are never logged.
+
+For ServiceNow writeback with outbox delivery markers enabled, an interrupted update is checked against the ticket journal before a note is retried. A later outbox attempt can deliver a missing note, while the current ticket state is left for the operator to review. If the journal cannot confirm whether a note landed, the outbox keeps that uncertainty visible and holds the retry until it can check again.
 
 ## Self-hosted Jira
 

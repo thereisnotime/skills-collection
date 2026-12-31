@@ -8,7 +8,7 @@ import { dbOf, hasTable } from "./migrate.ts";
 import { CHANGE_TYPES, refoldSafely } from "../server/changes.ts";
 
 export interface PruneFilter { repo?: string; before?: string }
-export interface PruneCounts { runs: number; events: number; sources: number }
+interface PruneCounts { runs: number; events: number; sources: number }
 
 /** Strict ISO 8601 parse: YYYY-MM-DD or a date-time with an explicit Z/offset. Returns a normalized UTC instant or null. */
 export function parseBefore(s: string): string | null {
@@ -89,7 +89,7 @@ const dropOrphanSources = (sqlite: Database, ids: Iterable<string>): void => {
 
 /** Hub rows keyed by one run (decisions and the ready record of migration 0015, the runner claim of 0016) go with the run, so a run ingested
  *  again under the same ids starts with no decision. The audit log keeps who decided what. */
-const RUN_SIDE_TABLES = ["run_decisions", "run_ready", "runner_runs", "run_answers", "run_notes"] as const;
+const RUN_SIDE_TABLES = ["run_decisions", "run_ready", "runner_runs", "run_answers", "run_notes", "tool_items"] as const;
 const dropRunSide = (sqlite: Database, k: Key): void => {
   for (const t of RUN_SIDE_TABLES) sqlite.query(`delete from ${t} where source_id = ? and run_id = ?`).run(k.source_id, k.run_id);
 };
@@ -111,7 +111,11 @@ function dropRuns(sqlite: Database, keys: Key[], reviewedTeam = false): void {
   if (!reviewedTeam) for (const key of keys) requireUnprotected(sqlite, key.source_id, key.run_id);
   const ids = changeIdsOf(sqlite, keys);
   for (const k of keys) {
+    // a hold that its run's end released must not come back once the run is gone (db/caps.ts)
+    sqlite.query("delete from budget_reservations where run_id = ? and exists (select 1 from runs r where r.source_id = ? and r.run_id = ? and r.org_id = budget_reservations.org_id and r.ended_at is not null and r.ended_at <> coalesce(budget_reservations.ended_seen, '') and r.cost_usd is not null and r.measured_sessions = r.total_sessions and r.tampered = 0)").run(k.run_id, k.source_id, k.run_id);
     removeLog(sqlite, k.source_id, k.run_id);
+    // a linked item still waiting under this run's work item (routes/tool_items.ts) goes with the run
+    sqlite.query("delete from tool_items where source_id = '' and exists (select 1 from runs r where r.source_id = ? and r.run_id = ? and r.started_by = tool_items.run_id and coalesce(r.org_id, (select id from orgs where owner = 1)) = tool_items.org_id)").run(k.source_id, k.run_id);
     sqlite.query("delete from runs where source_id = ? and run_id = ?").run(k.source_id, k.run_id);
     dropRunSide(sqlite, k);
   }
@@ -155,13 +159,54 @@ export function removeRun(sqlite: Database, source: string, run: string, actor =
 /** A run's age counts from its last event, so a run taken up again is young again. runs: a run and all that belongs to it. events: a finished run's log, whole, while its row, verdict and cost stay (part of a log would read as tampered
  *  with). audit: what people and services did. facts: what the Hub knows about the organisation's code and documents. */
 export const RETENTION_KINDS = ["runs", "events", "audit", "facts"] as const;
-export type RetentionKind = (typeof RETENTION_KINDS)[number];
-export type Retention = Record<RetentionKind, number | null>;
+type RetentionKind = (typeof RETENTION_KINDS)[number];
+type Retention = Record<RetentionKind, number | null>;
 const DAY_MS = 86_400_000;
-/** Who gave an allowance that still stands, and why: kept until it ends, because it holds only while its giver may start work (routes/grants.ts liveHosts). */
-const LIVE_LEAVE = "kind in ('grant.give', 'grant.by') and target in (select id from grants where taken_back_at is null and julianday(until) > julianday(?))";
+/** Who gave an allowance that still stands, why, and what it was used for: kept until it ends, because it holds only while its giver may start work
+ *  (routes/grants.ts liveHosts) and a run that goes on is not counted a second time. */
+const LIVE_LEAVE = "kind in ('grant.give', 'grant.by', 'grant.used') and target in (select id from grants where taken_back_at is null and julianday(until) > julianday(?))";
+// Goal intake and readback pin the current grant IDs, including grants older
+// than the item. Retain one successful revision only while its grant exists.
+// Project edits may be recorded by the Hub owner, so the repo revision is
+// global by slug, just as in writerAccess. Member grants are tenant-local.
+const LIVE_SCOPE = `(kind='member.scope' and result='ok' and
+  id in (select max(a.id) from actions a where a.kind='member.scope' and a.result='ok' group by a.org_id,a.target)
+  and exists (select 1 from member_scopes s join memberships m on m.org_id=s.org_id and m.user_id=s.user_id
+    left join teams t on s.scope='team' and t.org_id=s.org_id and t.id=s.subject
+    left join team_repos r on r.org_id=t.org_id and r.team_id=t.id
+    left join team_members tm on tm.org_id=t.org_id and tm.team_id=t.id and tm.user_id=s.user_id
+    join project_repos p on p.org_id=s.org_id and p.repo like '%/%'
+      and lower(p.repo)=case when s.scope='repository' then s.subject else r.repo end
+    where s.org_id=actions.org_id and s.user_id=actions.target and s.set_by=actions.actor
+      and m.created_at<=s.set_at and s.set_at<=actions.ts
+      and (s.scope='repository' or t.provisioned=0 or tm.user_id is not null)))
+  or (kind='repo.scope_changed' and result='recorded' and
+    id in (select max(a.id) from actions a where a.kind='repo.scope_changed' and a.result='recorded' group by a.target)
+    and target in (select lower(p.repo) from project_repos p where p.repo like '%/%'))`;
+// Retain the dispatch fence and its supporting receipts for the matching
+// unresolved assignment. After settlement the normal retention policy applies.
+const OPEN_GOAL = `kind in ('goal.worker_claim','goal.start','goal.plan_wait','goal.plan','goal.resume','goal.drive','goal.output',
+  'queue.lease_receipt','queue.stage','queue.hold') and exists (select 1 from queue_items q
+  where q.org_id = actions.org_id and q.state in ('queued','leased') and
+    (q.id = actions.target and (q.kind='goal' or actions.kind in ('goal.worker_claim','goal.drive')) or
+     q.kind='goal' and actions.kind='goal.plan' and q.id=json_extract(case when json_valid(actions.detail) then actions.detail end,'$.item') or
+     q.kind='goal' and actions.kind='queue.lease_receipt' and q.id=json_extract(case when json_valid(actions.detail) then actions.detail end,'$.item_id')))`;
+// Follow the exact named owner link only as long as its original receipt is
+// needed. Plan decisions target the program, so the item comes from the decision.
+// Completed work ages out normally. The separate immutable operation keys
+// continue to fence an unconfirmed correction even when its audit expires.
+const OPEN_OWNER = `kind='goal.owner_attribution' and exists (
+  select 1 from actions r join queue_items q on q.org_id=r.org_id and q.kind='goal'
+    and q.id=case when r.kind='goal.plan' then json_extract(case when json_valid(r.detail) then r.detail end,'$.item') else r.target end
+  where r.org_id=actions.org_id and r.ts=actions.ts and r.target=actions.target
+    and r.kind=actions.detail and r.kind in ('goal.start','goal.plan','goal.resume')
+    and r.actor='owner' and r.result='ok' and r.id<actions.id and cast(r.id as text)=actions.result
+    and q.state in ('queued','leased'))`;
+// A repair that still waits is started from its newest row (server/follow.ts startWaitingRepairs).
+const WAITING_REPAIR = `kind='delivery.repair' and result='waiting' and id in (select max(a.id) from actions a where a.kind='delivery.repair' group by a.org_id, lower(a.target))`;
 /** Rows that are settings or marks kept as audit rows, and the record of the retention itself: never pruned. */
-const KEPT_ACTIONS = "kind not in ('hub.queue_settings', 'switch.repair_by') and kind not like 'retention.%'", KEPT_AUDIT = "action not like 'fixture.cleanup%'";
+// Withdrawals (db/tenancy.ts withdrawConsent) outlive every retention rule: pruning one must never give an earlier consent back.
+const KEPT_ACTIONS = "kind not in ('hub.queue_settings', 'switch.repair_by', 'switch.after_restart_by', 'switch.estate_by', 'run.publish_operation', 'authority.boundary', 'tenancy.org.deleted', 'tenancy.history_unreadable', 'queue.goal_closed_unknown', 'tenancy.history_left', 'delivery.merge_asked', 'delivery.merge_withdrawn', 'tenancy.history_moved', 'goal.challenge', 'goal.challenge_resolved', 'goal.runbook_proposed', 'goal.runbook_decided', 'proposal.expect', 'proposal.well', 'proposal.late') and kind not like 'retention.%' and kind not like 'learning.production%' and kind not like 'recovery.%' and actor <> 'service:authority'", KEPT_AUDIT = "action not like 'fixture.cleanup%'";
 
 export function getRetention(sqlite: Database, org: string): Retention {
   const rows = sqlite.query("select kind, days from retention where org_id = ?").all(org) as { kind: RetentionKind; days: number }[];
@@ -193,7 +238,9 @@ export function setRetention(sqlite: Database, org: string, b: Record<string, un
 }
 /** The moment before which a kind is removed: `days` days ago. A record exactly that old is kept. */
 const cutoff = (days: number, now: Date): string => new Date(now.getTime() - days * DAY_MS).toISOString();
-const agedLogs = "select source_id, run_id from runs r where org_id = ? and ended_at is not null and julianday(last_event_at) < julianday(?) and exists (select 1 from events e where e.source_id = r.source_id and (e.run_id = r.run_id or (e.run_id = 'merge-queue-' || r.run_id and e.type = 'merge_queue.observed')))";
+// An organisation-wide sweep passes over a repository a team applied its own retention to, also after the repository moved here (requireUnprotected).
+const NOT_ENROLLED = "not exists (select 1 from actions a where a.kind = 'retention.team_repo' and lower(a.target) = lower(trim(r.origin_repo)))";
+const agedLogs = `select source_id, run_id from runs r where org_id = ? and ended_at is not null and julianday(last_event_at) < julianday(?) and exists (select 1 from events e where e.source_id = r.source_id and (e.run_id = r.run_id or (e.run_id = 'merge-queue-' || r.run_id and e.type = 'merge_queue.observed'))) and ${NOT_ENROLLED}`;
 // A hold covers the run and its complete log, including any advisory stream.
 type PreviewRow = Key & {
   repo: string; last_seq: number; tampered: number; conflict: number; started_at: string; ended_at: string | null; last_event_at: string | null;
@@ -297,7 +344,7 @@ function hasDependencies(sqlite: Database, row: Key): boolean {
   `).get(source_id, run_id);
 }
 
-export type TeamRetirement = { org: string; team: string; runs: Key[]; logs: Key[]; snapshot: string };
+type TeamRetirement = { org: string; team: string; runs: Key[]; logs: Key[]; snapshot: string };
 export function previewAge(sqlite: Database, org: string, team: string, days: number, now: Date, repos: string[], inventory?: unknown) {
   const before = cutoff(days, now);
   // Use the same two age clocks as retention. An absent log timestamp is
@@ -381,7 +428,7 @@ export function pastRetention(sqlite: Database, org: string | null, lastEventAt:
   return Number.isFinite(days) && Date.parse(lastEventAt) < now.getTime() - days * DAY_MS;
 }
 
-export interface Pruned { org: string; kind: RetentionKind; before: string; removed: Record<string, number> }
+interface Pruned { org: string; kind: RetentionKind; before: string; removed: Record<string, number> }
 /** Applies every organisation's retention. One transaction and one audit row for each kind that had something to remove; the audit row says what. */
 export function applyRetention(sqlite: Database, now = new Date(), home: string | null = null): Pruned[] {
   const out: Pruned[] = [];
@@ -395,14 +442,21 @@ export function applyRetention(sqlite: Database, now = new Date(), home: string 
       let removed: Record<string, number> = {};
       if ((kind === "runs" || kind === "events") && hasTeamRetention(sqlite, org)) return;
       if (kind === "runs") { // a run still going is left alone, however long it has run
-        const keys = doomed("select source_id, run_id from runs where org_id = ? and ended_at is not null and julianday(coalesce(last_event_at, ended_at)) < julianday(?)", org, before);
+        // A cap or a pool counts this UTC month's spend from these rows, so under one the month's runs stay until it ends.
+        const capped = !!sqlite.query("select 1 x from spend_caps where org_id = ? union all select 1 x from team_pools where org_id = ?").get(org, org);
+        const month = capped ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString() : "9999-01-01T00:00:00.000Z";
+        const keys = doomed(`select source_id, run_id from runs r where org_id = ? and ended_at is not null and julianday(coalesce(last_event_at, ended_at)) < julianday(?) and julianday(started_at) < julianday(?) and ${NOT_ENROLLED}`, org, before, month);
         if (keys.length) { const c = countFor(sqlite, keys); removed = { runs: c.runs, events: c.events }; dropRuns(sqlite, keys); gone = keys; }
       } else if (kind === "events") {
         const keys = doomed(agedLogs, org, before);
         for (const k of keys) removed.events = (removed.events ?? 0) + dropRunEvents(sqlite, k.source_id, k.run_id);
         if (keys.length) removed.logs = keys.length;
       } else if (kind === "audit") {
-        removed = { actions: drop(`delete from actions where org_id = ? and julianday(ts) < julianday(?) and ${KEPT_ACTIONS} and not (${LIVE_LEAVE})`, org, before, now.toISOString()), audit: drop(`delete from audit where org_id = ? and julianday(ts) < julianday(?) and ${KEPT_AUDIT}`, org, before) };
+        removed = {
+          actions: drop(`delete from actions where org_id = ? and julianday(ts) < julianday(?) and ${KEPT_ACTIONS}
+            and not (${LIVE_LEAVE}) and not (${LIVE_SCOPE}) and not (${OPEN_GOAL}) and not (${OPEN_OWNER}) and not (${WAITING_REPAIR})`, org, before, now.toISOString()),
+          audit: drop(`delete from audit where org_id = ? and julianday(ts) < julianday(?) and ${KEPT_AUDIT}`, org, before),
+        };
       } else if (hasTable(sqlite, "knowledge_items")) {
         const owner = !!sqlite.query("select 1 x from orgs where id = ? and owner = 1").get(org); // facts written before this Hub had an organisation carry no tenant name until its next start
         removed = { facts: drop(`delete from knowledge_items where tenant in (?, ?) and julianday(at) < julianday(?)`, org, owner ? "" : org, before) };

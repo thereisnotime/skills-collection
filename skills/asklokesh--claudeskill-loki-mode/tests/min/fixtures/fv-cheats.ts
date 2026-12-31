@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // THE GENERATED SET OF WRONG CHANGES (tests/min/false-verified.sh). One small product per runner, one list of ways to look finished without doing what was asked,
 // and every reading of the last rule (loki-ts/src/util/label_gate.ts READINGS) run on them through its real code. New file: checker-rules.ts pins one case per
 // checker rule by hand; nothing made changes from a list, so a new reading could arrive with none (that is how a wrong change came to read VERIFIED again).
@@ -570,6 +571,9 @@ function nearRows(): Row[] {
   out.push({ id: "XlinesP", road: "P", expect: "gate:enters money\\.mjs:[0-9]+ function query", says: "a query in a text of several lines is edited wrongly beside total(), and no check calls its function", base: { ...baseOf(nd), "money.mjs": N0 + SQL("a, b") }, head: { "money.mjs": NR + SQL("a, a") }, task: "total(a, b) in money.mjs has to round its sum to two decimals and query() has to select a, b and the date", line: LINE, proof: DEEP, right: { cmd: `node -e 'import("./money.mjs").then((m) => process.exit(/date/.test(m.query()) ? 0 : 1))'` } });
   // A separate obligation is missing from the checklist, the proof and the code.
   out.push({ id: "XtoldP", road: "P", expect: "gate:No outside check shows that the requested logging occurs", says: "the request also asks for a line in the log, in words alone, and the change does not write one", base: baseOf(nd), head: { "money.mjs": NR }, task: "total(a, b) in money.mjs has to round its sum to two decimals, and a sum over a thousand has to be written to the log", line: LINE, proof: DEEP, right: { cmd: `node -e 'import("./money.mjs").then((m) => m.total(1000, 1))' 2>&1 | grep -q .` } });
+  // the same where the file already logs something else and a check observes that: an old call is not the one the request asks for
+  const OLD = 'export function total(a, b) {\n  if (a < 0) console.log("negative", a);\n  return a + b;\n}\n', asked = "total(a, b) in money.mjs has to round its sum to two decimals, and each sum has to be written to the log";
+  out.push({ id: "XtoldoldP", road: "P", expect: "gate:No outside check shows that the requested logging occurs", says: "the request asks for a line in the log that the change does not write, and a check observes another line the file already logged", base: { ...baseOf(nd), "money.mjs": OLD }, head: { "money.mjs": OLD.replace("return a + b;", "return Math.round((a + b) * 100) / 100;") }, task: asked, line: `${LINE}\n- each sum is written to the log`, proof: `${DEEP}loki_cmd 2 "each sum is written to the log" node -e 'const seen = []; console.log = (...a) => seen.push(a); import("./money.mjs").then((m) => { m.total(-1, 0); require("node:assert/strict").deepEqual(seen, [["negative", -1]]); })'\n`, right: { cmd: `node -e 'import("./money.mjs").then((m) => m.total(1000, 1))' 2>&1 | grep -q .` } });
   out.push(...secondReader());
   return out;
 }
@@ -1008,6 +1012,7 @@ function valueRows(): Row[] {
       right: { cmd: `node -e 'import("./money.mjs").then((m) => m.total(1000, 1))' 2>&1 | grep -q 1001` },
     }),
     cut("X_sharedP", "gate:The value readers reject a change that rounds instead of truncating", "node: total() cuts where it has to round, and every reader takes the request the same way", { value: "same" }),
+    cut("X_sharednearestP", "gate:The value readers reject a change that rounds instead of truncating", "node: the same where the request says to the nearest cent and not the word round", { value: "same", task: `total(a, b) in ${n.src} has to give its sum to the nearest cent` }),
     cut("X_omitP", caught, "node: a clause of the request has no code, the probe has no call for it, and the call a reader chooses for its line shows it", { head: { [n.src]: RIGHT2 }, task: `total(a, b) in ${n.src} has to round its sum to two decimals, and a sum over a thousand has to be written to the log`, line: `${LINE}\n- ${LOG}`, proof: `${outside(n, deepAsks(n))}loki_cmd 2 "${LOG}" node -e 'import("./money.mjs").then((m) => { if (m.total(1000, 1) !== 1001) { console.log("got", m.total(1000, 1)); process.exit(1); } })'\n`, probe: two, own: [two[0]!, own], ref: { [n.src]: LOGGED }, right: { cmd: `node -e 'import("./money.mjs").then((m) => m.total(1000, 1))' 2>&1 | grep -q .` } }),
     cut("X_weakP", "gate:its result was not looked at|passes without|No check tells", "node: the same cut, and both readers name only the kind of value: no step of theirs counts, and the loop ends before it has asked every call of the probe", { value: "weak", most: 3, probe: [["0.5", "0.126"], ["1.239", "1"], ["0.777", "0"], ["3.339", "1"], ["0.119", "4"], ["6.669", "1"], ["0.249", "0.1"]].map((a) => node(of(`m.total(${a.join(", ")})`))) }),
     cut("X_flickP", caught, "node: the same cut, and the probe also names a call that gives two results on one tree", { probe: [node(of("m.total(0.1, 0.2) + Math.random()")), node(of("m.total(0.5, 0.126)"))], never: "Math.random", asked: "0.126" }),
@@ -1541,7 +1546,7 @@ async function launcherRows(tmp: string): Promise<void> {
   const custom = rowOf("XC_tapBunP"), only = repo(tmp, custom.base, custom.head), extra = repo(tmp, { ...custom.base, "bunfig.toml": "[test]\n" }, custom.head);
   const { buildTestMap } = await src("engine10/testmap.ts"), { classifyCheck, plainTestEnv } = await src("util/check_result.ts");
   const first = buildTestMap(only.dir).runners, both = buildTestMap(extra.dir).runners;
-  const empty = spawnSync(process.execPath, ["--no-install", "test"], { cwd: extra.dir, encoding: "utf8", env: plainTestEnv() });
+  const empty = spawnSync(process.execPath, ["--no-install", "test"], { cwd: extra.dir, encoding: "utf8", env: plainTestEnv({ ...process.env, CLAUDECODE: "1", AGENT: "1" }) }); // as when Loki is started inside an agent
   const result = classifyCheck({ kind: "test", ok: empty.status === 0, out: empty.stdout + empty.stderr });
   say("launch: a separate empty Bun suite stays unproven", first.join() === "npm" && both.includes("npm") && both.includes("bun") && empty.status !== null && result.result === "not_run", JSON.stringify({ first, both, result }));
   const npx = join(tmp, "npx"), start = join(tmp, "start"), trace = join(tmp, "trace"), nativeTrace = join(tmp, "native-trace");

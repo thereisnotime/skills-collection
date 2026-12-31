@@ -17,7 +17,7 @@
 // Dialog {title, onClose, slim?, foot?, children}   native modal dialog: focus is trapped, Escape closes, focus goes back to the button that opened it. Foot is the actions, main last.
 // ConfirmDialog {title, say, verb, onConfirm, onClose, typeName?, busy?}   the harm confirm: names the thing, one sentence, a filled red verb; typeName makes the person type it.
 // SidePanel {title, onClose, full?, foot?, children, label?}   480 px (640 from 2560) beside a list from 1280 px; Escape closes and focus returns to where it was; a sheet with a back arrow on a phone. A page draws it anywhere: the frame puts it beside the view.
-// toast({text, undo?, error?}) and <ToastHost />: bottom left, 6 s (an error stays), three at most, role=status.
+// toast({text, undo?, error?}) and <ToastHost />: bottom left, 6 s (an error stays, and so does one with Undo), three at most, role=status.
 // Frame {folded, open?, side, top, phone, children}, SideBar, TopBar {crumbs, onSearch, unfold}, PhoneBar {entries, current, onNew, more}: the frame of every page; components/Shell.tsx fills them and is the only user.
 // Chip {label, on?, onClick, icon?}: a quiet pill, a switch when on is given. FoldLine {label, state?, quiet?, open, onToggle, children}: one line that opens; nothing without a state or a quiet sentence.
 // PageHead {title, state?, facts?, actions?}: the head of a page about one thing. vars({"--w": n}) is the one allowed inline style: a custom property that carries a number.
@@ -33,6 +33,8 @@ export const vars = (v: Record<string, string | number>): CSSProperties => v as 
 const cx = (...c: (string | false | null | undefined)[]): string => c.filter(Boolean).join(" ");
 
 /* ---------- buttons ---------- */
+/** Suspend actions while refreshing their authority, without destroying the form or its draft. */
+export const ActionHold = createContext<string | null>(null);
 export type ButtonKind = "quiet" | "main" | "plain" | "harm";
 export interface ButtonProps {
   kind?: ButtonKind; full?: boolean; small?: boolean; icon?: IconId; busy?: boolean; disabled?: boolean; reason?: string; active?: boolean;
@@ -40,6 +42,8 @@ export interface ButtonProps {
 }
 const kindClass = (k: ButtonKind | undefined, full?: boolean, small?: boolean, active?: boolean, icon?: boolean): string => cx("lk-btn", k && k !== "quiet" && `lk-${k}`, k === "harm" && full && "lk-full", small && "lk-small", active && "lk-on", icon && "lk-icon", (small || k === "plain") && "lk-tap");
 export function Button({ kind = "quiet", full, small, icon, busy, disabled, reason, active, href, onClick, type = "button", children, className, ...aria }: ButtonProps) {
+  const hold = useContext(ActionHold);
+  if (hold && !href && !disabled) { disabled = true; reason = hold; }
   const off = !!disabled || !!busy;
   const cls = cx(kindClass(kind, full, small, active), className);
   const inner = <>{icon || busy ? <Icon id={busy ? "running" : icon!} spin={!!busy} /> : null}{children}</>;
@@ -93,7 +97,7 @@ export type MenuItem = { label: string; icon?: IconId; hint?: string; checked?: 
 const isItem = (i: MenuItem): i is Extract<MenuItem, { label: string }> => typeof i === "object" && "label" in i;
 function Menu({ anchor, items, onClose, align = "start", search, matchWidth, label, sheet }: { sheet?: string; anchor: HTMLElement; items: MenuItem[]; onClose: (back: boolean) => void; align?: "start" | "end"; search?: boolean; matchWidth?: boolean; label?: string }) {
   const box = useRef<HTMLDivElement>(null), typed = useRef({ s: "", t: 0 });
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(""), mid = useId();
   const withSearch = search ?? items.filter(isItem).length > 12;
   const shown = q ? items.filter((i) => isItem(i) && i.label.toLowerCase().includes(q.toLowerCase())) : items;
   useLayoutEffect(() => {
@@ -121,7 +125,7 @@ function Menu({ anchor, items, onClose, align = "start", search, matchWidth, lab
     const list = focusables(), at = list.indexOf(document.activeElement as HTMLElement);
     const go = (i: number): void => { e.preventDefault(); list[(i + list.length) % list.length]?.focus(); };
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(true); }
-    else if (e.key === "Tab") { if (matchMedia(MEDIA.phone).matches) go(at + (e.shiftKey ? -1 : 1)); else onClose(false); }
+    else if (e.key === "Tab") { if (matchMedia(MEDIA.phone).matches) go(at + (e.shiftKey ? -1 : 1)); else onClose(true); } // back on the trigger first, so the browser's own Tab moves on from there
     else if (e.key === "ArrowDown") go(at + 1);
     else if (e.key === "ArrowUp") go(at < 0 ? -1 : at - 1);
     else if (e.key === "Home") go(0);
@@ -133,21 +137,23 @@ function Menu({ anchor, items, onClose, align = "start", search, matchWidth, lab
       if (hit) { e.preventDefault(); hit.focus(); }
     }
   };
+  // the words over a group describe each of its choices: a menu's own children are only its items
+  let head: string | undefined;
   const node = (
     <div ref={box} className={cx("lk-menu lk-sheet lk-base", sheet)} onKeyDown={key} data-testid="menu">
       {withSearch ? <input className="lk-in" type="search" placeholder="Search" aria-label="Search the list" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); focusables()[0]?.focus(); } }} /> : null}
       <div role="menu" aria-label={label}>
       {shown.map((it, i) => {
-        if (it === "line") return <hr key={i} />;
-        if (!isItem(it)) return <p key={i} className="lk-group">{it.group}</p>;
+        if (it === "line") { head = undefined; return <hr key={i} />; }
+        if (!isItem(it)) { head = `${mid}g${i}`; return <p key={i} id={head} role="presentation" className="lk-group">{it.group}</p>; }
         const body = <>{it.icon ? <Icon id={it.icon} /> : null}<span className="lk-cut lk-grow">{it.label}</span>{it.hint ? <span className="lk-hint">{it.hint}</span> : null}{it.checked ? <Icon id="check" className="lk-tick" tone="ac" /> : null}</>;
         const radio = it.checked !== undefined, role = radio ? "menuitemradio" : "menuitem", done = (): void => { it.onSelect?.(); onClose(true); };
         return it.href && !it.disabled
-          ? <a key={i} role={role} aria-checked={radio ? !!it.checked : undefined} tabIndex={-1} href={it.href} className={it.harm ? "lk-harm" : undefined} onClick={done}>{body}</a>
-          : <button key={i} type="button" role={role} aria-checked={radio ? !!it.checked : undefined} aria-disabled={it.disabled || undefined} tabIndex={-1} className={it.harm ? "lk-harm" : undefined} onClick={() => { if (!it.disabled) done(); }}>{body}</button>;
+          ? <a key={i} role={role} aria-describedby={head} aria-checked={radio ? !!it.checked : undefined} tabIndex={-1} href={it.href} className={it.harm ? "lk-harm" : undefined} onClick={done}>{body}</a>
+          : <button key={i} type="button" role={role} aria-describedby={head} aria-checked={radio ? !!it.checked : undefined} aria-disabled={it.disabled || undefined} tabIndex={-1} className={it.harm ? "lk-harm" : undefined} onClick={() => { if (!it.disabled) done(); }}>{body}</button>;
       })}
-      {shown.length === 0 ? <p className="lk-f3 lk-sm">Nothing matches.</p> : null}
       </div>
+      {withSearch ? <p className="lk-f3 lk-sm" role="status">{shown.length === 0 ? "Nothing matches." : ""}</p> : null}
     </div>
   );
   return createPortal(node, (anchor.closest("dialog, main, nav, header, aside") as HTMLElement | null) ?? document.body);
@@ -170,14 +176,14 @@ export function MenuButton({ label, icon, items, kind = "plain", small, align = 
 }
 export function Select({ label, value, options, onChange, disabled, placeholder = "Choose", id }: { label?: string; value: string | null; options: { value: string; label: string }[]; onChange: (v: string) => void; disabled?: boolean; placeholder?: string; id?: string }) {
   const [open, setOpen] = useState(false), ref = useRef<HTMLButtonElement>(null);
-  const cur = options.find((o) => o.value === value);
+  const cur = options.find((o) => o.value === value), said = useId();
   const close = (back: boolean): void => { setOpen(false); if (back) ref.current?.focus(); };
   const narrow = useMedia(MEDIA.narrow);
   useBackClose(open && narrow, () => close(true));
   return (
     <>
-      <button ref={ref} id={id} type="button" className="lk-pick" disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-label={label} data-testid="select" onClick={() => setOpen(!open)}>
-        <span className={cx("lk-cut", !cur && "lk-f3")}>{cur?.label ?? placeholder}</span><Icon id="down" tone="f3" />
+      <button ref={ref} id={id} type="button" className="lk-pick" disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-label={label} aria-describedby={said} data-testid="select" onClick={() => setOpen(!open)}>
+        <span id={said} className={cx("lk-cut", !cur && "lk-f3")}>{cur?.label ?? placeholder}</span><Icon id="down" tone="f3" />
       </button>
       {open && ref.current ? <Menu anchor={ref.current} matchWidth label={label} onClose={close} items={options.map((o) => ({ label: o.label, checked: o.value === value, onSelect: () => onChange(o.value) }))} /> : null}
     </>
@@ -194,7 +200,7 @@ export function Field({ label, help, error, width, children }: { label: string; 
       <label className="lk-label" htmlFor={id}>{label}</label>
       {children({ id, "aria-describedby": d, "aria-invalid": error ? true : undefined })}
       {help ? <span className="lk-help" id={hid}>{help}</span> : null}
-      {error ? <span className="lk-error" id={eid}>{error}</span> : null}
+      {error ? <span className="lk-error" id={eid} role="alert">{error}</span> : null}
     </div>
   );
 }
@@ -313,12 +319,13 @@ export function Dialog({ title, onClose, held = false, slim, full, foot, childre
     </dialog>
   );
 }
-export function ConfirmDialog({ title, say, verb, onConfirm, onClose, typeName, busy }: { title: string; say: string; verb: string; onConfirm: () => void; onClose: () => void; typeName?: string; busy?: boolean }) {
+export function ConfirmDialog({ title, say, verb, onConfirm, onClose, typeName, busy, children }: { title: string; say: string; verb: string; onConfirm: () => void; onClose: () => void; typeName?: string; busy?: boolean; children?: ReactNode }) {
   const [typed, setTyped] = useState("");
   const locked = !!typeName && typed !== typeName;
   return (
     <Dialog title={title} slim onClose={onClose} foot={<><Button onClick={onClose}>Cancel</Button><Button kind="harm" full busy={busy} disabled={locked} reason={locked ? `Type ${typeName} to go on` : undefined} onClick={onConfirm}>{verb}</Button></>}>
       <p>{say}</p>
+      {children}
       {typeName ? <TextField autoFocus kind="code" label={`Type ${typeName} to confirm`} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" /> : null}
     </Dialog>
   );
@@ -342,7 +349,7 @@ export function SidePanel({ title, onClose, held = false, full, foot, children, 
     ref.current?.focus();
     const esc = (e: KeyboardEvent): void => { if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open], .lk-menu")) shut(); };
     document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("keydown", esc); was?.focus?.(); };
+    return () => { document.removeEventListener("keydown", esc); if (was?.isConnected) was.focus?.(); else document.querySelector<HTMLElement>("main.main")?.focus(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const node = (
@@ -366,7 +373,7 @@ export function toast(t: Omit<ToastItem, "id">): void {
   const id = ++seq;
   list = [...list, { ...t, id }].slice(-3);
   emit();
-  if (!t.error) setTimeout(() => dismissToast(id), 6000);
+  if (!t.error && !t.undo) setTimeout(() => dismissToast(id), 6000);
 }
 export function ToastHost({ children }: { children?: ReactNode }) {
   const items = useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => list, () => list);
@@ -382,41 +389,27 @@ export function ToastHost({ children }: { children?: ReactNode }) {
 }
 
 /* ---------- the frame ---------- */
-export interface NavEntry { id: string; label: string; icon: IconId; href: string; count?: number }
-const Waits = ({ e }: { e: NavEntry }) => (e.count ? <Count n={e.count} say="need you" /> : null);
+export interface NavEntry { id: string; label: string; icon: IconId; href: string; count?: number | null }
+const Waits = ({ e }: { e: NavEntry }) => (e.count || e.count === null ? <Count n={e.count} say="need you" /> : null);
 /** The class names nav, w and n (and main, skip, gsearch and app below) are second names: the legs in tests/min find the frame by them. No rule but .skip is written for them. */
-export function SideBar({ quietNew = false, entries, current, onNew, recent = [], onStop, stopped, more, org, note, person, onFold }: {
+export function SideBar({ quietNew = false, entries, current, onNew, onStop, stopped, more, person }: {
   entries: readonly NavEntry[]; current: string; /** absent: this viewer cannot put work in, and the button is not drawn */ onNew?: () => void; /** the page holds the one filled button itself, so New work is an outline */ quietNew?: boolean;
-  /** the last pieces of work */ recent?: readonly { id: string; title: string; href: string }[];
   /** asks to stop everything; absent: nothing is drawn */ onStop?: () => void; /** a stop is in force */ stopped?: boolean; more: MenuItem[];
-  /** its name is on hover; menu: only for a person with more than one organisation */ org?: { name: string; menu?: MenuItem[] };
-  /** one quiet line above the person: a newer release is out */ note?: { text: string; href: string };
-  person?: { name: string; role: string; menu: MenuItem[] }; onFold?: () => void;
+  person?: { name: string; role: string; menu: MenuItem[] };
 }) {
-  const rows = recent.filter((r) => r.href);
   return (
     <aside className="lk-side" aria-label="Navigation" data-testid="side-bar">
-      <div className="lk-brand"><Logo />
-        <b className="lk-word lk-wordmark" title={org?.name}>Loki</b>
-        {org?.menu ? <MenuButton bare="lk-org lk-word" items={org.menu} ariaLabel="Organisation" chevron><span className="lk-cut">{org.name}</span></MenuButton> : null}
-        <span className="lk-grow lk-word" />{onFold ? <span className="lk-word"><IconButton label="Fold the side bar" icon="fold" small onClick={onFold} /></span> : null}</div>
-      {onNew ? <button type="button" className={cx("lk-new", quietNew && "is-quiet")} title="New work" aria-label="New work" onClick={onNew}><Icon id="plus" /><span className="lk-word">New work</span></button> : null}
+      <div className="lk-brand"><Logo /></div>
+      {onNew ? <button type="button" className={cx("lk-btn lk-new", !quietNew && "lk-main")} title="New work" aria-label="New work" onClick={onNew}><Icon id="plus" /></button> : null}
       <nav className="lk-nav nav" aria-label="Pages">
-        {entries.map((e) => <a key={e.id} href={e.href} title={e.label} aria-current={current === e.id ? "page" : undefined}><Icon id={e.icon} /><span className="lk-grow lk-word w">{e.label}</span><Waits e={e} /></a>)}
-        {rows.length ? (
-          <div className="lk-recent">
-            <p className="lk-group">Recent</p>
-            {rows.map((r) => <a key={r.id} className="lk-sub" href={r.href} title={r.title || "Work with no title"}><span className="lk-cut">{r.title || "Work with no title"}</span></a>)}
-          </div>
-        ) : null}
+        {entries.map((e) => <a key={e.id} href={e.href} title={e.label} aria-current={current === e.id ? "page" : undefined}><Icon id={e.icon} /><span className="w lk-sr">{e.label}</span><Waits e={e} /></a>)}
       </nav>
       <div className="lk-foot">
-        {note ? <a className="lk-update lk-word" href={note.href}>{note.text}</a> : null}
         {!onStop ? null : stopped
-          ? <a className="lk-stop is-on" href={href.settings("runners")} title="Everything is stopped"><Icon id="stop" /><span className="lk-word">Everything is stopped</span></a>
-          : <button type="button" className="lk-stop" title="Stop everything" aria-label="Stop everything" onClick={onStop}><Icon id="stop" /><span className="lk-word">Stop everything</span></button>}
-        <MenuButton bare={cx("lk-who", current === "more" && "is-current")} items={more} ariaLabel="More"><Icon id="more" /><span className="lk-grow lk-word">More</span></MenuButton>
-        {person ? <MenuButton bare="lk-who" items={person.menu} ariaLabel={`Your menu, ${person.name}`}><span className="lk-face lk-big" aria-hidden="true">{person.name.slice(0, 1).toUpperCase()}</span><span className="lk-grow lk-cut lk-word">{person.name}</span><span className="lk-xs lk-f3 lk-word">{person.role}</span></MenuButton> : null}
+          ? <a className="lk-btn lk-stop" href={href.settings("runners")} title="Everything is stopped"><Icon id="stop" /></a>
+          : <button type="button" className="lk-btn lk-stop" title="Stop everything" aria-label="Stop everything" onClick={onStop}><Icon id="stop" /></button>}
+        <MenuButton bare={cx("lk-who", current === "more" && "is-current")} items={more} ariaLabel="More"><Icon id="more" /></MenuButton>
+        {person ? <MenuButton bare="lk-who" items={person.menu} ariaLabel={`Your menu, ${person.name}`}><span className="lk-face lk-big" aria-hidden="true">{person.name.slice(0, 1).toUpperCase()}</span></MenuButton> : null}
       </div>
     </aside>
   );
@@ -443,14 +436,14 @@ export function PhoneBar({ entries, current, onNew, more }: { entries: readonly 
   return (
     <nav className="lk-phone" aria-label="Main" data-testid="phone-bar">
       {entries.map((e) => <a key={e.id} className="lk-place" href={e.href} aria-current={current === e.id ? "page" : undefined}><Icon id={e.icon} /><span>{e.label}</span><Waits e={e} /></a>)}
-      {onNew ? <button type="button" className="lk-place lk-new" onClick={onNew}><Icon id="plus" /><span>New</span></button> : null}
+      {onNew ? <button type="button" className="lk-place lk-btn lk-main lk-new" onClick={onNew}><Icon id="plus" /><span>New</span></button> : null}
       <MenuButton bare={cx("lk-place", more.current && "is-current")} sheet="lk-more" search={false} items={items} ariaLabel="More"><Icon id="more" /><span>More</span></MenuButton>
     </nav>
   );
 }
 /** A quiet pill with its words; a switch when `on` is given. */
-export function Chip({ label, on, onClick, icon }: { label: string; on?: boolean; onClick?: () => void; icon?: IconId }) {
-  return <button type="button" className="lk-chip" aria-pressed={on} onClick={onClick}>{icon ? <Icon id={icon} /> : null}{label}</button>;
+export function Chip({ label, on, expanded, onClick, icon }: { label: string; on?: boolean; expanded?: boolean; onClick?: () => void; icon?: IconId }) {
+  return <button type="button" className="lk-chip" aria-pressed={on} aria-expanded={expanded} onClick={onClick}>{icon ? <Icon id={icon} /> : null}{label}</button>;
 }
 /** What each line of a repository's About is given. */
 export interface AboutLineProps { repo: string; folder: boolean; open: boolean; onToggle: () => void }

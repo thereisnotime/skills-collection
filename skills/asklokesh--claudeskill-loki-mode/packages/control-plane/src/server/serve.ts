@@ -2,11 +2,13 @@
 // Binds loopback unless LOKI_CONTROL_HOST is set (the container image sets 0.0.0.0). It binds PORT or nothing: a taken port is never swapped for a
 // random one. It exits 3 then (the wrapper decides: the Hub already running there is used, or one plain sentence says who holds the port).
 // Second entry: with --ask-tools it only serves the read only Ask tools on stdio (ask/tools_server.ts); no Hub starts.
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createApp } from "./app.ts";
+import { rehearsalCatalog } from "./rehearsal_catalog.ts";
 import { localPrProofSource } from "./repos.ts";
-import { postgresRefusal, storeLabel } from "../db/migrate.ts";
+import { configuredIncidentAuthority, incidentReaderOptions } from "../../../../loki-ts/src/util/incident_connector.ts";
+import { newestMigration, postgresRefusal, storeLabel } from "../db/migrate.ts";
 import { background, failureOf } from "./error_words.ts";
 import { queueOn } from "./routes/queue.ts";
 import { freshCert, readShare } from "./routes/door.ts";
@@ -89,7 +91,18 @@ if (process.env.LOKI_CONTROL_PUBLIC_URL) { try { publicUrl = new URL(process.env
 const shareState: { problem: string | null } = { problem: null };
 const proofDir = process.env.LOKI_CONTROL_PR_PROOF_DIR;
 const prProofSource = loopbackBind && tenancyOn(process.env) && proofDir ? localPrProofSource(proofDir) : undefined;
-const { app, db } = start({ prProofSource, shareFile, shareState, publicUrl, startBin, latestVersion, service, installDir: import.meta.dir, onInstallGone: installGone, dbPath, token, owner: hubOwner(process.env), tenancy: tenancyOn(process.env), queue: queueOn(process.env), accuracy: process.env.LOKI_CP_ACCURACY === "1", loopbackOnly: loopbackBind });
+// Use only an explicitly configured private connector on the authenticated, local Hub.
+// No provider credentials or tenant grants come from this option.
+const incidentAccess = loopbackBind && token && tenancyOn(process.env) ? configuredIncidentAuthority(process.env) : undefined;
+if (!incidentAccess && (process.env.LOKI_INCIDENT_DIR || process.env.LOKI_INCIDENT_KEY_SHA256)) {
+  process.stderr.write("loki control: Enterprise incident reads are unavailable. Check local binding, tenancy and the signed enrollment.\n");
+}
+const catalogPin = process.env.LOKI_HUB_REHEARSAL_CATALOG_SHA256;
+const localOutcomeCorrection = loopbackBind && token && tenancyOn(process.env) && queueOn(process.env) &&
+  process.env.LOKI_HUB_GOALS === "1" && catalogPin ? rehearsalCatalog(catalogPin) : undefined;
+if (catalogPin && !localOutcomeCorrection)
+  process.stderr.write("loki control: Local release catalog unavailable. Check local binding, tenancy, queue, goals and the private enrollment.\n");
+const { app, db } = start({ ...(incidentAccess ? incidentReaderOptions(incidentAccess) : {}), localOutcomeCorrection, prProofSource, shareFile, shareState, publicUrl, startBin, latestVersion, service, installDir: import.meta.dir, onInstallGone: installGone, dbPath, token, owner: hubOwner(process.env), tenancy: tenancyOn(process.env), queue: queueOn(process.env), accuracy: process.env.LOKI_CP_ACCURACY === "1", loopbackOnly: loopbackBind });
 hubDb = db.$client;
 // A database file that is removed or replaced while the Hub runs still takes writes, into a file nobody can open again: the Hub says so and stops.
 if (dbPath !== ":memory:" && !/:\/\//.test(dbPath)) {
@@ -100,6 +113,25 @@ if (dbPath !== ":memory:" && !/:\/\//.test(dbPath)) {
     if (now !== born && !leaving) cannotWork(`its database file ${dbPath} was ${now === null ? "removed" : "replaced"} while it ran`);
   }, Number(process.env.LOKI_CONTROL_DB_CHECK_MS) || 5000).unref();
 }
+// A newer version may change the store while this Hub runs (a rolling update, a newer loki on the same file): an older Hub then writes rows that lack what
+// the newer one relies on, so it stops. A read that fails is no finding: the paths for a lost database own that case. It only reads.
+export function newerStoreCheck(o: { db: string; read: () => unknown; newest: number; kept: boolean; running: string; installed: () => string; leaving: () => boolean; say: (line: string) => void; exit: (code: number) => void }): (() => void) | null {
+  if (o.db === ":memory:") return null;
+  const made = (): number | null => { try { return Number((o.read() as { m: unknown }).m ?? 0); } catch { return null; } };
+  return () => {
+    const now = made();
+    if (now === null || o.leaving()) return;
+    if (now <= o.newest) return;
+    o.say(`loki control: a newer version of Loki changed this Hub's data. This older Hub (${o.running}) stops so that it writes nothing more. Start the newer version.`);
+    // 75 only where a wrapper can start a different installed version; one that is still too old ends at openDb's refusal (exit 2), so there is no loop
+    const installed = o.installed();
+    o.exit(o.kept && installed !== "unknown" && installed !== o.running ? 75 : 2);
+  };
+}
+// read as app.ts reads them
+const readInstalled = (): string => { for (const f of [process.env.LOKI_VERSION_FILE, join(import.meta.dir, "../../../../VERSION")]) { try { if (f) return readFileSync(f, "utf8").trim() || "unknown"; } catch { /* next */ } } return "unknown"; };
+const newerStore = newerStoreCheck({ db: dbPath, read: () => hubDb!.query("select max(created_at) m from __drizzle_migrations").get(), newest: newestMigration(), kept: keeper !== null, running: process.env.LOKI_CONTROL_VERSION || readInstalled(), installed: readInstalled, leaving: service.leaving, say: (line) => console.error(line), exit: service.exit });
+if (newerStore) setInterval(newerStore, Number(process.env.LOKI_CONTROL_DB_CHECK_MS) || 5000).unref();
 // Bun ends a request that is silent for 10 seconds; a preview, a copy of a repository, an undo and a rollback take longer. 255 is the most it allows.
 const tls = loopbackBind ? undefined : tlsOf(process.env.LOKI_CONTROL_TLS_CERT, process.env.LOKI_CONTROL_TLS_KEY);
 const serve = (port: number) => Bun.serve({ port, idleTimeout: 255, hostname: process.env.LOKI_CONTROL_HOST || "127.0.0.1", fetch: app.fetch, ...(tls ? { tls } : {}) });

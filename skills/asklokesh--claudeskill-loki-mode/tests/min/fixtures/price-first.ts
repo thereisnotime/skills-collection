@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // The price first, on stored records only (no model, no Hub process, no network). Run as: HOME=<throwaway> bun tests/min/fixtures/price-first.ts <repo root> <scratch dir>
 // What each leg holds to:
 //   PF1 five or more past quotes here, four of the last five real costs inside their quote: the number is shown
@@ -108,5 +109,10 @@ for (const id of ["missing-round", "partial-bill"]) {
     ev(id, 5, 4, "run.completed", {})]);
   const result = led.runCostOf(db, "s1", id);
   say("PF9g an incomplete retry total stays unknown for " + id, result?.bought?.own_retries_usd === null, result);
+  if (id === "partial-bill") {
+    say("PF9h partial cost preserves known charges and withholds price per finished line",
+      result?.spend_coverage === "partial" && result.spent_usd === 0.25 && result.bought?.per_line_usd === null &&
+      result.spend_reason?.includes("only known charges") === true, result);
+  }
 }
 sqlite.close();

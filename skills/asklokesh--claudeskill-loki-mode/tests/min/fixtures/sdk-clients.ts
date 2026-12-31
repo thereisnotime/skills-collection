@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Driver for tests/min/sdk-clients.sh: the Python SDK (sdk/python) and the TypeScript SDK (sdk/typescript/dist) against the real Control Plane
 // app (createApp, in-memory DB, a bearer token, loopbackOnly false as in a published container: no SDK call may need a loopback-only route)
 // served on a free loopback port. Runs go in through the real /v1/ingest route. Every request the
@@ -48,6 +49,8 @@ const evs = [ev(0, "run.started", null, { provider: "claude", model: "haiku" }),
 const ing = await fetch(`${url}/v1/ingest`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ source: "q", run_id: "r1", events: evs }) });
 if (ing.status !== 200) { process.stdout.write(`FAIL setup: ingest ${ing.status} ${await ing.text()}\n`); srv.stop(true); process.exit(0); }
 audit(t.db, { kind: "session.stop", target: "sdk-test", result: "ok" });
+audit(t.db, { kind: "config.write", target: "loki.yaml", result: "updated" });
+audit(t.db, { kind: "config.write", target: "loki.yaml", result: "refused" });
 
 /** Runs a child with the SDK env; its stdout lines are PASS/FAIL legs. */
 async function child(argv: string[], label: string, extraEnv: Record<string, string> = {}): Promise<void> {
@@ -95,8 +98,18 @@ def runs():
     ids = [r.id for r in c.list_runs()]
     return None if "q:r1" in ids else "ids %s" % ids
 leg("py: list_runs returns the ingested run as source:run", runs)
+def list_holds():
+    asked, get = [], c._get
+    c._get = lambda path, params=None: asked.append(params) or get(path, params=params)
+    try:
+        c.list_runs()
+    finally:
+        c._get = get
+    return None if asked and all(p.get("full") == 1 for p in asked) else "list_runs did not ask for holds: %s" % asked
+leg("py: list_runs asks for what holds each run", list_holds)
 leg("py: get_run by source:run and by bare id", lambda: None if c.get_run("q:r1").id == "q:r1" and c.get_run("r1").id == "q:r1" else "wrong id")
 leg("py: a finished run's status is the Control Plane's, not the SDK default pending", lambda: None if c.get_run("q:r1").status not in ("", "pending") else "status %r" % c.get_run("q:r1").status)
+leg("py: a run carries the word it reads as, not only its status", lambda: None if c.get_run("q:r1").effective_verdict else "no effective_verdict")
 def timeline():
     ev = c.get_run_timeline("q:r1")
     return None if [e.event_type for e in ev][:2] == ["run.started", "stage.completed"] and ev[0].run_id == "q:r1" and len(ev) == 4 else "events %s" % [(e.id, e.event_type) for e in ev]
@@ -106,6 +119,18 @@ def poll():
     a, b, d = es.poll_events("q:r1"), es.poll_events("r1", since="1"), es.poll_events("q:r1", since="2026-12-08T10:00:01Z")
     return None if (len(a), [e.id for e in b], len(d)) == (4, ["2", "3"], 2) else "got %s %s %s" % (len(a), [e.id for e in b], len(d))
 leg("py: EventStream.poll_events reads /v1 events (after a seq or a timestamp)", poll)
+def poll_fraction():
+    n = len(m.EventStream(c).poll_events("q:r1", since="2026-12-08T10:00:01.500Z"))
+    return None if n == 2 else "got %s events after 10:00:01.500Z" % n
+leg("py: a since with a fraction of a second is compared as a time", poll_fraction)
+def unreachable():
+    try:
+        m.AutonomiClient(base_url="http://127.0.0.1:1").list_runs()
+    except m.AutonomiError as e:
+        return None if e.status_code == 0 else "status %r" % e.status_code
+    return "did not raise"
+leg("py: a Control Plane that does not answer is an AutonomiError", unreachable)
+leg("py: query_audit reads a saved change as done and a refused one as not", lambda: None if sorted(e.success for e in c.query_audit(action="config.write")) == [False, True] else "success %s" % [e.success for e in c.query_audit(action="config.write")])
 leg("py: query_audit reads /v1/audit", lambda: None if any(e.action == "session.stop" for e in c.query_audit()) else "no session.stop entry")
 leg("py: query_audit filters by action and date", lambda: None if len(c.query_audit(action="session.stop")) == 1 and c.query_audit(action="nope") == [] and c.query_audit(end_date="2000-01-01") == [] else "filters ignored")
 leg("py: TaskManager.list_tasks refuses and names list_runs", lambda: refuses(lambda: m.TaskManager(c).list_tasks(), "list_runs()"))
@@ -136,6 +161,26 @@ def decision():
         return
     return "forbidden accepted"
 leg("py: read pinned PR decision", decision)
+def not_a_hub():
+    bad = []
+    for u in os.environ["ODD"].split():
+        o = m.AutonomiClient(base_url=u, token="x")
+        for n, f in (("status", o.get_status), ("runs", o.list_runs), ("run", lambda: o.get_run("q:r1")), ("timeline", lambda: o.get_run_timeline("q:r1")), ("poll", lambda: m.EventStream(o).poll_events("q:r1")), ("audit", o.query_audit)):
+            try:
+                bad.append("%s %s answered %r" % (u, n, f()))
+            except m.AutonomiError:
+                pass
+            except Exception as e:
+                bad.append("%s %s raised %s" % (u, n, type(e).__name__))
+    return "; ".join(bad[:4]) or None
+leg("py: an answer that is not a Hub's (not JSON, cut short, not HTTP, no such field, bad address) is AutonomiError, never an empty list", not_a_hub)
+def promised():
+    import json
+    want = json.load(open(os.path.join(sys.argv[1], "sdk", "api-v1.json")))["routes"][0]["answer"]["runs"][0]
+    r = c.get_run("q:r1")
+    lack = [k for k in want if not hasattr(r, k)]
+    return "Run lacks %s" % lack if lack else None if (r.run_id, r.source_id, r.model, r.title, r.cost_usd) == ("r1", "q", "haiku", "add multiply", None) else "got %s" % r
+leg("py: a Run carries every promised field; a cost nobody measured is None", promised)
 `;
 
 const JS = String.raw`
@@ -159,6 +204,7 @@ await leg("ts: a finished run has a status", async () => { const st = (await c.g
 await leg("ts: getRunTimeline maps the run's events", async () => { const e = await c.getRunTimeline("q:r1"); return e.length === 4 && e[0].event_type === "run.started" && e[0].run_id === "q:r1" && e[1].phase === "intake" ? null : JSON.stringify(e).slice(0, 200); });
 await leg("ts: queryAudit reads /v1/audit", async () => (await c.queryAudit()).some((e) => e.action === "session.stop") ? null : "no session.stop entry");
 await leg("ts: queryAudit filters by action and date", async () => (await c.queryAudit({ action: "session.stop" })).length === 1 && (await c.queryAudit({ action: "nope" })).length === 0 && (await c.queryAudit({ end_date: "2000-01-01" })).length === 0 ? null : "filters ignored");
+await leg("ts: queryAudit reads a saved change as done and a refused one as not", async () => (await c.queryAudit({ action: "config.write" })).map((e) => e.success).sort().join() === "false,true" ? null : "wrong success");
 await leg("ts: listTasks refuses and names listRuns", () => refuses(() => c.listTasks(), "listRuns()"));
 await leg("ts: projects refuse and name listRuns", async () => (await refuses(() => c.listProjects(), "listRuns()")) ?? (await refuses(() => c.getProject(1), "listRuns()")) ?? (await refuses(() => c.createProject("p"), "listRuns()")));
 await leg("ts: listRuns(projectId) refuses", () => refuses(() => c.listRuns(1), "omit projectId"));
@@ -175,11 +221,43 @@ await leg("ts: read pinned PR decision", async () => {
   catch (e) { return e instanceof sdk.ForbiddenError ? null : e.message; }
   return "forbidden accepted";
 });
+await leg("ts: an answer that is not a Hub's, or none, is AutonomiError naming the request", async () => {
+  const bad = [];
+  for (const baseUrl of [...process.env.ODD.split(" "), "http://127.0.0.1:1"]) {
+    const o = new sdk.AutonomiClient({ baseUrl, token: "x" });
+    for (const [n, f] of Object.entries({ status: () => o.getStatus(), runs: () => o.listRuns(), run: () => o.getRun("q:r1"), timeline: () => o.getRunTimeline("q:r1"), audit: () => o.queryAudit() })) {
+      try { bad.push(baseUrl + " " + n + " answered " + JSON.stringify(await f())); }
+      catch (e) { if (!(e instanceof sdk.AutonomiError && e.message.includes("GET /"))) bad.push(baseUrl + " " + n + " threw " + e.name + ": " + e.message); }
+    }
+  }
+  return bad.slice(0, 4).join("; ") || null;
+});
+await leg("ts: the Run type names every promised field", async () => {
+  const fs = await import("node:fs");
+  const want = Object.keys(JSON.parse(fs.readFileSync(root + "/sdk/api-v1.json", "utf8")).routes[0].answer.runs[0]);
+  const type = fs.readFileSync(root + "/sdk/typescript/dist/types.d.ts", "utf8").split("interface Run {")[1].split("\n}")[0];
+  const lack = want.filter((k) => !new RegExp("\\b" + k + "\\??:").test(type));
+  return lack.length ? "lacks " + lack : null;
+});
 console.log(out.join("\n"));
 `;
 
-await child(["python3", "-I", "-B", "-c", PY, ROOT], "python SDK");
-await child(["node", "--input-type=module", "-e", JS, ROOT], "TypeScript SDK");
+// Stand-ins for what else can be listening where a Hub was: a web page, a reply cut short, not HTTP at all, JSON of another program.
+const { createServer } = await import("node:net");
+const http = (body: string, length = body.length) => `HTTP/1.1 200 OK\r\nContent-Length: ${length}\r\nConnection: close\r\n\r\n${body}`;
+const odd = await Promise.all([http("<html>"), http('{"runs":', 60), "garbage\r\n\r\n", http("{}")].map((reply) => new Promise<{ url: string; close: () => void }>((done) => {
+  const s = createServer((c) => { c.on("error", () => {}); c.once("data", () => { c.end(reply); }); });
+  s.listen(0, "127.0.0.1", () => done({ url: `http://127.0.0.1:${(s.address() as { port: number }).port}`, close: () => s.close() }));
+})));
+const ODD = [...odd.map((o) => o.url), "127.0.0.1:1"].join(" ");
+
+await child(["python3", "-I", "-B", "-c", PY, ROOT], "python SDK", { ODD });
+await child(["node", "--input-type=module", "-e", JS, ROOT], "TypeScript SDK", { ODD });
+for (const o of odd) o.close();
+// A licence written as text ("BUSL-1.1") is refused by setuptools before 77: the floor pyproject asks for must build the package.
+const pyproject = await Bun.file(join(ROOT, "sdk/python/pyproject.toml")).text();
+if (/^license = "/m.test(pyproject) && Number(/"setuptools>=(\d+)/.exec(pyproject)?.[1] ?? 0) < 77) fail("pyproject's setuptools floor reads its licence line", "needs setuptools>=77");
+else pass("pyproject's setuptools floor reads its licence line");
 
 const path = "/v1/verify-pr/proof?" + new URLSearchParams({ repo, pr: "7", head, base, check, decision: "1" });
 const auth = { authorization: "Bearer " + TOKEN, host: new URL(url).host };
@@ -249,6 +327,11 @@ const names = (want: Shape, at: string): string[] => (Array.isArray(want) ? name
 const undocumented = contract.routes.flatMap((r) => [...(page.includes(r.path) ? [] : [r.path]), ...(r.path === "/v1/runs/{id}" ? [] : names(r.answer, "").filter((f) => !page.includes(`\`${f}\``)))]);
 if (undocumented.length > 0) fail("docs/api-runs-v1.md names every frozen route and field", undocumented.join(", "));
 else pass("docs/api-runs-v1.md names every frozen route and field");
+// The result word of an audit row is not only `ok`: the page must say so, or a reader takes successes for failures.
+const resultRow = page.split("\n").find((l) => l.startsWith("| `actions[].result` |")) ?? "";
+const unnamed = ["saved", "run.answer", "chat.answer", "HTTP status", "queue.stage", "queue.checkpoint", "queue.finish_receipt"].filter((w) => !resultRow.includes(w));
+if (unnamed.length > 0) fail("docs/api-runs-v1.md says what an audit result holds", unnamed.join(", "));
+else pass("docs/api-runs-v1.md says what an audit result holds");
 
 srv.stop(true);
 process.stdout.write(`${out.join("\n")}\n`);

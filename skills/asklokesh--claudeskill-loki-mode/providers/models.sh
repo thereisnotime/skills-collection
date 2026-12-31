@@ -55,7 +55,7 @@ loki_latest_model() {
     local provider_upper
     # Uppercase AND normalize to a legal shell identifier. A provider named with
     # a hyphen (e.g. "some-new-vendor") would otherwise build
-    # LOKI_SOME-NEW-VENDOR_MODEL_DEVELOPMENT, which is not a valid variable name;
+    # a name with SOME-NEW-VENDOR in the middle, which is not a valid variable name;
     # the indirect expansion below then fails and takes the whole lookup with it,
     # so the provider silently resolves to nothing. Found when adding the generic
     # registry fallback: "notaprovider" worked and "some-new-vendor" did not.
@@ -132,25 +132,6 @@ if not model:
 if not model:
     sys.exit(1)
 print(model)
-PY
-}
-
-# Print full catalog for a provider as lines: <id>\t<tier>\t<alias?>
-# Useful for `loki provider models <name>` output.
-loki_list_models() {
-    local provider="${1:-claude}"
-    if [ ! -f "$LOKI_MODEL_CATALOG" ]; then
-        return 1
-    fi
-    python3 - "$LOKI_MODEL_CATALOG" "$provider" <<'PY'
-import json, sys
-catalog_path, provider = sys.argv[1], sys.argv[2]
-with open(catalog_path) as fh:
-    data = json.load(fh)
-p = data.get("providers", {}).get(provider, {})
-for m in p.get("models", []):
-    alias = m.get("alias", "")
-    print(f"{m.get('id','')}\t{m.get('tier','')}\t{alias}")
 PY
 }
 

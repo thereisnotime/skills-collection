@@ -1,23 +1,17 @@
 # Dashboard
 
-> Removed engine: this page documents the legacy engine (`run.sh`), which was removed after 11.231.0. It is kept as history only; nothing here runs now. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+> Removed engine: this page documents the legacy engine (`run.sh`), which was removed after 11.231.0. The Design and Dashboard Views sections describe the removed classic dashboard and are kept as history only. The other sections describe the current Control Plane. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 Web-based dashboard for monitoring and managing Loki Mode sessions.
 
 ---
 
-## Overview
+## Hub pages
 
-The Loki Mode dashboard features a dark Vercel/Linear-inspired design with purple accents and provides:
+`loki` alone at a terminal shows what needs you and the next step; `loki dashboard` opens the Hub.
 
-- Real-time session monitoring with overview cards
-- Sidebar navigation for all views
-- Kanban-style task management
-- Cross-project learnings view
-- Log streaming with filtering
-- Agent management (pause, resume, kill)
-- Prometheus/OpenMetrics endpoint for monitoring systems
-- TLS/HTTPS encrypted connections
+- **Home:** what needs you, stopped work and goals handed to you (with `LOKI_QUEUE=control`, also `loki queue list`). Start a handed goal and approve it again.
+- **Metrics:** spend against limits and worker slots. An organisation admin's system can add business numbers with `PUT /v1/montrics/business`; Loki does not check them.
 
 ---
 
@@ -114,7 +108,7 @@ Keyboard shortcut: `Cmd+0`
 
 ### Prometheus Metrics
 
-The dashboard exposes a `/v1/metrics` endpoint compatible with Prometheus, Grafana, and other monitoring systems. 9 metrics are available covering session status, iterations, tasks, agents, cost, events, and uptime.
+The dashboard exposes a `/v1/metrics` endpoint compatible with Prometheus, Grafana, and other monitoring systems. It reports 4 metrics: whether a run is active, sealed runs, runs by verdict, and cost.
 
 ```bash
 # Fetch metrics
@@ -124,7 +118,7 @@ curl -H "Authorization: Bearer $(cat ~/.loki/control/token)" http://127.0.0.1:47
 loki metrics prometheus
 ```
 
-See [[API Reference]] for the full metrics schema.
+See [[Prometheus Metrics]] for the metrics.
 
 ---
 
@@ -143,6 +137,8 @@ loki dashboard start [OPTIONS]
 |--------|---------|-------------|
 | `--port` | 47821 | Server port |
 | `--host` | 127.0.0.1 | A non-loopback host exits with code 2; use `LOKI_CONTROL_HOST` plus `LOKI_CONTROL_TOKEN` with `loki control serve` |
+| `--no-open` | off | Print the URL instead of opening a browser |
+| `--from-source` | off | From a source checkout: run a Hub even when this machine's belongs to another installed Loki |
 
 ### `loki dashboard stop`
 
@@ -192,7 +188,7 @@ loki dashboard open
 | `LOKI_CONTROL_HOST` | 127.0.0.1 | Bind address of the Control Plane (needs `LOKI_CONTROL_TOKEN` when not loopback) |
 | `LOKI_CONTROL_TOKEN` | the token in `~/.loki/control/token` | Owner token; every `/v1/*` request needs `Authorization: Bearer <token>` |
 
-`LOKI_TLS_CERT`, `LOKI_TLS_KEY` and `LOKI_DASHBOARD_CORS` belonged to the removed classic server and are not read. The Control Plane has no TLS of its own; put a TLS proxy in front of it.
+`LOKI_TLS_CERT`, `LOKI_TLS_KEY` and `LOKI_DASHBOARD_CORS` belonged to the removed classic server and the Control Plane does not read them. On a non-loopback bind the Control Plane serves https when `LOKI_CONTROL_TLS_CERT` and `LOKI_CONTROL_TLS_KEY` name a certificate and its key; on a loopback bind it serves plain http.
 
 ---
 
@@ -205,7 +201,7 @@ const token = (await readFile(`${homedir()}/.loki/control/token`, 'utf8')).trim(
 const runs = await fetch('http://127.0.0.1:47821/v1/runs', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json());
 ```
 
-Live updates come over Server-Sent Events at `GET /v1/stream`; the old WebSocket at `/ws` answers 410.
+Live updates come over Server-Sent Events at `GET /v1/stream`; there is no WebSocket at `/ws` any more.
 
 ---
 

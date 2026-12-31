@@ -4,24 +4,26 @@
 //
 // A sign-in is one row of sso_requests, used once and gone after ten minutes. The browser holds its name in a cookie; the provider carries only the
 // hash of it, so an answer that arrives in another browser, twice, or late is refused.
+import { isDeepStrictEqual } from "node:util";
 import { createHash, randomBytes } from "node:crypto";
-import { and, desc, eq, gt, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { SAML, ValidateInResponseTo } from "@node-saml/node-saml";
 import * as oidc from "openid-client";
 import type { Db } from "../../db/migrate.ts";
 import { checkProvider, companies, discover, domainsOf, draftOf, draftProvider, dropMember, endSessions, getProvider, GIVEN_ROLES, giveRole, inviterStill, isProvisioned, isRequired, lastTest, mayTakeIn, newToHub, openSession, orgName, printOf, providerOrgs, readSecret, removeProvider, requireRefusal, roleFor, saveDraft, saveTest, setDomains, setProvider, setRequired, signIn, SETTINGS_UNREADABLE, turnOn, unreadableSettings, type Assertion, type Provider, type ProviderIn, type Tested } from "../../db/people.ts";
-import { apiTokens, hubBrowsers, memberships, orgInvites, orgs, ssoRequests, teams, users } from "../../db/schema.ts";
-import { addProjectRepos, createOrg, createUser, digestEqual, listMembers, listOrgs, outsideItem, ownerOrg, setMembership, tenantOf, TenancyError, USER_ID } from "../../db/tenancy.ts";
+import { apiTokens, hubBrowsers, memberships, orgInvites, orgs, ssoRequests, teamRepos, teams, users, runs } from "../../db/schema.ts";
+import { addProjectRepos, createOrg, createUser, digestEqual, listMembers, listOrgs, outsideItem, ownerOrg, setMembership, tenantOf, TenancyError, tokenScopesNow, USER_ID, leftByPerson, leftByRepos, orgRepos, saveWorkspaceOrgs, storeWorkspaceOrgs, ONE_PLACE, regionPin, regionRefusal, setRegionPin } from "../../db/tenancy.ts";
 import { getRetention, setRetention } from "../../db/prune.ts";
-import { audit } from "../audit.ts";
+import { audit, recordAction } from "../audit.ts";
 import { cameTo, hubAddress, mayMakeSignIn } from "./door.ts";
-import { checkCaps, listCaps, memberNames, ownerMember, setCap, spent, unmatchedSpent } from "../../db/caps.ts";
+import { checkCaps, itemRun, mayHold, settlePlanning, listCaps, memberNames, ownerMember, releaseReservation, setCap, spent, unmatchedSpent } from "../../db/caps.ts";
 import { heldTo, holdTo } from "../../db/company.ts";
 import { listEndpoints, policyFor, setCheckerCount, setEndpoint } from "../../db/endpoints.ts";
 import { actorLabel, currentActor, signedInPage } from "../auth.ts";
 import type { RouteCtx } from "./index.ts";
+import { stopRepoScan } from "./org_ready.ts";
 
 const COOKIE = "loki_sign_in", REQUEST_MS = 600_000, MAX_ANSWER = 512_000;
 const hash = (v: string): string => createHash("sha256").update(v).digest("base64url");
@@ -54,7 +56,7 @@ const listOf = (v: unknown): string[] => (Array.isArray(v) ? v : v === undefined
 
 /** Every failure a browser meets goes to the sign-in page of the app, which says it in its own words: /#signin?why=<code>&detail=<reason>&to=<page>. */
 function back(c: Context, why: "ended" | "invite_used" | "sso_failed" | "sso_old" | "not_allowed" | "setup", detail = "", to = ""): Response {
-  const q = new URLSearchParams({ why }); if (detail) q.set("detail", detail.slice(0, 300)); if (to) q.set("to", to.slice(0, 500));
+  const q = new URLSearchParams({ why }); if (detail) q.set("detail", detail.slice(0, 300)); if (to) q.set("to", to.slice(0, 1500));
   return c.redirect(`/#signin?${q.toString()}`, 302);
 }
 /** What went wrong with a provider's answer, in a plain sentence; the raw text stays with it as detail. */
@@ -183,10 +185,11 @@ export function mount(ctx: RouteCtx): void {
   app.put("/v1/org/sign-in", async (c) => {
     const b = await json(c), org = orgAsked(c);
     if (!b) return c.json({ error: "a JSON object is required" }, 400);
-    const { required, domains, wait, ...settings } = b, hasSettings = Object.keys(settings).length > 0, only = !hasSettings && domains === undefined;
+    const { required, domains, wait, expected, ...settings } = b, hasSettings = Object.keys(settings).length > 0, only = !hasSettings && domains === undefined;
     if (settings.kind === "saml" && !settings.idp_cert) settings.idp_cert = draftOf(db, org)?.idp_cert ?? getProvider(db, org)?.idpCert ?? undefined; // left empty: the one that is saved
     if (required !== undefined && typeof required !== "boolean") return c.json({ error: "required is true or false", code: "refused" }, 400);
-    return change(c, only ? "sign_in.required" : "sign_in.set", org, org, () => {
+    const kind = only ? "sign_in.required" : "sign_in.set";
+    const save = (): Response => change(c, kind, org, org, () => {
       if (required === true && required !== isRequired(db, org)) { const no = requireRefusal(db, org); if (no) throw new TenancyError(no); }
       // live settings that cannot be read let nobody new in, so there is nothing to keep live while the new ones wait: saving mends them at once
       const live = getProvider(db, org);
@@ -198,6 +201,16 @@ export function mount(ctx: RouteCtx): void {
       }
       return shown(c, org);
     });
+    if (expected === undefined) return save();
+    // optional `expected`: the settings the caller read. Checked under the write lock, so another admin's change since is not overwritten.
+    return db.$client.transaction((): Response => {
+      const read = (v: unknown) => { const s = (v ?? {}) as Partial<ReturnType<typeof shown>>; return JSON.parse(JSON.stringify([s.provider ?? null, s.draft ?? null, s.domains ?? [], s.required ?? false])) as unknown; };
+      const current = shown(c, org);
+      if (isDeepStrictEqual(read(current), read(expected))) return save();
+      const why = "These sign-in settings changed since you read them, so nothing was saved.";
+      audit(db, { kind, target: org, result: "refused", detail: why, org });
+      return c.json({ error: why, code: "changed", current }, 409);
+    }).immediate();
   });
   // A test sign-in of the settings waiting (or the live ones): the same flow, no session made, the result kept for the page and for turning them on.
   app.post("/v1/org/sign-in/test", (c) => {
@@ -214,40 +227,105 @@ export function mount(ctx: RouteCtx): void {
   app.delete("/v1/org/sign-in", (c) => { const org = orgAsked(c); return change(c, "sign_in.remove", org, org, () => { if (!removeProvider(db, org)) throw new TenancyError("this organisation has no sign-in set up"); }); });
   // An admin gives and takes roles; only the Hub's owner makes or removes an owner, or gives a role made for a service (worker, intake, provisioner): those
   // hold scopes no admin has, and a person given one would sign in with them.
+  const membershipRole = (org: string, user: string): string | null =>
+    db.select({ role: memberships.role }).from(memberships).where(and(eq(memberships.orgId, org), eq(memberships.userId, user))).get()?.role ?? null;
   const ownersOnly = (org: string, user: string, role: string | null): void => {
-    const a = currentActor(), now = ctx.sqlite!.query("select role from memberships where org_id = ? and user_id = ?").get(org, user) as { role: string } | null;
-    if (a && a.kind !== "owner" && (role === "owner" || now?.role === "owner")) throw new TenancyError("only the Hub's owner makes or changes an owner");
+    const a = currentActor(), now = membershipRole(org, user);
+    if (a && a.kind !== "owner" && (role === "owner" || now === "owner")) throw new TenancyError("only the Hub's owner makes or changes an owner");
     if (a && a.kind !== "owner" && role !== null && !(GIVEN_ROLES as readonly string[]).includes(role)) throw new TenancyError(`role must be one of ${GIVEN_ROLES.join(", ")}`);
     if (a && a.kind !== "owner" && !mayTakeIn(db, org, user)) throw new TenancyError(`no user ${user}`); // another organisation's person, answered as one nobody knows
     const leads = (r: string | null | undefined): boolean => r === "admin" || r === "owner";
-    if (a && a.kind !== "owner" && a.userId === user && leads(now?.role) && !leads(role) && !ctx.sqlite!.query("select 1 from memberships where org_id = ? and user_id <> ? and role in ('admin', 'owner') limit 1").get(org, user))
+    if (a && a.kind !== "owner" && a.userId === user && leads(now) && !leads(role) && !ctx.sqlite!.query("select 1 from memberships where org_id = ? and user_id <> ? and role in ('admin', 'owner') limit 1").get(org, user))
       throw new TenancyError(`You are the last admin of ${org}, so nobody in it could give roles after this. Make somebody else an admin first, or ask the person who runs this Hub to do it.`);
   };
   app.put("/v1/org/members/:user", async (c) => {
     const b = await json(c), org = orgAsked(c), user = c.req.param("user"), role = typeof b?.role === "string" ? b.role : "";
-    return change(c, "member.set", org, user, () => { ownersOnly(org, user, role); giveRole(db, { orgId: org, userId: user, role, add: b?.add === true }); return { user, role }; });
+    try {
+      db.$client.transaction(() => {
+        ownersOnly(org, user, role);
+        const previous_role = membershipRole(org, user);
+        giveRole(db, { orgId: org, userId: user, role, add: b?.add === true });
+        const current_role = membershipRole(org, user);
+        if (current_role !== role) throw new Error("The updated membership could not be confirmed.");
+        // the role they already had: a row here would end what was agreed since their access was last set
+        if (previous_role !== current_role) recordAction(db.$client, { kind: "member.set", target: user, result: "ok", org,
+          detail: JSON.stringify({ previous_role, current_role }) });
+      }).immediate();
+      return c.json({ ok: true, org, user, role });
+    } catch (e) {
+      if (!(e instanceof TenancyError)) throw e;
+      audit(db, { kind: "member.set", target: user, result: "refused", detail: e.message, org });
+      return c.json({ error: e.message, code: "refused" }, 400);
+    }
   });
   app.delete("/v1/org/members/:user", (c) => {
     const org = orgAsked(c), user = c.req.param("user");
-    return change(c, "member.remove", org, user, () => { ownersOnly(org, user, null); if (!dropMember(db, { orgId: org, userId: user })) throw new TenancyError(`${user} is not a member of ${org}`); });
+    return change(c, "member.remove", org, user, () => { ownersOnly(org, user, null); const held = dropMember(db, { orgId: org, userId: user }); if (!held) throw new TenancyError(`${user} is not a member of ${org}`); return { remains: leftByPerson(db, org, user, held) }; });
   });
   // ---- a member held to teams or repositories (#1028) ----
   app.put("/v1/org/members/:user/scope", async (c) => {
     const b = await json(c), org = orgAsked(c), user = c.req.param("user"), names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-    return b ? change(c, "member.scope", org, user, () => { ownersOnly(org, user, null); holdTo(db, { org, userId: user, teams: names(b.teams), repos: names(b.repos), by: actorLabel() }); return { user, held_to: heldTo(db, org, user) }; }) : c.json({ error: "a JSON object is required" }, 400);
+    if (!b) return c.json({ error: "a JSON object is required" }, 400);
+    const save = (): Response => change(c, "member.scope", org, user, () => { ownersOnly(org, user, null); holdTo(db, { org, userId: user, teams: names(b.teams), repos: names(b.repos), by: actorLabel(), approve: true }); return { user, held_to: heldTo(db, org, user) }; });
+    if (b.expected === undefined) return save();
+    // optional `expected` {teams, repos}: the hold the caller read. Checked under the write lock, so a hold changed since is not overwritten.
+    const e = (b.expected ?? {}) as { teams?: unknown; repos?: unknown }, same = (x: string[], y: string[]): boolean => JSON.stringify([...x].sort()) === JSON.stringify([...y].sort());
+    return db.$client.transaction((): Response => {
+      const held = heldTo(db, org, user), current = { teams: held?.teams ?? [], repos: held?.named ?? [] };
+      if (same(names(e.teams), current.teams) && same(names(e.repos).map((r) => r.toLowerCase()), current.repos)) return save();
+      const why = "These teams and repositories changed since you read them, so nothing was saved.";
+      audit(db, { kind: "member.scope", target: user, result: "refused", detail: why, org });
+      return c.json({ error: why, code: "changed", current }, 409);
+    }).immediate();
   });
   // ---- spend caps (#862) ----
   app.get("/v1/org/caps", (c) => { const org = orgAsked(c); return c.json({ org, ...listCaps(db, org) }); });
   app.put("/v1/org/caps", async (c) => {
     const b = await json(c), org = orgAsked(c);
+    if (b && typeof b.release === "string") return change(c, "cap.release", org, b.release.slice(0, 300), () => { releaseReservation(db, org, b.release as string); return listCaps(db, org); });
     return b ? change(c, "cap.set", org, `${String(b.scope)} ${String(b.subject)}`.slice(0, 300), () => { setCap(db, org, b, actorLabel()); return listCaps(db, org); }) : c.json({ error: "a JSON object is required" }, 400);
   });
-  app.get("/v1/caps/check", (c) => {
-    const repo = c.req.query("repo") || null, a = currentActor();
+  // What a run may spend. GET only reads. POST /v1/caps/hold is asked once the run is about to spend and sets the grant aside: it is keyed on the run,
+  // so a repeated request replaces the hold and adds none.
+  const capsAsked = (c: Context, asked: { person?: unknown; repo?: unknown; run?: unknown; goal?: unknown; usd?: unknown; spent?: unknown }, holds: boolean) => {
+    const text = (v: unknown): string | null => (typeof v === "string" && v ? v : null), id = (v: unknown): string | undefined => (typeof v === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(v) ? v : undefined);
+    const repo = text(asked.repo), a = currentActor(), item = a && a.kind !== "owner" && a.item ? a.item : null;
     // a run token asks for the run of its own item; what another organisation spent is not its to read
-    if (repo && a && a.kind !== "owner" && a.item && outsideItem(db, a.item, tenantOf(db, repo))) return c.json({ error: "this run token is for another organisation's work", code: "repo_not_in_org" }, 403);
-    const caps = checkCaps(db, { person: c.req.query("person") || null, repo });
+    if (repo && item && outsideItem(db, item, tenantOf(db, repo))) return c.json({ error: "this run token is for another organisation's work", code: "repo_not_in_org" }, 403);
+    // any other token sets money aside in its own organisation only
+    if (holds && a && a.kind !== "owner" && !item && tenantOf(db, repo) !== a.orgId) return c.json({ error: "this token is for another organisation", code: "repo_not_in_org" }, 403);
+    const caller = !a || a.kind === "owner" ? "owner" : item ? `run:${item}` : a.label;
+    // a run token speaks for its item alone: organisation, repository and person come from it (an item that names no person leaves the one asked)
+    const own = item ? itemRun(db, item) : null, who = own ? { person: own.by ?? text(asked.person), repo: own.repo, org: own.org } : { person: text(asked.person), repo };
+    const notItsRepo = !!own?.repo && (repo?.toLowerCase() !== own.repo.toLowerCase() || (!!own.org && tenantOf(db, own.repo) !== own.org));
+    const run = id(asked.run), group = own ? own.group : id(asked.goal) ?? run;
+    if (holds && !run) return c.json({ error: "name the run the money is set aside for", code: "run_required" }, 400);
+    if (holds && typeof asked.spent === "number" && asked.spent >= 0) { settlePlanning(db, run!, caller, asked.spent); return c.json({ ok: true }); }
+    const usd = Number(asked.usd);
+    let caps: ReturnType<typeof checkCaps>;
+    // answered as a stop, not an error: a run goes on past a refused request, and this one must not spend
+    if (holds && caller !== "owner" && !mayHold(db, caller, item, run!)) caps = { org: tenantOf(db, repo), left_usd: 0, warnings: [], stop: `run ${run} belongs to other work than this token's, so nothing was set aside for it` };
+    else caps = holds ? checkCaps(db, who, new Date(), { run: run!, usd: usd > 0 && Number.isFinite(usd) ? usd : null, group, caller })
+      : checkCaps(db, who, new Date(), undefined, { run, group });
+    // where a cap applies, a request that does not name the item's repository, or whose repository left the item's organisation, spends nothing
+    if (notItsRepo && caps.left_usd !== null) caps = { org: caps.org, left_usd: 0, warnings: [], stop: "this run token's work is for another repository than the one asked about, so nothing may be spent for it" };
     return c.json({ ...caps, policy: policyFor(db, caps.org) });
+  };
+  app.get("/v1/caps/check", (c) => capsAsked(c, c.req.query(), false));
+  app.post("/v1/caps/hold", async (c) => capsAsked(c, (await json(c)) ?? {}, true));
+  // ---- where data goes: where the records are kept, and which models the organisation's runs named ----
+  app.get("/v1/org/places", (c) => {
+    const org = orgAsked(c), since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const models = db.select({ provider: runs.provider, model: runs.model, runs: sql<number>`count(*)`, last_started_at: sql<string | null>`max(${runs.startedAt})` })
+      .from(runs).where(and(eq(runs.orgId, org), gte(runs.startedAt, since))).groupBy(runs.provider, runs.model).orderBy(runs.provider, runs.model).all()
+      .map((r) => ({ ...r, runs: Number(r.runs) })); // Postgres answers a count as text
+    const hub = (process.env.LOKI_HUB_REGION ?? "").trim() || null;
+    return c.json({ org, store: { says: ONE_PLACE, hub_region: hub, pin: regionPin(db.$client, org), refusal: regionRefusal(db, org) }, models });
+  });
+  app.put("/v1/org/region", async (c) => {
+    const b = await json(c), org = orgAsked(c), region = b?.region;
+    if (!b || (region !== null && typeof region !== "string")) return c.json({ error: "region is a name, or null to take the pin away" }, 400);
+    return change(c, "region.set", org, org, () => { setRegionPin(db, org, region as string | null, actorLabel()); return { pin: regionPin(db.$client, org) }; });
   });
   // ---- the model endpoints code may be sent to, and the counts of an organisation's own checker models (#997) ----
   app.get("/v1/org/endpoints", (c) => { const org = orgAsked(c); return c.json({ org, ...listEndpoints(db, org), policy: policyFor(db, org) }); });
@@ -274,6 +352,31 @@ export function mount(ctx: RouteCtx): void {
     const org = c.req.param("id");
     const repo = typeof b?.repo === "string" ? b.repo.trim() : "";
     return change(c, "tenancy.org.repos", org, `${org} ${repo}`.slice(0, 300), () => { addProjectRepos(db, { orgId: org, repos: [repo] }); return { orgs: orgsSeen() }; });
+  });
+  // Disconnects a repository from one organisation. Its queued and running items are held and lose their lease, so a runner stops its run at its
+  // next check-in; a scan reading it is ended. The answer lists what stays. The Hub's owner only, as for adding one.
+  app.delete("/v1/orgs/:id/repos", (c) => {
+    const a = currentActor();
+    if (a && a.kind !== "owner") return c.json({ error: "only the Hub's owner disconnects a repository", code: "role_cannot" }, 403);
+    const org = c.req.param("id"), repo = (c.req.query("repo") ?? "").trim().toLowerCase();
+    return change(c, "tenancy.org.repos.remove", org, `${org} ${repo}`.slice(0, 300), () => {
+      let running = 0;
+      db.$client.transaction(() => {
+        if (ownerOrg(db) === org) throw new TenancyError(`${org} holds every repository no other organisation has, so taking one out of its list stops none of its work. Cancel its items instead.`);
+        const held = storeWorkspaceOrgs(db)?.find((o) => o.id === org);
+        if (!held || !orgRepos(db, org).includes(repo)) throw new TenancyError(`${repo || "that"} is not a repository of ${org}`);
+        running = Number((ctx.sqlite!.query("select count(*) n from queue_items where org_id = ? and lower(repo) = ? and state = 'leased'").get(org, repo) as { n: number }).n);
+        saveWorkspaceOrgs(db, [{ ...held, projects: held.projects.map((p) => ({ ...p, repos: p.repos.filter((r) => r.toLowerCase() !== repo) })) }]);
+        // a repository that left the organisation leaves its teams too
+        db.delete(teamRepos).where(and(eq(teamRepos.orgId, org), eq(teamRepos.repo, repo))).run();
+      }).immediate();
+      const scans = stopRepoScan(ctx.sqlite!, org, repo);
+      const stopped = [
+        ...(running ? [`${running} running item(s) lost their lease: a runner that can reach this Hub stops its run at its next check-in.`] : []),
+        ...(scans.stopped ? ["The scan reading it was stopped."] : []),
+      ];
+      return { orgs: orgsSeen(), repo, stopped, not_reached: scans.missed, remains: leftByRepos(db, org, [repo]) };
+    });
   });
   // ---- who is here, last seen and spent this month, for everyone (S14) ----
   app.get("/v1/org/people", (c) => {
@@ -326,7 +429,18 @@ export function mount(ctx: RouteCtx): void {
   app.get("/v1/org/retention", (c) => { const org = orgAsked(c); return c.json({ org, retention: getRetention(ctx.sqlite!, org) }); });
   app.put("/v1/org/retention", async (c) => {
     const b = await json(c), org = orgAsked(c);
-    return b ? change(c, "retention.set", org, JSON.stringify(b).slice(0, 300), () => { const no = setRetention(ctx.sqlite!, org, b, actorLabel()); if (no) throw new TenancyError(no); return { retention: getRetention(ctx.sqlite!, org) }; }) : c.json({ error: "a JSON object is required" }, 400);
+    if (!b) return c.json({ error: "a JSON object is required" }, 400);
+    const { expected, ...days } = b;
+    const save = (): Response => change(c, "retention.set", org, JSON.stringify(days).slice(0, 300), () => { const no = setRetention(ctx.sqlite!, org, days, actorLabel()); if (no) throw new TenancyError(no); return { retention: getRetention(ctx.sqlite!, org) }; });
+    if (expected === undefined) return save();
+    // optional `expected`: the retention the caller read. Checked under the write lock, so another admin's change since is not overwritten.
+    return db.$client.transaction((): Response => {
+      const current = getRetention(ctx.sqlite!, org), e = (expected ?? {}) as Record<string, unknown>;
+      if (Object.entries(current).every(([k, v]) => e[k] === v)) return save();
+      const why = "These retention settings changed since you read them, so nothing was saved.";
+      audit(db, { kind: "retention.set", target: org, result: "refused", detail: why, org });
+      return c.json({ error: why, code: "changed", current }, 409);
+    }).immediate();
   });
   // ---- the way back, and every sign-in of one person ----
   const rankOf = (): number => { const a = currentActor(); return RANK[a && a.kind !== "owner" ? a.role : "owner"] ?? 0; };
@@ -351,22 +465,79 @@ export function mount(ctx: RouteCtx): void {
     return change(c, "session.end_all", org, user, () => { ownersOnly(org, user, null); return { ended: endSessions(db, org, user) }; });
   });
   // ---- the first administrator, made by the person who installed the Hub ----
+  const setupKind = "setup.admin.receipt";
+  const setupId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+  app.get("/v1/setup/admin", (c) => {
+    c.header("Cache-Control", "no-store");
+    const a = currentActor(), ids = c.req.queries("request_id") ?? [], id = ids[0];
+    if (a?.kind !== "owner") return c.json({ error: "only the owner can check a setup request", code: "owner_only" }, 403);
+    if (ids.length !== 1 || !id || !setupId.test(id)) return c.json({ error: "use the original setup request ID" }, 400);
+    const receipt = db.$client.transaction(() => {
+      const org = ownerOrg(db);
+      if (!org || isRequired(db, org)) return null;
+      const rows = db.$client.query("select actor,ts,detail from actions where org_id=? and kind=? and target=? and result='accepted' limit 2")
+        .all(org, setupKind, id) as { actor: string; ts: string; detail: string }[];
+      if (rows.length !== 1 || rows[0]!.actor !== a.label) return null;
+      const row = rows[0]!;
+      let detail: { user?: string; request_sha256?: string; session_sha256?: string };
+      try { detail = JSON.parse(row.detail); } catch { return null; }
+      if (!detail || typeof detail.user !== "string" || !USER_ID.test(detail.user) ||
+          typeof detail.request_sha256 !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(detail.request_sha256) ||
+          typeof detail.session_sha256 !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(detail.session_sha256)) return null;
+      const member = db.select({ role: memberships.role }).from(memberships)
+        .where(and(eq(memberships.orgId, org), eq(memberships.userId, detail.user))).get();
+      if (member?.role !== "admin" && member?.role !== "owner") return null;
+      const sessions = db.select({ id: apiTokens.id, name: apiTokens.name }).from(apiTokens)
+        .where(and(eq(apiTokens.orgId, org), eq(apiTokens.userId, detail.user), eq(apiTokens.createdAt, row.ts))).all();
+      const original = sessions.find(s => s.name.startsWith("signin-setup-") && hash(s.id) === detail.session_sha256);
+      if (!original || !tokenScopesNow(db, original.id)?.includes("org:admin")) return null;
+      return { ok: true, org, user: detail.user, request_id: id, state: "accepted" };
+    })();
+    return receipt ? c.json(receipt) : c.json({ error: "No current setup receipt matches that request.", code: "setup_unconfirmed" }, 404);
+  });
   app.post("/v1/setup/admin", async (c) => {
     const a = currentActor();
     if (a && a.kind !== "owner") return c.json({ error: "only the owner of this Hub sets it up", code: "owner_only" }, 403);
     const b = await json(c), org = ownerOrg(db) ?? "", email = typeof b?.email === "string" ? b.email.trim().toLowerCase() : "", name = typeof b?.name === "string" ? b.name.trim().slice(0, 120) : "";
-    return change(c, "setup.admin", org, email.slice(0, 200), () => {
+    const make = (tx: Db, at: Date) => {
       if (!org) throw new TenancyError("this Hub has no organisation of its own to give an administrator");
       if (!USER_ID.test(email) || !email.includes("@") || !name) throw new TenancyError("give a name and an email address");
+      // asked through db: it reads the client, which a transaction handle does not carry (the same connection, so the same view)
       if (isRequired(db, org)) throw new TenancyError("Company sign-in is required here, so the administrator signs in through it.");
-      const at = new Date();
-      const made = db.transaction((t) => {
-        const tx = t as unknown as Db, now = tx.select({ r: memberships.role }).from(memberships).where(and(eq(memberships.orgId, org), eq(memberships.userId, email))).get()?.r;
-        if (!mayTakeIn(tx, org, email)) throw new TenancyError(`${email} belongs to another organisation of this Hub`);
-        if (!tx.select({ id: users.id }).from(users).where(eq(users.id, email)).get()) createUser(tx, { id: email, email, name, at });
-        if (now !== "owner" && now !== "admin") setMembership(tx, { orgId: org, userId: email, role: "admin", at });
-        return openSession(tx, org, email, "setup", at);
-      });
+      const now = tx.select({ r: memberships.role }).from(memberships).where(and(eq(memberships.orgId, org), eq(memberships.userId, email))).get()?.r;
+      if (!mayTakeIn(tx, org, email)) throw new TenancyError(`${email} belongs to another organisation of this Hub`);
+      if (!tx.select({ id: users.id }).from(users).where(eq(users.id, email)).get()) createUser(tx, { id: email, email, name, at });
+      // giveRole, not setMembership: a person who was removed is let back in, so the company sign-in takes them again
+      if (now !== "owner" && now !== "admin") giveRole(tx, { orgId: org, userId: email, role: "admin", at });
+      return openSession(tx, org, email, "setup", at);
+    };
+    const request = b?.request_id;
+    if (request !== undefined) {
+      if (a?.kind !== "owner") return c.json({ error: "only the owner of this Hub sets it up", code: "owner_only" }, 403);
+      if (typeof request !== "string" || !setupId.test(request)) return c.json({ error: "invalid setup request ID", code: "refused" }, 400);
+      c.header("Cache-Control", "no-store");
+      try {
+        const result = db.$client.transaction(() => {
+          if (ownerOrg(db) !== org) throw new TenancyError("The owner organisation changed. Check People before trying again.");
+          const prior = db.$client.query("select 1 from actions where org_id=? and ((kind=? and target=?) or (kind='setup.admin' and target=? and result='ok')) limit 1")
+            .get(org, setupKind, request, email);
+          const earlier = db.$client.query("select 1 from api_tokens where org_id=? and user_id=? and name like 'signin-setup-%' limit 1")
+            .get(org, email);
+          if (prior || earlier) return null;
+          const at = new Date(), made = make(db, at), ts = at.toISOString();
+          recordAction(db.$client, { ts, actor: a.label, kind: "setup.admin", target: email, result: "ok", org });
+          recordAction(db.$client, { ts, actor: a.label, kind: setupKind, target: request, result: "accepted", org,
+            detail: JSON.stringify({ user: email, request_sha256: hash(JSON.stringify([org, email, name])), session_sha256: hash(made.id) }) });
+          return { ok: true, org, user: email, request_id: request, token: made.token };
+        }).immediate();
+        return result ? c.json(result) : c.json({ error: "A setup request already exists. Check the original receipt or open People.", code: "setup_already_recorded" }, 409);
+      } catch (e) {
+        if (!(e instanceof TenancyError)) throw e;
+        return c.json({ error: e.message, code: "refused" }, 400);
+      }
+    }
+    return change(c, "setup.admin", org, email.slice(0, 200), () => {
+      const made = db.transaction(t => make(t as unknown as Db, new Date()));
       return { token: made.token, user: email };
     });
   });
@@ -376,7 +547,7 @@ export function mount(ctx: RouteCtx): void {
 function mountPages(app: Hono, db: Db): void {
   /** Starts a sign-in at the provider p. A test (test) is the same flow; it makes no session and keeps what the provider said. */
   const begin = async (c: Context, p: Provider, test?: Started["test"]): Promise<Response> => {
-    const cookie = randomBytes(32).toString("base64url"), state = hash(cookie), to = (c.req.query("to") ?? "").slice(0, 500), started: Started = { to, ...(test ? { test } : {}) };
+    const cookie = randomBytes(32).toString("base64url"), state = hash(cookie), to = (c.req.query("to") ?? "").slice(0, 1500), started: Started = { to, ...(test ? { test } : {}) };
     let url: string;
     try {
       if (p.kind === "oidc") {
@@ -465,12 +636,14 @@ function mountPages(app: Hono, db: Db): void {
     try {
       const made = db.transaction((t) => {
         const tx = t as unknown as Db;
-        if (!tx.select({ u: memberships.userId }).from(memberships).where(and(eq(memberships.orgId, inv.orgId), eq(memberships.userId, user))).get()) throw new TenancyError("this person no longer has access");
+        const has = tx.select({ r: memberships.role }).from(memberships).where(and(eq(memberships.orgId, inv.orgId), eq(memberships.userId, user))).get();
+        if (!has) throw new TenancyError("this person no longer has access");
         const won = tx.update(orgInvites).set({ usedAt: now.toISOString(), usedBy: user }).where(and(eq(orgInvites.id, inv.id), isNull(orgInvites.usedAt), isNull(orgInvites.revokedAt), gt(orgInvites.expiresAt, now.toISOString()))).returning().all();
         if (won.length === 0) throw new TenancyError("this link was already used, taken back, or is too old");
-        return openSession(tx, inv.orgId, user, "link", now);
+        // the role the person has now, which may differ from the one when the link was made
+        return { token: openSession(tx, inv.orgId, user, "link", now).token, role: has.r };
       });
-      audit(db, { actor: `user:${user}@${inv.orgId}`, kind: "link.use", target: inv.id, result: "ok", detail: `role ${inv.role}`, org: inv.orgId });
+      audit(db, { actor: `user:${user}@${inv.orgId}`, kind: "link.use", target: inv.id, result: "ok", detail: `role ${made.role}`, org: inv.orgId });
       return c.json({ token: made.token }, 200, head);
     } catch (e) {
       if (!(e instanceof TenancyError)) throw e;

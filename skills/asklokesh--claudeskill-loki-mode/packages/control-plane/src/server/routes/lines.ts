@@ -8,20 +8,23 @@ import { isAgentActor } from "../agent_actor.ts";
 import { audit } from "../audit.ts";
 import { readResult, type Lowered } from "../integrity.ts";
 import { stoppedFor } from "../stopper.ts";
-import { costedRuns, firingsOf, getLine, lineId, listLines, newestDue, runOfFiring, startsOf, turnOff, turnOn, undecided, usdOf, webhookSeen, type FiringRow, type LineRow } from "../../db/lines.ts";
+import { costedRuns, firingsOf, getLine, lineId, listLines, newestDue, runOfFiring, startsOf, startValuesOf, turnOff, turnOn, undecided, usdOf, webhookSeen, type FiringRow, type LineRow } from "../../db/lines.ts";
 import { join } from "node:path";
-import { dropFresh, noteAlert, setFiring, type ProblemRow } from "../../db/problems.ts";
+import { dropFresh, noteAlert, problemId, setFiring, type ProblemRow } from "../../db/problems.ts";
 import { fireNow, folderOf, gateOf, orgOfKey, outsideOrg, runsHere, specOf, startKeeper, type Keeper } from "../lines_keeper.ts";
 import type { Need, NeedAction, NeedJob } from "./needs.ts";
 import { outcomeClass } from "./stats.ts";
 import type { RouteCtx } from "./index.ts";
 import { secretStore } from "../../../../../loki-ts/src/ship/secret_stores.ts";
-import { leaveEnded, LINES_DIR, mayOpenReady, oldRead, parseLine, readLine, slug, writeLineNew, type LineSpec } from "../../../../../loki-ts/src/lines/line_file.ts";
+import { leaveEnded, LINES_DIR, mayOpenReady, oldRead, parseLine, proposeOff, readLine, slug, startResult, writeLineNew, type LineSpec } from "../../../../../loki-ts/src/lines/line_file.ts";
 import { trigger, type Trigger } from "../../../../../loki-ts/src/lines/trigger.ts";
 import { periodMs, lastDue, whenOf } from "../../../../../loki-ts/src/lines/schedule.ts";
 import { unsteadyOf } from "../../../../../loki-ts/src/e10ext/repomemory.ts";
 import { maskForModel, stripInvisible } from "../../../../../loki-ts/src/util/redact.ts";
 import { repositories } from "./ship.ts";
+import { readShipJournal, settled } from "../../../../../loki-ts/src/ship/ledger.ts";
+import { recordDir, repoId } from "../../../../../loki-ts/src/util/repo_record.ts";
+import { childEnv } from "../spawn.ts";
 
 export interface LineRun { firing: string; due_at: string; fired_at: string | null; cause: "schedule" | "webhook" | "once"; late: boolean; state: "fired" | "refused" | "skipped_off"; note: string | null; by: string | null; run: { source_id: string; run_id: string } | null; label: string | null; lowered: Lowered | null; usd: number | null }
 export interface LineView {
@@ -133,6 +136,43 @@ function arrival(ctx: RouteCtx, line: LineRow, p: ProblemRow | null, say: string
   audit(ctx.db, { kind: "job.alert", target: line.id, result: "ok", org: line.org_id, detail: JSON.stringify({ trace_id: trace ?? f?.trace_id ?? null, source: run?.source_id ?? null, run: run?.run_id ?? null, goal: null, work: null, session: null, say: say.slice(0, 400) }) });
 }
 
+/** The window the closing check of an app problem watches a live fix for. */
+const EPISODE_MS = 24 * 3_600_000;
+
+/** Whether the earlier work on a problem is over, read when the alert arrives and not when somebody opens a page: its fix has been live, or merged where Loki
+ *  does not deliver, for one window, or the work ended without a fix that long ago. Running work and a pull request that still waits are never over. */
+function episodeOver(ctx: RouteCtx, line: LineRow, id: string, now: Date): string | null {
+  const sqlite = ctx.sqlite ?? ctx.db.$client;
+  const p = sqlite.query("select firing_id, live_at, state from app_problems where id = ? and org_id is ?").get(id, line.org_id) as { firing_id: string | null; live_at: string | null; state: string } | null;
+  if (!p?.firing_id || p.state === "stopped") return null;
+  const past = (at: string | null | undefined): boolean => !!at && now.getTime() - Date.parse(at) >= EPISODE_MS;
+  const over = (yes: boolean): string | null => (yes ? p.firing_id : null);
+  if (p.live_at) return over(past(p.live_at));
+  const f = sqlite.query("select trace_id, item_id, source_id, run_id, state from line_firings where id = ? and line_id = ? and org_id is ?")
+    .get(p.firing_id, line.id, line.org_id) as { trace_id: string | null; item_id: string | null; source_id: string | null; run_id: string | null; state: string } | null;
+  if (!f) return null;
+  if (f.state === "refused") return over(true);
+  const run = runOfFiring(sqlite, f, line.org_id);
+  if (!run) {
+    const item = f.item_id ? sqlite.query("select state from queue_items where id = ?").get(f.item_id) as { state: string } | null : null;
+    return over(item?.state === "cancelled");
+  }
+  const pr = (sqlite.query("select pr_url from runs where source_id = ? and run_id = ?").get(run.source_id, run.run_id) as { pr_url: string | null } | null)?.pr_url;
+  if (!pr) return over(past(run.ended_at));
+  try {
+    const dir = folderOf(ctx, line.repo);
+    const journal = dir ? readShipJournal(recordDir(repoId(dir).key, childEnv())) : null;
+    if (journal && !journal.complete) return null; // an unreadable history starts nothing
+    const deploys = settled(journal?.lines ?? []).filter((l) => l.trusted && l.kind === "deploy" && l.environment === "production" && l.data.end === "accepted" && l.data.rehearsal !== true);
+    const live = deploys.find((l) => (l.data.ids as { run?: unknown } | undefined)?.run === run.run_id);
+    if (live) return over(past(live.at));
+    const end = sqlite.query("select state, merged_at from pr_state where pr_url = ?").get(pr) as { state: string; merged_at: string | null } | null;
+    if (end?.state === "closed") return over(past(run.ended_at));
+    // where Loki delivers, a merged fix that is not live yet is still on its way
+    return over(!deploys.length && end?.state === "merged" && past(end.merged_at));
+  } catch { return null; }
+}
+
 const UNREADABLE_JOB = "What the Hub stored about this job cannot be read, so it starts nothing from here. The Hub that has the job's file writes it again when it next reads it.";
 
 export function mount(ctx: RouteCtx): void {
@@ -155,7 +195,7 @@ export function mount(ctx: RouteCtx): void {
   /** The file as this Hub reads it. Two Hubs on one store may hold two versions, so the stored one is only for a job whose folder is on another machine. */
   const fileOf = (line: LineRow): { sha256: string; spec: LineSpec | null; file: string } => keeper.seen(line.id) ?? { sha256: line.spec_sha256, spec: specOf(line), file: line.file };
 
-  const view = (c: Context, line: LineRow, now = new Date()): LineView & { failed: boolean } => {
+  const view = (c: Context, line: LineRow, now = new Date()): LineView & { failed: boolean; ended: boolean } => {
     const org = orgOfCaller(), { spec, sha256, file } = fileOf(line), t = spec ? trigger(spec.when) : null;
     const f = firingsOf(sqlite, line.id, org, 10), found = f.map((x) => runOfFiring(sqlite, x, org));
     const readOf = (r: (typeof found)[number]) => (r?.verdict ? readResult({ verdict: r.verdict, tampered: r.tampered === 1, attested: r.attested === 1, sig_checked: r.sig_checked === 1, reread: r.reread }) : null);
@@ -181,15 +221,17 @@ export function mount(ctx: RouteCtx): void {
       id: line.id, name: line.name, repo: line.repo, file, sha256, when: t?.describe() ?? (lost ? unknown : "Not a kind of start this Hub knows."), what: spec?.what ?? "", where: !spec ? unknown : spec.where === "." ? "this repository" : spec.where,
       leave: lost ? unknown : leaveSentence(spec?.leave), owner: spec?.owner || (lost ? unknown : "Nobody owns this job yet. Name an owner and a stand-in in its file."), stand_in: spec?.stand_in ?? "", off, off_by: off ? line.off_by : null, off_at: off ? line.off_at : null, waits, on_by: starting ? line.approved_by : null,
       next_due: starting && t?.next ? t.next(now.toISOString()) : null, lamp: lamp.lamp, lamp_word: LAMP_WORD[lamp.lamp], lamp_why: lamp.why, runs, runs_total: starts,
-      usd_total: total.n ? total.sum : null, usd_runs: total.n, pace_usd_week: pace, pace_say: pace !== null ? `about ${money(pace)} a week at this pace` : "not measured",
+      usd_total: total.n ? total.sum : null, usd_runs: total.n, pace_usd_week: pace, pace_say: pace !== null ? `about ${money(pace)} a week, estimated from the last ${costs.length === 1 ? "priced run" : `${costs.length} priced runs`}` : "not measured",
       call: spec?.when.kind === "webhook" || spec?.when.kind === "alertmanager" ? `${new URL(c.req.url).origin}/v1/jobs/${line.id}/fire` : null, moved_from: line.moved_from, trace_id: f[0]?.trace_id ?? null, actions, failed: lamp.failed === true,
+      // its leave is what holds it: nobody turned it off and no yes is waited for
+      ended: !lost && !off && !waits && ended !== null,
     };
   };
-  const shown = (c: Context): (LineView & { failed: boolean })[] => listLines(sqlite, orgOfCaller()).filter((l) => !keeper.gone().has(l.id)).map((l) => view(c, l));
+  const shown = (c: Context): (LineView & { failed: boolean; ended: boolean })[] => listLines(sqlite, orgOfCaller()).filter((l) => !keeper.gone().has(l.id)).map((l) => view(c, l));
   const answer = (c: Context): LinesAnswer => {
     const org = orgOfCaller(), last = keeper.lastTickAt();
     return {
-      jobs: shown(c).map(({ failed: _, ...v }) => v),
+      jobs: shown(c).map(({ failed: _, ended: _e, ...v }) => v),
       offers: [...OFFERS, ...repositories(ctx.repoDir, null).filter((r) => org === null || orgOfKey(ctx, r.key) === org).flatMap((r) => unsteadyOffer(r.key, r.dir) ?? [])],
       bad: keeper.bad().filter((b) => org === null || b.org === org).map(({ repo, file, why }) => ({ repo, file, why })),
       read_at: last ?? new Date().toISOString(),
@@ -198,9 +240,10 @@ export function mount(ctx: RouteCtx): void {
   };
   const detail = (say: string): string => JSON.stringify({ trace_id: null, source: null, run: null, goal: null, work: null, session: null, say });
 
-  // ---- Needs you: one card for the old schedules that became jobs, one for new and changed files, and one for each job that needs a look ----
+  // ---- Needs you: one card for the old schedules that became jobs, one for new and changed files, one for each job that needs a look and one for each whose leave ended ----
   const needs = (c: Context): Need[] => {
-    if (!mayAct()) return [];
+    const who = currentActor();
+    if (!mayAct() || (who && who.kind !== "owner" && who.repos !== null)) return []; // the cards name every repository of the organisation, and a person held to some may not act on them
     const org = orgOfCaller(), all = shown(c), old = keeper.old().filter((x) => org === null || x.org === org), was = new Set(old.flatMap((x) => x.disabled.map((d) => `${x.repo} ${d}`)));
     const left = old.flatMap((x) => x.left.map((l) => ({ repo: x.repo, ...l })));
     const base = { kind: "hold" as const, link: "#work?view=jobs", run: null, question: null, items: [], pr_url: null, goal: null, lines: null, odd: null, steps: [], app: null, risk: null };
@@ -216,8 +259,20 @@ export function mount(ctx: RouteCtx): void {
       why: moved.length ? `${moved.length === 1 ? "It is" : "They are"} off. Turn on what should start by itself again.` : "These old schedules did not become recurring jobs.", jobs: jobs(moved), left_out: left,
       actions: [...both(moved, "Turn them all on", "Leave them all off"), ...(left.length ? [{ id: "seen" as const, label: "I have read what was left out", primary: false, method: "POST" as const, path: "/v1/jobs/left-out", body: {}, ask: [], confirm: null, instead: null }] : [])] });
     if (files.length) out.push({ ...base, id: "jobs:new", title: files.length === 1 ? "A recurring job waits for your yes" : "Recurring jobs wait for your yes", repo: one(files), at: null, why: "A file in the repository asks Loki to start this work by itself. Nothing starts until you turn it on.", jobs: jobs(files), actions: both(files, "Turn them all on", "Leave them all off") });
+    // jobs that cost money and gave nothing anyone accepted: proposed for turning off, never turned off here
+    const idle = all.filter((v) => !v.off && !v.waits && !v.ended).flatMap((v) => {
+      const line = lineOf(v.id), spec = line && fileOf(line).spec;
+      const say = spec && proposeOff(spec, startValuesOf(sqlite, v.id, org).map((r) => ({
+        usd: r.cost_usd, result: r.accepted_elsewhere ? "accepted" as const : r.tampered !== 0 ? null : startResult({ ended: r.ended_at !== null, failed: outcomeClass({ verdict: r.verdict, tampered: 0, attested: 1, sigChecked: 1 }) === "failed", pr_url: r.pr_url, pr_state: r.pr_state }),
+      })));
+      return say ? [{ v, note: say.say }] : [];
+    });
+    if (idle.length) out.push({ ...base, id: "jobs:no_result", title: idle.length === 1 ? "A job costs money and nothing from it was accepted" : "Some jobs cost money and nothing from them was accepted", repo: one(idle.map((x) => x.v)), at: null, why: "Turn off what is not worth its cost. Nothing is turned off until you do.",
+      jobs: idle.map(({ v, note }) => ({ id: v.id, name: v.name, repo: v.repo, when: v.when, what: v.what, note, actions: [act("off", "Turn off", v)] })), actions: [] });
     // a job whose last run did not pass has that run's own card: the same thing is not asked twice
     for (const v of all.filter((x) => x.lamp === "red" && !x.failed)) out.push({ ...base, id: `job:${v.id}`, title: `The job ${v.name} needs a look`, repo: v.repo, at: v.runs[0]?.fired_at ?? null, why: v.lamp_why, jobs: [{ id: v.id, name: v.name, repo: v.repo, when: v.when, what: v.what, note: null, actions: [] }], actions: v.actions });
+    // a leave that ran out stops the job without a word anywhere else, and an alert that calls it is dropped
+    for (const v of all.filter((x) => x.ended)) out.push({ ...base, id: `job:${v.id}`, title: `The job ${v.name} starts nothing`, repo: v.repo, at: v.runs[0]?.fired_at ?? null, why: v.lamp_why, jobs: [{ id: v.id, name: v.name, repo: v.repo, when: v.when, what: v.what, note: null, actions: [] }], actions: v.actions });
     return out;
   };
   ctx.jobs = { needs };
@@ -327,6 +382,9 @@ export function mount(ctx: RouteCtx): void {
     const g = gateOf(ctx, line.id, now);
     // a stop passes: the sender is told to send the call again. A job that is off, waits or is used up took the call and starts nothing
     if ("gate" in g) return g.gate.code === "stopped" ? c.json({ ok: false, error: g.gate.say, code: g.gate.code }, 409) : c.json({ ok: true, fired: false, why: g.gate.say });
+    const id = problemId(line.id, problem.key), ended = episodeOver(ctx, line, id, now);
+    // fenced on the firing that was judged, so a newer piece of work is never closed by an older reading
+    if (ended) sqlite.query("update app_problems set state = 'stopped' where id = ? and firing_id is ?").run(id, ended);
     const { row, fresh } = noteAlert(sqlite, { line_id: line.id, org: line.org_id, key: problem.key, title, at: now.toISOString() });
     if (!fresh) { arrival(ctx, line, row, `The alert "${title}" came again (${row.times} times). It was counted and started nothing.`); return c.json({ ok: true, fired: false, counted: true }); }
     const base = Date.now();

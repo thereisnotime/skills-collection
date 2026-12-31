@@ -18,9 +18,12 @@ import { readGithub } from "./connect_github.ts";
 import { readTracker } from "./connect_tracker.ts";
 import { NoAccess, type Reading } from "./connectors.ts";
 import { driftReport, type Drift } from "./drift.ts";
-import { cleanHead, declaredBy, dependencyEvidence, eventEvidence, ownersOf, readTraces, type Edge, type EventExport, type EventObservation, type Owner } from "./edges.ts";
-import { CLOSE_TAG, factsBlock, headOf, importCommitted, importDecisions, markStale, OPEN_TAG, reread, runCheck, sourceWords, type CheckRunner, type Reread } from "./facts.ts";
-import { dueForLook, hostOf, HostSilent, isAddress, isKept, holdsCommit, keepClone, LOOK_EVERY_MS, markRead, moveClone, recordMove, settle, takeNext, unread, whereNow, type PushRow } from "./pushes.ts";
+import type { Promised, WorkflowCall } from "./workflows.ts";
+import { cleanHead, declaredBy, dependencyEvidence, eventEvidence, ownersOf, readTraces, type Edge, type EventExport, type EventObservation, type Owner, type MapPart } from "./edges.ts";
+import { discoverPeople, type PeopleRepo } from "./discover_people.ts";
+import { termsWords } from "../e10ext/knowledge_facts.ts";
+import { CLOSE_TAG, expiredCommitted, factsBlock, headOf, importCommitted, importDecisions, lapsed, markStale, OPEN_TAG, reread, runCheck, sourceWords, termsOf, type CheckRunner, type Reread } from "./facts.ts";
+import { dueForLook, hostOf, HostSilent, isAddress, isKept, holdsCommit, keepClone, keptFolder, keptName, LOOK_EVERY_MS, markRead, moveClone, recordMove, settle, takeNext, unread, whereNow, type PushRow } from "./pushes.ts";
 import { DEFAULT_TTL_S, INDEX_FILE, knowledgeConnected, knowledgeDir, LOCAL, openKnowledge, queryTimes, SOURCE_KEY, type ItemRow, type KnowledgeStore, type SourceKind, type SourceRow, type SyncDifference } from "./store.ts";
 
 export const FIND = ["symbol", "references", "text", "facts"] as const;
@@ -55,6 +58,8 @@ export interface FactRow {
   url: string | null;
   state: ItemRow["state"];
   why_stale?: string;
+  /** Owner, review date and last day of a fact or rule; absent for other items. */
+  terms_words?: string;
 }
 export interface Answer {
   notice: string;
@@ -85,6 +90,12 @@ export interface KnowledgeMap {
 }
 
 const FILL_MS = 5000; // what a question waits at most before the next repository is read into the text search
+/** The name a checkout is connected under: its origin's owner/name, else its folder's. */
+const checkoutName = (dir: string): string => parseRemote(readOriginUrl(dir) ?? "")?.segments.join("/") ?? basename(dir);
+/** What a disconnect is remembered by: the folder, and the owner/name, so another checkout of the same repository stays disconnected too. */
+const removalKeys = (location: string, name: string): string[] => [location, ...(name.includes("/") ? [`name:${name.toLowerCase()}`] : [])];
+/** True when a person disconnected this checkout, or its repository, and has not added it again. */
+export const disconnectedCheckout = (store: KnowledgeStore, dir: string): boolean => store.wasRemoved(removalKeys(dir, checkoutName(dir)));
 
 export class Knowledge {
   private readonly env: NodeJS.ProcessEnv;
@@ -106,15 +117,30 @@ export class Knowledge {
     if (isAddress(place)) {
       const c = keepClone(this.store.dir, this.store.tenant, place, this.env);
       this.refuseSecond(c.name, c.location);
-      return this.store.addSource({ kind: "code", name: c.name, location: c.location, config: { ...config, kept: true, branch: c.branch } });
+      const kept = this.store.addSource({ kind: "code", name: c.name, location: c.location, config: { ...config, kept: true, branch: c.branch } });
+      this.store.forgetRemoved(removalKeys(c.location, c.name));
+      return kept;
     }
     const dir = realpathSync(resolve(place));
     if (headOf(dir) === null) throw new Error(`${place} is not a git checkout with a commit`);
     if (o.traces) readTraces(o.traces);
-    const id = parseRemote(readOriginUrl(dir) ?? "");
-    const name = id ? id.segments.join("/") : basename(dir);
+    const name = checkoutName(dir);
     this.refuseSecond(name, dir);
-    return this.store.addSource({ kind: "code", name, location: dir, config });
+    const added = this.store.addSource({ kind: "code", name, location: dir, config });
+    this.store.forgetRemoved(removalKeys(dir, name));
+    return added;
+  }
+  /** A person asked for this folder again. */
+  allowAgain(dir: string): void {
+    this.store.forgetRemoved(removalKeys(dir, checkoutName(dir)));
+  }
+  /** True when a person disconnected this checkout, or its repository, and has not added it again: nothing connects it on its own. */
+  disconnected(dir: string): boolean {
+    return disconnectedCheckout(this.store, dir);
+  }
+  /** The same for an address that would be cloned: its repository, or the clone Loki kept of it, was disconnected. */
+  disconnectedAddress(address: string): boolean {
+    return this.store.wasRemoved(removalKeys(keptFolder(this.store.dir, this.store.tenant, address), keptName(address)));
   }
   private refuseSecond(name: string, location: string): void {
     const taken = this.store.sources().find((s) => s.kind === "code" && s.location !== location && s.name === name);
@@ -149,6 +175,7 @@ export class Knowledge {
   }
 
   remove(source: SourceRow): void {
+    if (source.kind === "code") this.store.noteRemoved(removalKeys(source.location, source.name)); // first: a removal that stops halfway must not be undone
     if (!this.store.sharedPlace(source.id)) this.index.remove(source.id);
     if (isKept(source)) rmSync(source.location, { recursive: true, force: true });
     this.store.removeSource(source.id);
@@ -157,7 +184,13 @@ export class Knowledge {
   // ---- sync ----
   /** Reads a source again: its rights, then what changed in it. `full` reads everything a code host has, not only what changed. */
   async sync(source: SourceRow, o: { full?: boolean; drift?: boolean } = {}): Promise<SyncResult> {
-    const result = source.kind === "code" ? this.syncCode(source, o.full === true) : await this.syncRemote(source, o.full === true);
+    let result: SyncResult;
+    try {
+      result = source.kind === "code" ? this.syncCode(source, o.full === true) : await this.syncRemote(source, o.full === true);
+    } catch (e) {
+      this.store.noteLook(source.id, (e as Error).message); // a read that failed stays on the source; when it was last read does not move
+      throw e;
+    }
     if (o.drift !== false && (source.kind === "code" || source.kind === "documents")) driftReport(this.store, this.store.sources());
     this.store.audit(LOCAL, "knowledge.sync", source.name, result.ok ? "ok" : "failed", `${result.items} items, ${result.differences.length} differences${result.note ? `; ${result.note}` : ""}`);
     return { ...result, source: this.store.source(source.id)! };
@@ -260,7 +293,10 @@ export class Knowledge {
       reading = await this.read(source, since);
     } catch (e) {
       const note = (e as Error).message;
-      if (!(e instanceof NoAccess)) return { source, ok: false, note, items: this.store.items(source.id).length, differences: [] };
+      if (!(e instanceof NoAccess)) {
+        this.store.noteLook(source.id, note); // said on the source after a reload too, never shown as read
+        return { source, ok: false, note, items: this.store.items(source.id).length, differences: [] };
+      }
       // the place says this account may not read it: what was read before is removed, and nobody holds the source
       const differences = this.store.replace(source.id, { readers: [], items: [], ...ttl });
       this.store.setIdentity(LOCAL, source.id, []);
@@ -339,6 +375,29 @@ export class Knowledge {
     return value;
   }
 
+  /** For one repository's workflows and actions: who calls them, and what the other connected repositories promise. Only what this person may read. */
+  workflowView(repo: string, who: Who = ME): WorkflowView {
+    return this.recorded(`workflow callers of ${repo}`, who, undefined, (allowed) => {
+      const code = allowed.filter((a) => a.source.kind === "code"), waiting = unread(this.store);
+      const held = this.index.declaredBy(code.map((a) => a.source.id));
+      const view: WorkflowView = { callers: [], callees: {}, branches: {}, unread: [], repositories: 0 };
+      for (const { source: s } of code) {
+        const identity = (parseRemote(readOriginUrl(s.location) ?? "")?.segments.join("/") ?? s.name).toLowerCase();
+        if (identity === repo.toLowerCase() || identity.endsWith("/" + repo.toLowerCase())) continue;
+        view.repositories++;
+        // An index made at an earlier commit is not used: the checkout is read as it is now.
+        const stale = this.index.report(s.id)?.commit !== this.headNow(s);
+        const d = (stale ? undefined : held.get(s.id)) ?? declaredBy(s.location);
+        const branch = branchOf(s.location);
+        if (branch) view.branches[identity] = branch;
+        if (waiting.has(s.id) || s.note || d.unavailable || !d.workflows) { view.unread.push(s.name); if (!d.workflows) continue; }
+        for (const call of d.workflows.calls) if (call.repo === repo.toLowerCase()) view.callers.push({ repo: identity, call });
+        view.callees[identity] = d.workflows.callees;
+      }
+      return { value: view, rows: view.callers.length };
+    });
+  }
+
   find(what: Find, query: string, who: Who = ME, o: { source?: string; limit?: number; all?: boolean } = {}): Answer {
     const q = query.trim();
     if (q === "") throw new Error("the question is empty");
@@ -375,8 +434,7 @@ export class Knowledge {
 
   /** One question over every repository the asker may read, in one query. */
   private textHits(code: readonly Allowed[], q: string, limit: number): Hit[] {
-    const ids = code.map((a) => a.source.id);
-    return this.index.search.search(ids, q, limit) ?? this.index.builtIn.search(ids, q, limit) ?? [];
+    return this.index.find(code.map((a) => a.source.id), q, limit);
   }
 
   private symbolHits(what: "symbol" | "references", code: readonly Allowed[], name: string, limit: number): Hit[] {
@@ -418,7 +476,7 @@ export class Knowledge {
     const waiting = unread(this.store);
     const rows = this.store.search(allowed.map((a) => ({ source: a.source.id, keys: a.keys })), words, all ? ["current", "stale", "retired"] : ["current", "stale"], limit, [...waiting.keys()]);
     return rows.map((r) => agedBy(r, waiting.get(r.source_id))).map((r) => ({
-      id: r.id, source: names.get(r.source_id)!, kind: r.kind, title: r.title, text: r.body, date: r.at, commit: r.commit_sha, url: r.url, state: r.state, ...(r.state === "current" ? {} : { why_stale: r.state_note ?? r.state }),
+      id: r.id, source: names.get(r.source_id)!, kind: r.kind, title: r.title, text: r.body, date: r.at, commit: r.commit_sha, url: r.url, state: r.state, ...(r.state === "current" ? {} : { why_stale: r.state_note ?? r.state }), ...termsSaid(r),
     }));
   }
 
@@ -435,7 +493,7 @@ export class Knowledge {
       const found = words.length ? this.store.search(keys, words, states, limit, aged) : null;
       const page = found ? { rows: found, total: found.length } : this.store.page(keys, states, limit, Math.max(Math.trunc(o.offset ?? 0), 0), aged);
       const facts = page.rows.map((r) => agedBy(r, waiting.get(r.source_id))).map((r) => ({
-        id: r.id, source: names.get(r.source_id)!, kind: r.kind, title: r.title, text: r.body, date: r.at, commit: r.commit_sha, url: r.url, path: r.path, state: r.state, ...(r.state === "current" ? {} : { why_stale: r.state_note ?? r.state }),
+        id: r.id, source: names.get(r.source_id)!, kind: r.kind, title: r.title, text: r.body, date: r.at, commit: r.commit_sha, url: r.url, path: r.path, state: r.state, ...(r.state === "current" ? {} : { why_stale: r.state_note ?? r.state }), ...termsSaid(r),
       }));
       return { value: { facts, total: page.total }, rows: facts.length };
     });
@@ -454,6 +512,18 @@ export class Knowledge {
     const visible = new Set(repos.map((r) => r.name));
     const partial = this.store.sources().some((s) => s.kind === "code" && !visible.has(s.name));
     return dependencyEvidence(repos, traces, declared, partial, events);
+  }
+
+  /** A read over the code repositories the asker may open, under the same check as map() and put on record the same way. `read` is given no other
+   *  repository, and `late` says which of them are behind or could not be read at their last reading. */
+  overCode<T>(what: string, who: Who, read: (repos: { name: string; dir: string }[], late: { repo: string; why: string }[]) => { value: T; rows: number }): T {
+    return this.recorded(what, who, undefined, (allowed) => {
+      const waiting = unread(this.store), code = allowed.map((a) => a.source).filter((s) => s.kind === "code");
+      return read(code.map((s) => ({ name: s.name, dir: s.location })), code.flatMap((s) => {
+        const why = waiting.get(s.id)?.note ?? s.note ?? (waiting.has(s.id) ? "A push has not been read yet." : null);
+        return why ? [{ repo: s.name, why }] : [];
+      }));
+    });
   }
 
   /** What is connected, how fresh it is, who owns it, and which repository calls which. */
@@ -491,6 +561,14 @@ export class Knowledge {
       const times = queryTimes(this.store, new Date(this.store.now().getTime() - 24 * 3600_000).toISOString());
       return { value: { sources, edges, unresolved, ...(events.length ? { events } : {}), query_time: times.n === 0 ? null : times }, rows: sources.length };
     });
+  }
+
+  /** The people and teams of the connected repositories. Member lists are fetched with this machine's sign-in, so only its own person gets them. */
+  people(who: Who = ME, only?: string): Promise<MapPart> {
+    return discoverPeople(this.recorded("people", who, only, (allowed) => {
+      const value = allowed.flatMap(({ source: s }): PeopleRepo[] => s.kind === "code" ? [{ name: s.name, dir: s.location }] : s.kind === "code_host" && who.asker === LOCAL ? [{ name: s.name, github: s.location.slice("github:".length) }] : []);
+      return { value, rows: value.length };
+    }), this.deps.gh ?? defaultGh);
   }
 
   drift(who: Who = ME, only?: string): Drift[] {
@@ -531,7 +609,8 @@ export class Knowledge {
       const evidence = this.edges(code.filter((a) => a.source.id === here.id || !unread(this.store).has(a.source.id)));
       const edges = evidence.filter((e) => e.kind !== "unresolved");
       const waiting = unread(this.store); // a repository that was pushed to and not read since tells a run nothing
-      const rows = this.store.search(allowed.filter((a) => !waiting.has(a.source.id)).map((a) => ({ source: a.source.id, keys: a.keys })), taskKeywords(task), ["current"], 20);
+      const past = new Set(code.filter((a) => !waiting.has(a.source.id)).flatMap((a) => [...expiredCommitted(this.store, a.source)]));
+      const rows = this.store.search(allowed.filter((a) => !waiting.has(a.source.id)).map((a) => ({ source: a.source.id, keys: a.keys })), taskKeywords(task), ["current"], MAX_HOLDERS).filter((r) => !lapsed(r, this.store.now()) && !past.has(r.id)).slice(0, 20); // an expired fact stays readable and joins no brief
       const out = [
         ...evidence.filter((e) => e.kind === "unresolved" && (e.to === here.name || e.from === here.name)).map((e) => `- dependency needs review: ${e.http || e.python ? `${e.from} may call ${e.to}. ` : ""}${e.name} [${basename(e.path)}${e.line ? `:${e.line}` : ""}]`),
         ...edges.filter((e) => e.to === here.name).map((e) => `- caller: ${e.from} uses ${e.name} of this repository [${e.from} ${e.path}:${e.line}]`),
@@ -543,6 +622,34 @@ export class Knowledge {
     });
     return factsBlock(lines, BRIEF_BYTES);
   }
+}
+
+export interface WorkflowView {
+  callers: { repo: string; call: WorkflowCall }[];
+  /** owner/name, lower case, to what each file there promises. */
+  callees: Record<string, Record<string, Promised>>;
+  /** owner/name to the branch its files were read from; absent when that is not known. */
+  branches: Record<string, string>;
+  /** Connected repositories that are not read at their current commit. */
+  unread: string[];
+  repositories: number;
+}
+
+/** The checked out branch, or the server's default branch for a checkout on no branch. */
+function branchOf(dir: string): string | null {
+  for (const [ref, prefix] of [["HEAD", ""], ["refs/remotes/origin/HEAD", "origin/"]] as const) {
+    try {
+      const name = safeGit(dir, ["symbolic-ref", "-q", "--short", ref]).trim();
+      if (name) return name.slice(prefix.length);
+    } catch { /* not a branch */ }
+  }
+  return null;
+}
+
+function termsSaid(r: ItemRow): { terms_words?: string } {
+  if (r.kind !== "fact" && r.kind !== "rule" && r.kind !== "decision") return {};
+  const t = termsOf(r);
+  return { terms_words: t ? termsWords(t) : "owner and dates not available" };
 }
 
 /** Enough hits to know which repositories hold a name that no symbol index has. */

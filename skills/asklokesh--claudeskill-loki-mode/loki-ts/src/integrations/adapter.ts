@@ -9,10 +9,14 @@ import { spawnSync } from "node:child_process";
 import { linkLocal } from "../util/code_host.ts";
 
 /** One outside call's outcome. `retryable` says whether the same call may succeed later (network error, 5xx, 429). */
+/** The outcomes that let a finished run move a ticket to its done state. Any other one is held in the Hub, so the ticket stays where it is. */
+export const provenVerdict = (verdict: string): boolean => verdict === "VERIFIED" || verdict === "ALREADY_SATISFIED";
+
 export type AdapterResult<T = undefined> =
   | { ok: true; value: T }
-  | { ok: false; reason: string; retryable: boolean; unsupported?: true; unsure?: true };
+  | { ok: false; reason: string; retryable: boolean; unsupported?: true; unsure?: true; unwritten?: true };
 // unsupported: this host has no such call (said in one plain sentence in reason). unsure: the call was made and the answer could not be read.
+// unwritten: the call failed before anything was sent that could change the record, so trying it again replays nothing.
 
 export type TicketSystem = "jira" | "linear" | "servicenow";
 
@@ -85,6 +89,8 @@ export interface BranchRules {
   strict_statuses?: string[];
   /** Every active check requirement, including duplicates and unbound sources. A name alone never proves the expected sender. */
   status_sources?: { context: string; integration_id: number | null }[];
+  /** The host's own id of the repository that answers under this name now. A name can pass to another repository; the id cannot. */
+  host_repo_id?: string;
 }
 /** GitHub's current PR and queue entry. The entry commits are observations,
  * not proof of a combined group, a successful check or the final branch tip. */
@@ -135,8 +141,12 @@ export interface SourceControlAdapter {
   setStatus(a: { repoDir: string; sha: string; state: "success" | "failure"; description: string; pinnedOrigin: string; env?: NodeJS.ProcessEnv; context?: string }): Promise<AdapterResult>;
   /** ignore: the names of the statuses that are Loki's own answers, which are not checks of the change. */
   checks(a: HostAsk & { change: string; ignore?: readonly string[] }): Promise<AdapterResult<{ state: "green" | "pending" | "red" | "none"; /** by name, where the host gives names */ red?: string[]; running?: string[] }>>;
-  reviews(a: HostAsk & { change: string }): Promise<AdapterResult<{ by: string; state: "approved" | "changes" | "comment"; body: string }[]>>;
-  mergeState(a: HostAsk & { change: string }): Promise<AdapterResult<{ state: "open" | "merged" | "closed"; head: string | null; merge_commit?: string | null; merged_by?: string | null; armed?: boolean; draft?: boolean; fork?: boolean; /** the branch it merges into */ base?: string | null }>>;
+  /** id: the host's own name for the review. writes: its author may write on the repository and is no bot; absent or unreadable is no. A host that needs
+   *  a read for each author to say so fills it only when asked (writers). */
+  reviews(a: HostAsk & { change: string; writers?: boolean }): Promise<AdapterResult<{ by: string; state: "approved" | "changes" | "comment"; body: string; id?: string; writes?: boolean }[]>>;
+  mergeState(a: HostAsk & { change: string }): Promise<AdapterResult<{ state: "open" | "merged" | "closed"; head: string | null; merge_commit?: string | null; merged_by?: string | null; armed?: boolean; draft?: boolean; fork?: boolean; /** the branch it merges into */ base?: string | null;
+    /** true: the host says it cannot merge into its base; false: it says it can. Absent is unknown, never false. */ conflicts?: boolean;
+    /** the host requires the branch to hold its base and it does not. Absent is unknown, never false. */ behind?: boolean }>>;
   branchRules(a: HostAsk & { branch: string }): Promise<AdapterResult<BranchRules>>;
   /** Opt-in GitHub.com operations for signed policy callers only. A mutation
    * correlation ID is not an idempotency key. Never retry an uncertain reply. */

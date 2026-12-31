@@ -1,12 +1,14 @@
 // Settings: a list of five pages on the left and the chosen page beside it; on a phone the same list is a row of tabs. This Hub (version, Restart and Stop in a menu, on the
 // network, browsers signed in, connect a computer, the providers on this machine, who steps in, where settings come from, sign out), Connections (with Runners), People
-// (with Access), the Audit log and About (what is real today). #settings/runners and #settings/access open their page scrolled to that part. Each repository's project
+// (with Access), the Audit log and What is real today. #settings/runners and #settings/access open their page scrolled to that part. Each repository's project
 // knowledge is on its own page.
 import { byName } from "../lib/wide";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { dropToken, get, getHealth, getProviders, getService, restartService, sendJson, signOut, stopService, type ProviderRow, type ServiceInfo, type WhoAmI } from "../api";
+import { dropToken, get, getHealth, getProviders, getService, HttpError, restartService, sendJson, signOut, stopService, type ProviderRow, type ServiceInfo, type WhoAmI } from "../api";
 import { releaseLine, mayAdminister, plainScope, restartsLine, serviceText, SERVICE_HINT, type ServicePhase } from "../lib/model";
-import { href, setQuery, useRoute, type SettingsPart, type SettingsTab } from "../lib/router";
+import { actionFailure, outcomeUnknown } from "../lib/data";
+import { healthRows, type HubFact } from "../lib/hubHealth";
+import { href, setQuery, useRoute, withQuery, type SettingsPart, type SettingsTab } from "../lib/router";
 import { Connect, ConnectNotAllowed } from "./Connect";
 import { Button, ConfirmDialog, Fold, MenuButton, PageHead, SidePanel, Switch, Tabs, TextField, type TabItem, CopyButton } from "./Controls";
 import { Empty, ErrorNote, FactList, Loading, NotAllowed, Note, Tag, Time, Unread } from "./Status";
@@ -30,6 +32,7 @@ import { EventsOut, OwnSteps } from "./EventsOut";
 import { Notices } from "./Notices";
 import { Backup } from "./Backup";
 import { StateWord, type Weight } from "./LabelWord";
+import type { DoctorCheck } from "../lib/pages";
 
 /** What starts the Hub after a restart of the computer; an older Hub sends nothing and nothing is said. */
 export function atLoginLine(at: ServiceInfo["at_login"]): ReactNode {
@@ -42,9 +45,11 @@ export function atLoginLine(at: ServiceInfo["at_login"]): ReactNode {
 /** The service's facts, pure: what a person wants first (version, since when), then the process ids under Details. */
 export function ServiceFacts({ info }: { info: ServiceInfo }) {
   const line = restartsLine(info.restarts), newer = releaseLine(info), atLogin = atLoginLine(info.at_login);
+  const health = healthRows(info as ServiceInfo & { health?: HubFact[] | null }); // an older Hub sends none
   return (
     <>
-      {newer ? <Note tone="warn" icon="alert">{newer}. To update, run <code>npm i -g loki-mode</code> (or <code>bun install -g loki-mode</code>), then restart this Hub.</Note> : null}
+      {newer ? <Note tone="warn" icon="alert">{newer}. Copy the database first with <code>loki control backup &lt;file&gt;</code> (a Hub on Postgres is copied with Postgres's own tools). To update, run <code>npm i -g loki-mode</code> (or <code>bun install -g loki-mode</code>), then restart this Hub.</Note> : null}
+      {health.length ? <><p className="lk-f2">Health, problems first</p><FactList rail items={health} /></> : null}
       <FactList rail items={[
         ["Version", `${info.version === "unknown" ? "Not known, because this Hub was not started by the loki command" : info.version}${info.installed_version !== "unknown" && info.installed_version !== info.version ? ` (installed: ${info.installed_version})` : ""}`],
         ["Running since", info.started_at ? <Fragment key="t"><Time at={info.started_at} />{info.updated_from && info.updated_from !== info.version ? `, updated from ${info.updated_from} to ${info.version}` : null}</Fragment> : "Not known"],
@@ -52,7 +57,9 @@ export function ServiceFacts({ info }: { info: ServiceInfo }) {
         ["Restarts", line],
       ]} />
       {atLogin ? <p className="lk-f2">{atLogin}</p> : null}
-      <details><summary>Details</summary><FactList rail items={[["Process", `pid ${info.pid}${info.keeper_pid ? `, kept up by pid ${info.keeper_pid}` : ""}`]]} /></details>
+      <details><summary>Details</summary><FactList rail items={[["Process", `pid ${info.pid}${info.keeper_pid ? `, kept up by pid ${info.keeper_pid}` : ""}`]]} />
+        {info.restarts.length ? <><p className="lk-f2">Restart history, newest first</p><ul>{[...info.restarts].reverse().map((r, i) => <li key={`${r.at} ${i}`}><Time at={r.at} />, {r.requested ? "requested" : r.signal ? `signal ${r.signal}` : `exit ${r.exit}`}</li>)}</ul></> : <p className="lk-f2">No restart is recorded.</p>}
+      </details>
     </>
   );
 }
@@ -87,7 +94,10 @@ function Dashboard({ tick }: { tick: number }) {
   const restart = async (): Promise<void> => {
     if (!info) return;
     setPhase("restarting"); setMsg(serviceText("restarting"));
-    try { await restartService(); } catch (e) { setPhase("error"); setMsg(serviceText("error", { error: (e as Error).message })); return; }
+    try { await restartService(); } catch (e) {
+      if (!outcomeUnknown(e)) { setPhase("error"); setMsg(serviceText("error", { error: (e as Error).message })); return; }
+      setMsg(actionFailure(e)); // the reply was lost: watch for the new process, do not ask again
+    }
     const was = info.pid;
     for (const until = Date.now() + 30_000; Date.now() < until && alive.current;) {
       await new Promise((r) => setTimeout(r, 500));
@@ -106,7 +116,7 @@ function Dashboard({ tick }: { tick: number }) {
   };
   const stop = async (): Promise<void> => {
     setConfirm(false); setPhase("stopping"); setMsg(serviceText("stopping"));
-    try { await stopService(); setPhase("stopped"); setMsg(serviceText("stopped")); } catch (e) { setPhase("error"); setMsg(serviceText("error", { error: (e as Error).message })); }
+    try { await stopService(); setPhase("stopped"); setMsg(serviceText("stopped")); } catch (e) { setPhase("error"); setMsg(outcomeUnknown(e) ? actionFailure(e) : serviceText("error", { error: (e as Error).message })); }
   };
   const busy = phase === "restarting" || phase === "stopping" || phase === "stopped";
   const more = info ? <MenuButton ariaLabel="More actions for this Hub" items={[{ label: "Restart", icon: "run", harm: true, disabled: busy || !info.supervised, hint: SERVICE_HINT, onSelect: () => void restart() }, { label: "Stop", icon: "stop", harm: true, disabled: busy || !info.supervised, onSelect: () => setConfirm(true) }]} /> : null;
@@ -127,11 +137,40 @@ function Dashboard({ tick }: { tick: number }) {
   );
 }
 
+const CHECK_WORD: Record<DoctorCheck["status"], { word: string; weight?: Weight }> = { pass: { word: "Passes" }, warn: { word: "Warning", weight: "look" }, fail: { word: "Fails", weight: "look" } };
+/** Every check of `loki doctor` on the machine that serves this Hub. The route is the owner's alone; the server keeps one answer for a minute, so it says when it was checked. */
+function ThisMachine() {
+  const r = useRead(() => get<{ checks: DoctorCheck[]; checked_at?: string }>("/v1/doctor"), []);
+  return (
+    <section className="lk-sect" aria-label="This machine">
+      <h2>This machine</h2>
+      {r.err ? <Unread what="The checks of this machine could not be read." details={r.err.message} retry={r.again} />
+        : !r.data ? <Loading what="Checking this machine" rows={3} />
+        : <>
+          <p className="lk-f2">{r.data.checked_at ? <>Checked <Time at={r.data.checked_at} />.</> : null} <Button small aria-label="Read the checks of this machine again" onClick={r.again}>Read again</Button></p>
+          <ul aria-label="Checks of this machine" className="lk-picks">
+            {r.data.checks.map((c) => (
+              <li key={c.name}>
+                <p className="lk-line"><b className="lk-name lk-grow">{c.name}</b><StateWord {...CHECK_WORD[c.status]} /></p>
+                <p className="lk-f2 lk-long">{c.detail}</p>
+                {!c.do ? null : c.command ? <p className="lk-line"><span>Fix:</span><code className="lk-grow lk-long">{c.do}</code><CopyButton small text={c.do} what={`the fix for ${c.name}`} /></p> : <p className="lk-long">Fix: {c.do}</p>}
+              </li>
+            ))}
+          </ul>
+        </>}
+    </section>
+  );
+}
+
 /** This browser forgets its sign-in, then the page reads again and shows the sign-in page. */
 const forget = (): void => { dropToken(); setTimeout(() => location.reload(), 600); };
 
 /** Who this browser is signed in as, in one sentence: the address or name they came in with, never the token's own label. */
-const personOf = (who: WhoAmI | null): string => { const name = who?.user || who?.actor?.replace(/^[a-z]+:/, "").replace(/@[^@.]+$/, ""); return name ? `You are signed in as ${name}.` : "You are signed in."; };
+const personOf = (who: WhoAmI | null): string => {
+  const name = who?.user || who?.actor?.replace(/^[a-z]+:/, "").replace(/@[^@.]+$/, "");
+  const identity = name ? `Signed in as ${name}` : who?.kind === "owner" ? "Signed in as Hub owner" : "Signed in";
+  return `${identity}${who?.org ? ` in ${who.org}` : ""}${who?.role ? ` with the ${who.role} role` : ""}.`;
+};
 
 /** Signs this browser out: the sign-in it holds stops working (DELETE /v1/sessions/<id>). Drawn only for a person's sign-in; the Hub's owner ends sessions in Browsers signed in. */
 function SignOut({ who }: { who: WhoAmI | null }) {
@@ -256,19 +295,25 @@ export interface SessionsViewProps {
   /** a person's own sign-ins, not every one of the Hub */ mine?: boolean; rows: SessionRow[] | null; busy: boolean; confirm: boolean; onOut: (s: SessionRow) => void; onAll: () => void; onConfirm: (open: boolean) => void }
 /** The card "Browsers signed in": every place that holds a sign-in, Sign out for each, and Sign out everywhere behind a question. */
 export function SessionsView({ mine = false, rows, busy, confirm, onOut, onAll, onConfirm }: SessionsViewProps) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const session = rows?.find((s) => s.id === selected);
+  const labelOf = (s: SessionRow): string => `End session for ${s.label}${s.current ? ", this browser" : `, created ${s.created_at}`}`;
   const cols: Column<SessionRow>[] = [
-    { key: "label", label: "Browser", cell: (s) => <span className="lk-line"><b className="lk-name lk-cut">{s.label}</b>{s.current ? <Tag>This browser</Tag> : null}</span> },
+    { key: "label", label: "Session", cell: (s) => <span className="lk-line"><b className="lk-name lk-long">{s.label}</b>{s.current ? <Tag>This browser</Tag> : null}</span> },
     { key: "how", label: "Signed in", w: 230, cell: (s) => howText(s.how) },
+    { key: "created", label: "Created", from: 1280, w: 120, cell: (s) => <Time at={s.created_at} ago={false} /> },
     { key: "last", label: "Last used", w: 120, cell: (s) => (s.last_used_at ? <Time at={s.last_used_at} /> : <span className="lk-f3">Not used yet</span>) },
-    { key: "do", label: "", w: 120, num: true, cell: (s) => <Button small disabled={busy} aria-label={`Sign out ${s.label}`} onClick={() => onOut(s)}>Sign out</Button> },
+    { key: "do", label: "", w: 120, num: true, cell: (s) => <Button small disabled={busy} aria-label={labelOf(s)} onClick={() => setSelected(s.id)}>End session</Button> },
   ];
   return (
-    <section className="lk-sect" aria-label="Browsers signed in"><h2>Browsers and computers signed in</h2>
-      <DataTable label="Browsers signed in" columns={cols} rows={rows ?? []} rowId={(s) => s.id} loading={rows === null} flush
-        summary={(s) => ({ title: `${s.label}${s.current ? " (this browser)" : ""}`, facts: howText(s.how), right: <Button small disabled={busy} aria-label={`Sign out ${s.label}`} onClick={() => onOut(s)}>Sign out</Button> })}
+    <section className="lk-sect" aria-label="Browsers signed in"><h2>{mine ? "Your signed-in browsers and computers" : "Hub owner browser sessions"}</h2>
+      <p className="lk-f2">{mine ? "These sessions belong to your account in this organisation." : "These sessions were granted owner access to this Hub."}</p>
+      <DataTable label={mine ? "Your sessions" : "Hub owner browser sessions"} columns={cols} rows={rows ?? []} rowId={(s) => s.id} loading={rows === null} flush
+        summary={(s) => ({ title: `${s.label}${s.current ? " (this browser)" : ""}`, facts: howText(s.how), right: <Button small disabled={busy} aria-label={labelOf(s)} onClick={() => setSelected(s.id)}>End session</Button> })}
         empty={<Empty small title="No browser is signed in">A browser shows up here once it signs in.</Empty>} />
-      {rows && rows.length ? <div><Button kind="harm" disabled={busy} onClick={() => onConfirm(true)}>Sign out everywhere</Button></div> : null}
-      {confirm ? <ConfirmDialog title="Sign out everywhere?" say={mine ? "Every browser and computer signed in as you stops working now, this one too. To come back, sign in through your company, or ask an admin of this Hub for a sign-in link." : "Every browser and computer signed in to this Hub stops working now, this one too. To come back, run loki dashboard."} verb="Sign out everywhere" busy={busy} onClose={() => onConfirm(false)} onConfirm={onAll} /> : null}
+      {rows && rows.length ? <div><Button kind="harm" disabled={busy} onClick={() => onConfirm(true)}>{mine ? "End all my sessions" : "End all owner browser sessions"}</Button></div> : null}
+      {session ? <ConfirmDialog key={session.id} title={`End session for ${session.label}?`} say={session.current ? "This browser loses access now. You will need to sign in again." : `${howText(session.how)}. Created ${session.created_at}. This session loses access now and must sign in again.`} verb="End session" busy={busy} onClose={() => setSelected(null)} onConfirm={() => { onOut(session); setSelected(null); }} /> : null}
+      {confirm ? <ConfirmDialog title={mine ? "End all your sessions?" : "End all owner browser sessions?"} say={mine ? "Ends all browser and connected-computer sessions for your account in this organisation. To return, use company sign-in or ask an administrator for a link." : "Revokes every Hub owner browser session. To return as the owner, run loki dashboard on the Hub's computer."} verb="End all sessions" busy={busy} onClose={() => onConfirm(false)} onConfirm={onAll} /> : null}
     </section>
   );
 }
@@ -313,6 +358,7 @@ export function WhereSettingsView({ a, open, onToggle }: { a: SettingsFrom; open
     <section className="lk-sect" aria-label="Where settings come from">
       <h2>Where settings come from</h2>
       <p className="lk-f2">For the folder this Hub runs in.{hostOnly.length ? ` A pull request cannot set: ${hostOnly.join(", ")}.` : ""}</p>
+      {sources.length && a.errors?.length ? <p className="lk-note lk-bad" role="alert">loki.yaml has a problem: {a.errors.join("; ")}</p> : null}
       {sources.length === 0 ? <p className="lk-f2" role="status">{a.errors?.length ? `loki.yaml could not be read: ${a.errors[0]}` : "This Hub did not say where its settings come from."}</p> : <>
         {set.length ? <DataTable label="Settings that are set" columns={cols} rows={set} rowId={(r) => r.key} flush wrap /> : <p className="lk-f2" role="status">Nothing is set. Every setting is at its default.</p>}
         {rest.length ? <Fold label="At their default" count={rest.length} open={open} onToggle={onToggle} /> : null}
@@ -360,7 +406,7 @@ function Hub({ tick, who }: { tick: number; who: WhoAmI | null }) {
   // a person who signed in here reads what is theirs: this browser, their computers, the way out. The Hub's own service and network are its owner's.
   if (!owner) return <><PageHead title="This Hub" facts={<span>{personOf(who)}</span>} /><Sessions mine /><Notices /><ConnectComputer address={typeof location === "undefined" ? "" : location.origin} reachable={!ownComputer()} /><SignOut who={who} /></>;
   const ours = owner && share.data?.on ? share.data.addresses[0]?.url : undefined;
-  return <><Dashboard tick={tick} /><Network share={share} onShare={share.set} owner={owner} /><Sessions /><Notices /><Backup /><ConnectComputer address={ours ?? (typeof location === "undefined" ? "" : location.origin)} reachable={!!ours || !ownComputer()} /><Providers who={who} /></>;
+  return <><Dashboard tick={tick} /><ThisMachine /><Backup /><Network share={share} onShare={share.set} owner={owner} /><Sessions /><Notices /><ConnectComputer address={ours ?? (typeof location === "undefined" ? "" : location.origin)} reachable={!!ours || !ownComputer()} /><Providers who={who} /></>;
 }
 
 const LABELS = new Map(PARTS);
@@ -545,7 +591,7 @@ function Parts() {
   );
 }
 
-export const SETTINGS_TABS: readonly [SettingsTab, string][] = [["hub", "This Hub"], ["connections", "Connections"], ["people", "People"], ["audit", "Audit log"], ["about", "About"]];
+export const SETTINGS_TABS: readonly [SettingsTab, string][] = [["hub", "This Hub"], ["connections", "Connections"], ["people", "People"], ["audit", "Audit log"], ["about", "What is real today"]];
 interface TeamImpact {
   org: string;
   team: string;
@@ -591,12 +637,15 @@ export function TeamPolicy({ selectedOrg }: { selectedOrg?: string }) {
 
 function TeamPolicyForm() {
   const pools = useRead(getPools, []);
-  const [query, setQuery] = useState("");
+  const [preview, setPreview] = useState<{ query: string; attempt: number } | null>(null);
+  const attempt = useRef(0);
   return <details>
     <summary>Preview team spending and retention</summary>
-    {pools.err ? <p>Team list unavailable.</p> : <form onChange={() => setQuery("")} onSubmit={e => {
+    <p className="lk-f2">Choose a team, then preview its current budget and retention impact. Select Preview again to refresh the same inputs.</p>
+    {pools.err ? <Unread what="The team list could not be read." retry={pools.again} /> : <form onChange={() => setPreview(null)} onSubmit={e => {
       e.preventDefault();
-      setQuery(new URLSearchParams(Array.from(new FormData(e.currentTarget), ([key, value]) => [key, String(value)])).toString());
+      const query = new URLSearchParams(Array.from(new FormData(e.currentTarget), ([key, value]) => [key, String(value)])).toString();
+      setPreview({ query, attempt: ++attempt.current });
     }}>
       <label>Team <select name="team" required>
         <option value="">Choose a team</option>
@@ -606,55 +655,66 @@ function TeamPolicyForm() {
       <label>Retention days <input name="days" type="number" required min="1" max="36500" /></label>
       <button type="submit">Preview</button>
     </form>}
-    {query && <TeamResult key={query} query={query} />}
+    {preview && !pools.err && <TeamResult key={preview.attempt} query={preview.query} />}
   </details>;
 }
 
 function TeamResult({ query }: { query: string }) {
   const result = useRead(() => get<{ preview: TeamImpact }>(`/v1/teams/pools?preview=1&${query}`), [query]);
   const [owner, setOwner] = useState("");
-  const [confirm, setConfirm] = useState(false);
+  const [confirmedOwner, setConfirmedOwner] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const [message, setMessage] = useState("");
   if (message) return <p role="status">{message}</p>;
-  if (result.err || (result.data && !result.data.preview)) return <p>Preview unavailable.</p>;
-  if (!result.data) return <p>Loading preview...</p>;
+  if (result.err?.status === 401 || result.err?.status === 403) return <NotAllowed>Only an administrator with access to the whole organisation can review team retention.</NotAllowed>;
+  if (result.err || (result.data && !result.data.preview)) return <Unread what="The team policy preview could not be read." retry={result.again} />;
+  if (!result.data) return <Loading what="Reading the team policy preview" />;
   const impact = result.data.preview;
   const apply = async () => {
-    if (busy || !impact.preview_sha256 || !owner.trim()) return;
+    if (inFlight.current || !impact.preview_sha256 || !confirmedOwner) return;
+    inFlight.current = true;
     setBusy(true);
     try {
-      await sendJson("PUT", "/v1/teams/pools", { team: impact.team, owner: owner.trim(), usd: impact.usd,
+      await sendJson("PUT", "/v1/teams/pools", { team: impact.team, owner: confirmedOwner, usd: impact.usd,
         days: impact.days, apply_retention: true, preview_sha256: impact.preview_sha256 });
       setMessage("The reviewed team budget and retention action were applied. Preview again for a new inventory.");
-    } catch {
-      setMessage("The action could not be confirmed. Check the team budget and audit history before previewing again.");
+    } catch (error) {
+      if (error instanceof HttpError && error.code === "preview_changed") {
+        setMessage("The team policy or evidence changed. Select Preview again to review the current impact.");
+      } else if (error instanceof HttpError && (error.status === 401 || error.status === 403)) {
+        setMessage("This sign-in no longer has permission to apply team policy. Ask an organisation administrator to review it.");
+      } else {
+        setMessage("The action could not be confirmed. Check the team budget and audit history before previewing again.");
+      }
     } finally {
-      setConfirm(false);
+      setConfirmedOwner(null);
       setBusy(false);
     }
   };
   return <>
     <TeamPreview impact={impact} />
     {impact.preview_sha256 ? <>
-      <label>Budget owner <input value={owner} onChange={e => setOwner(e.target.value)} /></label>
-      <button type="button" disabled={busy || !owner.trim()} onClick={() => setConfirm(true)}>Review application</button>
-      {confirm && <ConfirmDialog title={`Apply policy to ${impact.team}?`} typeName={impact.team}
-        say={`Set a monthly cap of $${impact.usd} for ${owner.trim()} and remove ${impact.expiring} expired run(s) and ${impact.expiring_logs} log(s) from this Hub. The action runs once. Future retention requires another review.`}
-        verb="Apply budget and retention" busy={busy} onClose={() => setConfirm(false)} onConfirm={() => void apply()} />}
+      <label>Budget owner <input value={owner} disabled={busy || confirmedOwner !== null} onChange={e => setOwner(e.target.value)} /></label>
+      <button type="button" disabled={busy || !owner.trim()} onClick={() => setConfirmedOwner(owner.trim())}>Review application</button>
+      {confirmedOwner && <ConfirmDialog title={`Apply policy to ${impact.team}?`} typeName={impact.team}
+        say={`In ${impact.org}, assign ${confirmedOwner} as budget owner, set the team’s monthly cap to $${impact.usd}, and remove ${impact.expiring} expired run(s) and ${impact.expiring_logs} log(s). Future retention requires another review.`}
+        verb="Apply budget and retention" busy={busy} onClose={() => setConfirmedOwner(null)} onConfirm={() => void apply()} />}
     </> : <p>Application unavailable. Check spending, current-month evidence, the hold inventory and organisation-wide retention.</p>}
   </>;
 }
 
-/** The pages a viewer sees: the admin pages only with tenancy on and for an admin; Connections for an admin and for the owner, who on a Hub with no organisations is
- *  whoever opened it (the server names nobody there, so who is null). */
-export const settingsTabsOf = (tenancy: boolean, who: WhoAmI | null): [SettingsTab, string][] => SETTINGS_TABS.filter(([k]) => (k === "people" || k === "audit" ? tenancy && mayAdminister(who) : k === "connections" ? (!tenancy && who === null) || mayAdminister(who) : true)) as [SettingsTab, string][];
+/** The pages a viewer sees: People only with tenancy on and for an admin; Connections for an admin and for the owner, who on a Hub with no organisations is
+ *  whoever opened it (the server names nobody there, so who is null). The Audit log is there too on such a Hub, for its owner: with no organisations no scoped token is
+ *  accepted, so /v1/audit/records answers the owner alone. */
+export const settingsTabsOf = (tenancy: boolean, who: WhoAmI | null): [SettingsTab, string][] => SETTINGS_TABS.filter(([k]) => (k === "people" ? tenancy && mayAdminister(who) : k === "audit" ? (tenancy ? mayAdminister(who) : who === null || who.kind === "owner") : k === "connections" ? (!tenancy && who === null) || mayAdminister(who) : true)) as [SettingsTab, string][];
 
-/** tenancyState: whether the read of organisations has finished (cards-ui passes it from useTenancy); without it the answer is taken as read. error is its sentence, onRetry reads again. */
-export function Settings({ tab, part = null, tick = 0, who, tenancy, tenancyState = "ready", tenancyError = null, onRetry = () => location.reload() }: { tab: SettingsTab; part?: SettingsPart | null; tick?: number; who: WhoAmI | null; tenancy: boolean; tenancyState?: "loading" | "ready" | "error"; tenancyError?: string | null; onRetry?: () => void }) {
+/** tenancyState: whether the read of organisations has finished (cards-ui passes it from useTenancy); without it the answer is taken as read. onRetry reads again. */
+export function Settings({ tab, part = null, tick = 0, who, tenancy, tenancyState = "ready", onRetry = () => location.reload() }: { tab: SettingsTab; part?: SettingsPart | null; tick?: number; who: WhoAmI | null; tenancy: boolean; tenancyState?: "loading" | "ready" | "error"; onRetry?: () => void }) {
   const phone = usePhone();
   const selectedOrg = useRoute().query?.["org"];
-  const tabs = settingsTabsOf(tenancy, who), seen = new Set(tabs.map(([k]) => k));
+  // until it is known whether there are organisations, the Audit log of a Hub without them is not offered
+  const tabs = settingsTabsOf(tenancy, who).filter(([k]) => k !== "audit" || tenancy || tenancyState === "ready"), seen = new Set(tabs.map(([k]) => k));
   const shown: SettingsTab = seen.has(tab) ? tab : "hub";
   const away = tab !== shown && (tab === "people" || tab === "audit");
   const noConnections = tab === "connections" && shown !== "connections";
@@ -690,22 +750,28 @@ export function Settings({ tab, part = null, tick = 0, who, tenancy, tenancyStat
   const org = who?.org && (who.kind === "owner" || who.scopes?.includes("fleet:stop")) ? { id: who.org, name: who.org } : undefined;
   let body: ReactNode;
   if (away && tenancyState === "loading") body = <Loading what="Reading who may use this Hub" />;
-  else if (away && tenancyState === "error") body = <ErrorNote what="Who may use this Hub could not be read." who={plainScope(tenancyError ?? "")} action={<Button onClick={onRetry}>Try again</Button>} />;
+  else if (away && tenancyState === "error") body = <ErrorNote what="Who may use this Hub could not be read." action={<Button onClick={onRetry}>Try again</Button>} />;
   else if (runnersAlone) body = <Runners tick={tick} org={org} />;
   else if (noConnections) body = <ConnectNotAllowed />;
   else if (away) body = <Empty icon="lock" title="These pages are for admins" action={<Button href={href.settings("hub")}>Go to This Hub</Button>}>{tenancy ? "These pages are for admins of the organisation and the owner of this Hub." : "Organisations are not turned on for this Hub, so there are no people or limits to set here."}</Empty>;
   else if (shown === "hub") body = <><Hub tick={tick} who={who} />{seen.has("connections") ? null : <Parts />}</>;
   else if (shown === "connections") body = <><PageHead title="Connections" /><section className="lk-parts" aria-label="Parts of this Hub"><Parts /></section><Connect /><section id="set-runners" tabIndex={-1} aria-label="Runners"><Runners tick={tick} under org={org} /></section></>;
   else if (shown === "people") body = <><PeopleLimits who={who} tick={tick} /><TeamPolicy selectedOrg={who?.kind === "owner" ? selectedOrg : undefined} /><section id="set-access" tabIndex={-1} aria-label="Access"><div className="lk-read"><Access who={who} tick={tick} /></div></section></>;
-  else if (shown === "audit") body = <AuditLog who={who} />;
+  else if (shown === "audit") body = <AuditLog who={!tenancy && who === null ? { kind: "owner" } : who} />;
   else body = <Real />;
   const narrow = away || (noConnections && !runnersAlone) || (shown === "hub" && !runnersAlone);
-  const current = runnersAlone ? "" : shown;
-  const items: TabItem[] = tabs.map(([k, label]) => ({ id: k, label, href: href.settings(k) }));
+  const current = runnersAlone ? "" : shown === "people" && part === "access" ? "access" : shown;
+  const settingsHref = (key: SettingsTab): string => key === "people" && who?.kind === "owner"
+    ? withQuery(href.settings(key), { org: selectedOrg }) : href.settings(key);
+  // Access is a part of People with its own entry in the list
+  const items: TabItem[] = tabs.flatMap(([k, label]): TabItem[] => {
+    const own = { id: k, label, href: settingsHref(k) };
+    return k === "people" ? [own, { id: "access", label: "Access", href: who?.kind === "owner" ? withQuery(href.settings("access"), { org: selectedOrg }) : href.settings("access") }] : [own];
+  });
   return (
     <div className="lk-set" data-testid="settings">
       <nav className="lk-nav" aria-label="Settings">
-        {tabs.map(([k, label]) => <a key={k} className="lk-sub" href={href.settings(k)} aria-current={current === k ? "page" : undefined}>{label}</a>)}
+        {items.map((t) => <a key={t.id} className="lk-sub" href={t.href} aria-current={current === t.id ? "page" : undefined}>{t.label}</a>)}
       </nav>
       <div className="lk-view">
         {phone ? <Tabs label="Settings" tabs={items} current={current} /> : null}

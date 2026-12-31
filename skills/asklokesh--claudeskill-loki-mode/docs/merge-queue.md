@@ -5,6 +5,8 @@ Serial PR merge queue (requires the `gh` CLI, authenticated).
     loki merge add 101 102 103   # queue PRs (stored in .loki/merge-queue)
     loki merge run --dry-run     # list what would happen, change nothing
     loki merge run               # merge one at a time
+    loki merge list              # show the queue
+    loki merge clear             # empty the queue
 
 Rules: a PR merges (squash) only when `gh pr checks` exits 0. Pending checks are
 polled (LOKI_MERGE_POLL_S, default 20s; LOKI_MERGE_MAX_POLLS, default 90). PRs that
@@ -56,6 +58,8 @@ a merge. A failed check reports `gate: verdict`. A missing receipt reports
 it is on, the merge policy must allow that same PR head.
 The merge passes `--match-head-commit`, so a
 push after the gate cannot land unjudged.
+When a policies file (`.loki/policies.json` or `.yaml`, then `~/.loki`) names merge,
+the gate also asks it and a refusal reports `gate: policy`.
 
     loki merge watch <pr|branch> [--require-verified] [--delete-branch]
 
@@ -75,6 +79,19 @@ origin. Substitute the target branch for `main`. This is read-only. The separate
 queue. Removing the setting or restarting leaves that hold in place. Neither
 option grants permission to enqueue. Local rehearsals use a separate path.
 
+### Inspect an enterprise server
+
+From the repository checkout, opt in with the exact HTTPS origin host and
+immutable numeric repository ID. Use an existing `gh` login for that host.
+To include a pull request, supply both its number and full head SHA.
+
+    GH_HOST=github.example.com loki deliver observe main --enterprise-host github.example.com --repository-id 481 --json
+
+A matching repository and complete API response are required. A moved or
+recreated repository, mismatched head, or unavailable server queue fields
+returns `unknown`. The result records observations only. GitHub-managed queue
+submission and promotion retain their GitHub.com scope.
+
 ### Authorize a queue submission
 
 The delivery worker supports same-repository pull requests on GitHub.com.
@@ -89,7 +106,7 @@ a merge queue, `Loki verify` and `Loki merge policy`. Pin each context to its ex
 GitHub App in every rule. Record the App IDs separately. Use the exact
 check name `Loki verify` on both events. A caller-prefixed job needs a
 top-level job with the expected name before enrollment. Confirm the required checks actually
-run on the combined commit. The [queue workflow](verify-pr.md#merge-queues)
+run on the combined commit. The [queue workflow](verify-pr.md#the-loki-verify-check-on-github)
 supplies the verification job for supported two-parent groups on the default
 branch. It cannot publish the App's policy decision or sign the evidence below.
 Arrange an independent signer and a policy issuer before enabling delivery.
@@ -147,6 +164,26 @@ but cannot prove who created a later entry. If the reply is lost, subsequent
 passes look up the original PR. Never resubmit or delete the journal to
 clear uncertainty.
 
+If a worker must issue the group policy status after a lost reply, its
+independent signer first confirms that the exact enqueue request produced
+the observed entry. Use a retained successful mutation response with the
+original `clientMutationId` and matching PR, head, branch and entry. If the
+signer cannot confirm that connection, the worker leaves the group status
+held. A regular entry lookup cannot establish the connection.
+
+```js
+JSON.stringify(["loki.github.queue.accepted.v1", q.repo, q.change,
+  q.github.pull, q.base, q.github.tip, q.head, q.request, entry, "accepted", observed_at])
+```
+
+Write the signed observation to `<q.request>.accepted.json` with exactly
+`entry`, `observed_at` and `signature`. Use the same timestamp and signature
+format as the final receipt below. The directory must be accessible to the
+delivery user, and the file must be owned by that user, private, and at most
+8192 bytes. The observation must be at or after the request and no more than
+15 minutes old. When the independently observed entry matches the current GitHub
+entry, Loki records that identity before it considers the combined check.
+
 The independent signer must verify the original request and entry, membership
 and successful checks of the combined revision, and the resulting branch
 update. A green PR, queue entry head or merged response alone is insufficient.
@@ -160,7 +197,8 @@ JSON.stringify(["loki.github.queue.v1", q.repo, q.change, q.github.pull,
   q.base, q.github.tip, q.head, q.request, entry, group, final, "verified", observed_at])
 ```
 
-Write `<q.request>.json` as a regular, single-link file of at most 8192 bytes.
+Write `<q.request>.json` as a regular, single-link file of at most 8192 bytes,
+owned by the delivery user and private to that user.
 Include the GitHub entry ID as `entry`, the combined commit's 40 lowercase
 hex digits as `group`, UTC ISO time with milliseconds and trailing Z as
 `observed_at`, and the 128 lowercase hex digits of `signature`. Loki obtains
@@ -227,7 +265,9 @@ unless `--mark` is given. It needs the Bun runtime and an authenticated `gh`.
 A PR is READY only when all of these hold:
 
 - it is not a draft;
+- its base is not another `loki/*` branch (merge that one first);
 - `gh pr checks` is green (no checks reported counts as not green);
+- every changed line could be read;
 - the risk tier is low. The tier is recomputed from the PR's live diff with the
   same classifier the run used (`classifyRisk`); `LOKI_RISK_TIER` is ignored, so
   nothing can lower it. This is not the `loki review --risk` score, which stays a

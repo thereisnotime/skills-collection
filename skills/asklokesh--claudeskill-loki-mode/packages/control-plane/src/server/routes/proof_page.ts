@@ -33,7 +33,7 @@ import { audit } from "../audit.ts";
 import { currentActor } from "../auth.ts";
 import { readRunJson, runDirFor } from "../diffstat.ts";
 import { runDirsOf } from "../repos.ts";
-import { runDetail } from "../runs.ts";
+import { loadEvents, reachView, runDetail } from "../runs.ts";
 import { childEnv } from "../spawn.ts";
 import { stoppedFor } from "../stopper.ts";
 import { heldRepo } from "./assess.ts";
@@ -80,7 +80,7 @@ export function publicLink(url: string | null): string | null {
 }
 
 // ---- what the page says ----
-export interface PublicResult { state: LineState; reason: string; transcript: string | null; video: string | null; /** a video was recorded and the person did not share it */ video_kept_back: boolean }
+export interface PublicResult { state: LineState; reason: string; transcript: string | null; video: string | null; /** a video was recorded and is not on the page */ video_kept_back: boolean }
 export interface PublicLine { n: number; line: string; state: LineState; reason: string; here: PublicResult; live: PublicResult | null }
 export interface PublicProof {
   v: 1;
@@ -97,6 +97,20 @@ export interface PublicProof {
   /** The safety list: how many findings are open, never which (that would tell a stranger where to look), and each one a named person accepted, without the
    *  name. null: it was not run. Missing on a page made before 13.1. */
   safety?: { open: number; accepted: { what: string; reason: string; on: string }[] } | null;
+  /** What the change reaches in the systems Loki reads: counts only, since names and paths are the repository's own. null in a count: unknown.
+   *  Missing when the run recorded none. */
+  reach?: PublicReach;
+}
+export interface PublicReach { before_build: boolean; systems: number | null; units: number | null; dependents: number | null; needs_yes: number | null; unread: number | null; elsewhere: number | null }
+function publicReach(v: ReturnType<typeof reachView>): PublicReach | undefined {
+  if (!v) return undefined;
+  if ("before_build" in v) {
+    const b = v.before_build!;
+    return b.systems === 0 ? undefined : { before_build: true, systems: b.systems, units: b.touched, dependents: b.dependents, needs_yes: null, unread: b.unread, elsewhere: null };
+  }
+  // an empty list beside unknown systems is no count of zero
+  const needs = v.needs_yes.length;
+  return { before_build: false, systems: v.systems?.length ?? null, units: v.counts.units, dependents: v.counts.dependents, needs_yes: v.systems === null && !needs ? null : needs, unread: v.counts.unread, elsewhere: v.counts.elsewhere };
 }
 export interface RunFacts { label: string | null; label_version: string | null }
 
@@ -116,7 +130,7 @@ function whyUnproven(proof: AppProof, run: RunFacts, label: PublicProof["label"]
   return run.label ? `Every line was shown, and other checks of the build did not pass, so its label is ${label}.` : "Every line was shown, and the build itself carries no label this Hub knows.";
 }
 
-export interface ViewOptions { app: string; folders: readonly string[]; videos: boolean; /** the text of a recording that is text, or null */ transcript: (recording: string) => string | null }
+export interface ViewOptions { reach?: ReturnType<typeof reachView>; app: string; folders: readonly string[]; videos: boolean; /** the text of a recording that is text, or null */ transcript: (recording: string) => string | null }
 export function publicProof(proof: AppProof, run: RunFacts, o: ViewOptions): PublicProof {
   const say = (s: string): string => publicText(s, o.folders).replace(/\s+/g, " ").trim();
   const result = (r: Outcome, n: number, where: "here" | "live"): PublicResult => {
@@ -142,6 +156,7 @@ export function publicProof(proof: AppProof, run: RunFacts, o: ViewOptions): Pub
     unproven: whyUnproven(proof, run, label),
     live_url: publicLink(proof.url_live),
     lines: proof.lines.map((l) => ({ n: l.n, line: say(l.line), state: l.state, reason: say(l.reason), here: result(l.local, l.n, "here"), live: l.live ? result(l.live, l.n, "live") : null })),
+    ...(publicReach(o.reach ?? null) ? { reach: publicReach(o.reach ?? null) } : {}),
     safety: proof.safety && { open: openFindings(proof.safety).length, accepted: proof.safety.findings.flatMap((f) => (f.accepted ? [{ what: say(f.plain), reason: say(f.accepted.reason), on: f.accepted.at.slice(0, 10) }] : [])) },
   };
 }
@@ -177,6 +192,15 @@ function safetyHtml(p: PublicProof): string {
   return `\n<h2 class="next">The safety list</h2><p>${h(word)} <span class="sub">It looks for a secret in what the browser downloads, a route that hands out data with no sign-in, a database with no row level rules, and a development database that points at production.</span></p>${yes ? `<ol>${yes}</ol>` : ""}`;
 }
 
+function reachHtml(p: PublicProof): string {
+  const r = p.reach;
+  if (!r) return "";
+  const n = (v: number | null): string => (v === null ? "unknown" : String(v));
+  const counts = `Systems: ${n(r.systems)}. Units the change touches: ${n(r.units)}. Dependents: ${n(r.dependents)}.${r.before_build ? " Counted before the build." : ` Needs a person's yes: ${n(r.needs_yes)}.`}`;
+  const unread = `In what the change reaches: ${n(r.unread)}.${r.before_build ? "" : ` In files the change did not touch: ${n(r.elsewhere)}.`}`;
+  return `\n<h2 class="next">What the change reaches</h2><p>${h(counts)}</p><h3>Not read</h3><p>${h(unread)} <span class="sub">Names and paths are not shown on this page.</span></p>`;
+}
+
 /** `video`: the address of a recording, or the recording itself in a saved file; null when it cannot be given. */
 export function proofHtml(p: PublicProof, video: (file: string) => string | null): string {
   const shown = p.lines.filter((l) => l.state === "shown").length;
@@ -204,7 +228,7 @@ export function proofHtml(p: PublicProof, video: (file: string) => string | null
 <p><strong>${shown} of ${p.lines.length} ${p.lines.length === 1 ? "line" : "lines"} shown</strong> by using the running app.</p>${link}
 <ol>
 ${lines}
-</ol>${safetyHtml(p)}
+</ol>${safetyHtml(p)}${reachHtml(p)}
 <p class="sub">Checked ${h(p.made_at.slice(0, 10))}${p.commit ? `, commit ${h(p.commit)}` : ""}. Each check was written by a session that did not build the app, and had to fail when the part it checks was taken out.</p></main></body></html>
 `;
 }
@@ -234,7 +258,7 @@ function pageOf(dir: string, key: string | null, source: string, run: string): K
   return kept.find((k) => key !== null && k.key === key) ?? kept.find((k) => k.source === source && k.proof.run_id === run) ?? null;
 }
 /** What a page says, without which of its videos could be copied. */
-const saidOn = (p: PublicProof): string => JSON.stringify(p, (name, v: unknown) => (name === "video" ? undefined : v));
+const saidOn = (p: PublicProof): string => JSON.stringify(p, (name, v: unknown) => (name === "video" || name === "video_kept_back" ? undefined : v));
 
 const RECORDING = new RegExp(`^${APP_PROOF_DIR}/line-\\d{1,4}\\.(?:local|live)\\.(?:log|webm)$`);
 /** A recording the proof names, only when it is a plain file of the run's own proof folder. */
@@ -328,14 +352,14 @@ export function mount(ctx: RouteCtx): void {
     const key = createHash("sha256").update(d.origin_repo ? `repository ${d.origin_repo.toLowerCase()}` : at.repoReal ? `folder ${at.repoReal}` : `run ${source}/${run}`).digest("hex");
     const transcript = (rec: string): string | null => {
       const file = recordingFile(at.runDir, rec, MAX_VIDEO);
-      return file ? readFileSync(file, "utf8") : null;
+      return file ? readFileSync(file, "utf8") : "This check was recorded, and the recording is not on this page.";
     };
     const now: AppProof = { ...proof, safety: proof.safety && at.repoReal ? asAccepted(at.repoReal, proof.safety) : proof.safety }; // what people accepted, or took back, since the proof was made
-    const view = (videos: boolean): PublicProof => publicProof(now, { label: d.display_label ?? d.effective_verdict ?? null, label_version: d.label_version }, { app: name, folders: [at.runDir, at.repoReal, process.env.HOME ?? homedir()].filter((x): x is string => !!x), videos, transcript });
-    return { proof, problem: recordProblem(at.runDir, run, proof), runDir: at.runDir, app: publicText(name), key, view };
+    const view = (videos: boolean): PublicProof => publicProof(now, { label: d.display_label ?? d.effective_verdict ?? null, label_version: d.label_version }, { app: name, folders: [at.runDir, at.repoReal, process.env.HOME ?? homedir()].filter((x): x is string => !!x), videos, transcript, reach: reachView(loadEvents(db, source, run)) });
+    return { proof, problem: distrusted(source, run) ? "a person marked this run as not trusted" : recordProblem(at.runDir, run, proof), runDir: at.runDir, app: publicText(name), key, view };
   };
   // current: the page says what this run's proof says now; false for another run's, and once the lines ran again on the live link
-  const pageLink = (k: Kept | null, f: Found | null) => k && { id: k.id, path: `/proof/${k.id}`, run_id: k.proof.run_id, videos: k.videos, shared_at: k.shared_at, current: !!f && saidOn(f.view(k.videos)) === saidOn(k.proof) };
+  const pageLink = (k: Kept | null, f: Found | null) => k && { id: k.id, path: `/proof/${k.id}`, run_id: k.proof.run_id, videos: k.videos, shared_at: k.shared_at, current: !!f && saidOn(f.view(k.videos)) === saidOn(k.proof), withheld: distrusted(k.source, k.proof.run_id) };
   const answer = (source: string, run: string, f: Found | null, videos = false) => ({
     proof: f && f.view(videos),
     problem: f?.problem ?? null,
@@ -374,7 +398,7 @@ export function mount(ctx: RouteCtx): void {
         if (!r?.video || !name) continue;
         const file = recordingFile(f.runDir, name, MAX_VIDEO);
         if (file) copyFileSync(file, join(fresh, r.video));
-        else r.video = null;
+        else { r.video = null; r.video_kept_back = true; }
       }
     }
     const kept: Omit<Kept, "id"> = { key: f.key, source, proof, videos, shared_at: new Date().toISOString() };
@@ -397,6 +421,13 @@ export function mount(ctx: RouteCtx): void {
   });
 
   const sqlite = ctx.sqlite ?? db.$client;
+  /** A person marked the run as not trusted: no page of it is made or shown. Read at each call, so a page made earlier stops too. */
+  const distrusted = (source: string, run: string): boolean => !!sqlite.query("select 1 x from run_trust where source_id = ? and run_id = ? and state = 'not_trusted'").get(source, run);
+  /** The page a stranger may read. */
+  const shared = (id: string): Kept | null => {
+    const k = readPage(dir, id);
+    return k && !distrusted(k.source, k.proof.run_id) ? k : null;
+  };
   const askOf = (source: string, run: string): AskRow | null => sqlite.query("select * from proof_asks where source_id = ? and run_id = ? order by asked_at desc, id desc limit 1").get(source, run) as AskRow | null;
   /** Another Hub of this store may be between the claim and its start. */
   const justAsked = (row: AskRow): boolean => Date.now() - Date.parse(row.asked_at) < 10_000;
@@ -435,9 +466,9 @@ export function mount(ctx: RouteCtx): void {
     const facts: CheckFacts = {
       who,
       folder: cwd !== null,
-      runner: cwd === null && repo !== null && held !== null && !(held instanceof Response) && runnerTakesProof(org || null, repo),
+      runner: cwd === null && repo !== null && held !== null && !(held instanceof Response) && runnerTakesProof(sqlite, org || null, repo),
       stopped: !!stoppedFor(sqlite, { org, run }) || queueSettings(sqlite).halted,
-      trusted: !sqlite.query("select 1 x from run_trust where source_id = ? and run_id = ? and state = 'not_trusted'").get(source, run),
+      trusted: !distrusted(source, run),
       other: null,
       cost: open ? null : costSay(repo && !(held instanceof Response) ? costsOf(repo) : []), // said only beside the start
     };
@@ -582,7 +613,7 @@ export function mount(ctx: RouteCtx): void {
   // Outside /v1, so it needs no sign-in. It reads only what the person put on the page, by an address nobody can guess.
   const GONE = "This page is not here. The person who made it may have taken it down.\n";
   app.get("/proof/:id", (c) => {
-    const k = readPage(dir, c.req.param("id"));
+    const k = shared(c.req.param("id"));
     if (!k) return c.text(GONE, 404);
     const save = c.req.query("save") === "1";
     let left = MAX_SAVED;
@@ -608,7 +639,7 @@ export function mount(ctx: RouteCtx): void {
   app.get("/proof/:id/:file", (c) => {
     const { id, file } = c.req.param();
     const path = join(dir, id, file);
-    if (!PAGE_ID.test(id) || !VIDEO.test(file) || !existsSync(path)) return c.text(GONE, 404);
+    if (!PAGE_ID.test(id) || !VIDEO.test(file) || !existsSync(path) || !shared(id)) return c.text(GONE, 404);
     return new Response(Bun.file(path), { headers: { "content-type": "video/webm", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
   });
 }

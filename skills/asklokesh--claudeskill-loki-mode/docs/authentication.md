@@ -8,7 +8,8 @@ described that server; none of it works today. See "What does not work" below.
 
 ## The owner token
 
-Every `/v1/*` request needs `Authorization: Bearer <token>`; anything else is a 401. There is no mode without a token, on this machine or any other, so
+Every `/v1/*` request needs `Authorization: Bearer <token>`; anything else is a 401 (signed calls from chat, signal sources and stations, and a job's web
+call, carry their own proof instead). There is no mode without a token, on this machine or any other, so
 another user of a shared machine cannot read your runs or start paid work through your Hub. The comparison is constant time.
 
 - **On your own machine** the token is a file only you can read, `~/.loki/control/token`, made when the Hub first starts. Loki's own commands read it, and
@@ -69,6 +70,10 @@ loki enterprise token create hook-intake --org acme --role intake             # 
 loki enterprise token create idp --org acme --role provisioner                 # an identity provider: people and groups only
 loki enterprise token list [--org acme] [--all] [--json]
 loki enterprise token revoke alice-laptop --org acme
+loki enterprise team create acme payments
+loki enterprise team repos acme payments acme/api
+loki enterprise member remove acme alice                                       # their tokens there stop working
+loki enterprise org list                                                       # also: user list, member list <org>
 ```
 
 `loki enterprise ...` is the same as `loki control tenancy ...`; `loki control tenancy help` lists every command. Both edit the store, so they work with
@@ -89,8 +94,9 @@ Tokens:
 Organisation isolation: a run belongs to an organisation when its `origin_repo` (the GitHub `owner/repo` recorded at run start) is one of the
 organisation's project repositories. Only full `owner/repo` entries count; a short name such as `api` groups repositories in the UI but grants
 nothing. Every other run, one with no repository included, belongs to the owner's organisation. A person or token sees only their organisation's runs,
-work, changes, queue items, audit rows and live updates; a run of another organisation answers the same 404 as one that does not exist. A repository that
-moves to another organisation takes its runs with it.
+work, changes, queue items, audit rows and live updates; a run of another organisation answers the same 404 as one that does not exist. Runs, changes and
+figures stay with the organisation they were recorded under, yours included, when a repository is assigned, removed or moved. Only records with no
+organisation follow it, and open queue items of yours (goals aside). Open queue items left behind in another organisation are held ([authorization.md](authorization.md#when-access-is-taken-away)).
 
 Runs reach the store only through the owner token in this release. The shipper on a machine that runs Loki (the live ship, `loki control
 backfill` and the dashboard import) uses `LOKI_CONTROL_TOKEN`; `POST /v1/ingest` and `/v1/import` need the owner's `machine` scope, and an API
@@ -139,6 +145,7 @@ loki enterprise sign-in set main oidc --issuer https://login.example.com --clien
 loki enterprise sign-in set main saml --issuer https://idp.example.com/entity --sso-url https://idp.example.com/sso \
   --idp-cert ./idp.pem --base-url https://loki-hub.example.com --default-role viewer
 loki enterprise sign-in show main
+loki enterprise sign-in remove main
 ```
 
 - The client secret is never stored. The settings hold where it is, `env:NAME` (in the Hub's own environment) or `file:/path`, and it is read at each
@@ -195,7 +202,7 @@ groups, and someone it deactivates or removes is out at once. Users and groups a
 
 ## Set by an organisation's admin
 
-- `loki enterprise retention <org> --runs 90 --events 30 --audit 365`: for how many days each kind of record is kept, counted from a run's last event.
+- `loki enterprise retention <org> --runs 90 --events 30 --audit 365` (also `--facts DAYS`): for how many days each kind of record is kept, counted from a run's last event.
   Everything is kept until this is set. A finished run's log (`events`) goes whole while its row stays. The Hub applies it once an hour and writes one
   audit row for each prune. A run with no recorded end is never removed this way, however old; `loki control prune` removes it.
 - `loki enterprise cap <org> --person mia --usd 200` and `--project owner/repo --usd 1000`: what may be spent in a calendar month (UTC). `*` holds each
@@ -203,6 +210,16 @@ groups, and someone it deactivates or removes is out at once. Users and groups a
   is left; at the cap it does not start and one line says why. Loki sets no limit of its own. The figure is what the runs' sessions cost at API prices; a run
   without a price is named, not guessed. A Hub that does not answer never stops a run. A person is held under the name their runs record: `LOKI_ACTOR`, else
   the GitHub login, else the git name; work a signed-in person starts from the Hub is recorded under the name they sign in with.
+- A run that is about to spend under a cap, or under a team's shared budget, has what it is allowed set aside, so two runs cannot each take the same
+  remainder. Each part of a goal asks for its own share, and a part kept out only by its siblings' holds waits for them. Planning a goal is set aside too,
+  and what it cost counts until the month ends. Under a person or project cap with no per-run limit (`--max-cost`), one run is set aside the whole
+  remainder, and the next waits or is refused until it ends; set a per-run limit to run several at once. A queued item that has to wait for such a cap is
+  handed back and tried again. A run that ends with no known cost, or never reports, keeps its amount set aside until the month ends or an admin releases
+  it; one still reported as running keeps it past the month. `GET /v1/org/caps` lists what is set aside, `PUT /v1/org/caps` with
+  `{"release": "<run id>"}` releases one, and the Hub's People page does the same.
+- Under a team budget, while any run of the team this month has no full cost (a run that has just started included), no other run starts against that
+  pool; releasing a held amount does not change this. Team pools count the runs whose cost is not fully known (`unpriced_runs`); the amount spent shown
+  beside them is then the least it can be.
 
 The same settings are at `/v1/org/endpoints`, `/v1/org/members/<person>/scope`, `/v1/org/retention`, `/v1/org/caps`, `/v1/org/sign-in` and `/v1/org/members/<person>`.
 
@@ -212,6 +229,19 @@ They are for admins and the Hub's owner; the server refuses everybody else, exce
 Allowed endpoints: with no list, a run may use any model it was given. With one, a run whose code would go to a host that is not listed, or that cannot be
 named, does not start. What is held to the list, and what holds when the Hub is away: [network-security.md](network-security.md#which-model-endpoints-code-may-go-to).
 
+## Removing an organisation
+
+`loki control tenancy org delete <org>` lists what would be deleted and changes nothing. Add `--confirm <org>` to delete it. It refuses the Hub's own
+organisation, an agent's session, and an organisation with leased, running or unconfirmed work. It also removes the logs, receipts and pictures its
+runners sent to this Hub, and names any folder it could not remove. Keep a copy first: `loki control backup <file> --org <org>`
+carries the main records, not every table. The command prints what it cannot remove: run folders and logs on the machines that did the work, knowledge
+index files, kept keys, earlier copies and database dumps, and whatever was already sent to an audit sink, a code host or a model provider. It says when
+some saved request values could not be tied to one organisation and therefore stay.
+
+If a record of what a repository assignment moved there cannot be read, the delete is refused. `loki control tenancy org history <org>` shows each
+such record with its stored text, including the ones already left. After checking it, `--leave RECORD` leaves what it names where it is: nothing is moved, the record is kept, and
+whatever it names that is still in the organisation is deleted with it.
+
 ## What does not work
 
 - `LOKI_OIDC_*` and `LOKI_ENTERPRISE_AUTH` do nothing; sign-in is set with `loki enterprise sign-in`.
@@ -219,8 +249,9 @@ named, does not start. What is held to the list, and what holds when the Hub is 
 - Single logout, and sign-in started from the provider's own page: start at `/auth/login`, or the Hub's sign-in page.
 - Creating or revoking tokens over HTTP: there is no such route; use the commands, which edit the store directly.
 - Being in a team grants nothing by itself; a member is held to a team's repositories with `loki enterprise scope` ([authorization.md](authorization.md)).
-- A signed-in person or a token cannot use the views that span every organisation or touch the Hub's machine (stats, cost, fleet, Ask, workspace,
-  settings). They are the owner's until each is filtered by organisation.
+- A signed-in person or a token cannot use the views that span every organisation or touch the Hub's machine (cost snapshot and timeline, metrics, Ask,
+  workspace, settings). They are the owner's until each is filtered by organisation. Stats, fleet and per-repository cost answer for the caller's own
+  organisation.
 - Sign-in, SCIM and organisations are tested against made-up providers and people in `tests/min/control-ui.sh`, not yet against a real provider or team.
 
 ## See also

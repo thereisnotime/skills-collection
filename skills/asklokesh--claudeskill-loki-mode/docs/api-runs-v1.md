@@ -4,6 +4,13 @@ The Python SDK (`sdk/python`) and the TypeScript SDK (`sdk/typescript`) read a r
 `http://127.0.0.1:47821`) through the routes below. A program may call them directly. With a token set, send
 `Authorization: Bearer <token>`.
 
+## When a call is refused
+
+`/health` needs no token. The other routes answer 401 to a missing, wrong, expired or revoked token (SDKs:
+`AuthenticationError`). A token whose role may not read a route gets 403 (`ForbiddenError`): `/v1/audit` needs the
+`org:admin` scope, which the owner's token and the `owner` and `admin` roles have. A run that is not there is 404
+(`NotFoundError`). When the Hub does not answer, or the answer is not a Hub's, the SDKs raise `AutonomiError`.
+
 ## What is promised
 
 These routes are frozen. A field listed here keeps its name, its place and its type for as long as `/v1` is served. An
@@ -66,7 +73,7 @@ What people and programs did in the Hub, newest first. SDK: `query_audit`, `quer
 | `actions[].actor` | text or null |
 | `actions[].kind` | text, for example `session.stop` |
 | `actions[].target` | text or null |
-| `actions[].result` | text: `ok`, or what went wrong |
+| `actions[].result` | text. It depends on `kind`: a word such as `ok`, `saved` or `queued` for an action that was done, another word for one that was not; a three digit HTTP status for `run.answer` and `chat.answer`; a stage, checkpoint name or digest for `queue.stage`, `queue.checkpoint` and `queue.finish_receipt`, where the entry itself records a done action. Do not compare it with `ok` alone |
 | `next_cursor` | text or null |
 
 ## `GET /v1/stats` and `GET /health`

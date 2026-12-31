@@ -1,11 +1,14 @@
+import "./home-guard.ts";
 // The code host contract on every host Loki can run against without a real one: plain git and the stand-in forge (the whole conformance list), then GitHub through a
 // stand-in gh. New file: tests/min/adapters.sh is the test that owns the adapters; this is its code host leg. Prints one "OK ..." or "NO ..." line per check.
+import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { createHmac } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, createHmac } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { githubAdapter, observeMergeQueue } from "../../../loki-ts/src/integrations/github.ts";
+import { githubAdapter, observeEnterpriseMergeQueue, observeMergeQueue } from "../../../loki-ts/src/integrations/github.ts";
+import type { GhExec } from "../../../loki-ts/src/integrations/github.ts";
 import { codeHostConformance, runCodeHostConformance } from "../../../loki-ts/src/integrations/code_host_conformance.ts";
 import { CODE_HOSTS, codeHost, codeHostSays } from "../../../loki-ts/src/integrations/code_hosts.ts";
 import { HOST_CALLS } from "../../../loki-ts/src/integrations/adapter.ts";
@@ -14,6 +17,7 @@ import { forgejoAdapter } from "../../../loki-ts/src/integrations/forgejo.ts";
 import { gitlabAdapter } from "../../../loki-ts/src/integrations/gitlab.ts";
 import { hostNames, hostOf, hostSystem, nameHost } from "../../../loki-ts/src/integrations/host_names.ts";
 import { askHost, otherHostFor } from "../../../loki-ts/src/integrations/other_hosts.ts";
+import { runOriginHost } from "../../../loki-ts/src/util/engine_origin.ts";
 
 // A local answerer for each REST host on 127.0.0.1, with a bare repository the branch is pushed into over http. It answers 401, 500,
 // a slow answer, a cut answer or a redirect to the other answerer when asked, and counts what reaches the other one. Not a part: it has no result file of its own.
@@ -185,7 +189,7 @@ for (const kind of ["gitlab", "forgejo"] as const) for (const r of (await runHos
 
 // registry
 const says = await codeHostSays("/srv/git/r.git");
-say(codeHost("/srv/git/r.git").system === "git" && codeHost("https://github.com/o/r.git").system === "github" && CODE_HOSTS.length === 4, "registry: a remote nobody owns gets plain git, github.com gets github");
+say(codeHost("/srv/git/r.git").system === "git" && codeHost("https://github.com/o/r.git").system === "github" && CODE_HOSTS.length === 6, "registry: a remote nobody owns gets plain git, github.com gets github");
 say(says.can.length === 0 && says.cannot.length === HOST_CALLS.length, `registry: plain git says each of the ${HOST_CALLS.length} calls it cannot make`);
 
 // named hosts: a host named for a system is answered by that adapter, one that is not named is plain git, the name file is read, and askHost asks a server what it is
@@ -198,6 +202,17 @@ try { nameHost("Git.Example.com", "gitlab", { HOME: homeDir }); nameHost("code.e
 let badName = ""; try { nameHost("https://x/y", "gitlab", { HOME: homeDir }); } catch (e) { badName = (e as Error).message; }
 say(JSON.stringify(hostNames({ HOME: homeDir })) === JSON.stringify({ "git.example.com": "gitlab", "code.example.org": "forgejo" }) && hostNames({ HOME: homeDir, LOKI_CODE_HOSTS: "git.example.com=forgejo" })["git.example.com"] === "forgejo" && otherHostFor("https://git.example.com/a/b", { HOME: homeDir })?.system === "gitlab" && badName !== "", "hosts: nameHost writes the file, the environment wins over it, a bad host is refused in a plain sentence");
 say(otherHostFor("https://github.com/o/r.git", { HOME: homeDir, LOKI_CODE_HOSTS: "github.com=gitlab" }) === null && !("github.com" in hostNames({ HOME: homeDir, LOKI_CODE_HOSTS: "github.com=gitlab" })), "hosts: github.com cannot be named for another system");
+const runRepo = join(homeDir, "run-repo"), original = "https://fake:fixture@Git.Example.com:8443/Acme/Api.git";
+gitOut(["init", "--quiet", runRepo]);
+gitOut(["remote", "add", "origin", original], runRepo);
+say(runOriginHost(runRepo, original, "acme/api") === "git.example.com:8443" &&
+  runOriginHost(runRepo, original, "acme/other") === null,
+  "hosts: run evidence uses only the observed HTTPS host and port of the exact repository");
+gitOut(["config", "--add", "remote.origin.url", "https://other.example.com/Acme/Api.git"], runRepo);
+say(runOriginHost(runRepo, original, "Acme/Api") === null, "hosts: conflicting configured origins with the same slug stay unknown");
+const sshOrigin = "ssh://git@git.example.com:8443/Acme/Api.git";
+gitOut(["config", "--replace-all", "remote.origin.url", sshOrigin], runRepo);
+say(runOriginHost(runRepo, sshOrigin, "Acme/Api") === null, "hosts: an SSH port cannot establish the HTTPS origin");
 rmSync(homeDir, { recursive: true, force: true });
 {
   const probeDir = mkdtempSync(join(process.env["LOKI_RUN_TMP"] || tmpdir(), "loki-host-probe.")), g = hostStandIn("gitlab", join(probeDir, "g"), "s"), f = hostStandIn("forgejo", join(probeDir, "f"), "s");
@@ -260,6 +275,70 @@ for (const kind of ["gitlab", "forgejo"] as const) {
   const l = await lister.listChanges({ repoDir: r, pinnedOrigin: at, env: { [lister.secretNames![0]!]: "k" }, branchPrefix: "loki/" });
   say(l.ok && l.value.map((c) => c.fork === true).join() === "false,true", `${kind}: a change whose branch lives in another repository is said to`);
   rmSync(dir, { recursive: true, force: true });
+}
+
+// The protected single checkout has its own approval digest and no workspace grant.
+{
+  const { protectedWriterGroup } = await import("../../../loki-ts/src/integrations/git_plain.ts");
+  const { singleWriterDigest } = await import("../../../loki-ts/src/plan/record.ts");
+  const root = realpathSync(mkdtempSync(join(process.env["LOKI_RUN_TMP"] || tmpdir(), "loki-host-single.")));
+  try {
+    const dir = join(root, "local repo"), groups = join(root, "groups");
+    const git = (...args: string[]) => gitOut(["-c", "core.hooksPath=/dev/null", ...args], dir);
+    mkdirSync(dir);
+    git("init", "--quiet", "-b", "main");
+    git("remote", "add", "origin", "https://github.enterprise.test/o/r.git");
+    const commit = (text: string) => {
+      writeFileSync(join(dir, "ready.txt"), text);
+      git("add", "ready.txt");
+      git("commit", "--quiet", "-m", text);
+      return git("rev-parse", "HEAD");
+    };
+    const base = commit("base");
+    git("checkout", "--quiet", "-b", "loki/proposed");
+    const head = commit("ready");
+    const member = { alias: ".", host: "github.enterprise.test", repo: "o/r", base_ref: "refs/heads/main", base_sha: base, start_sha: base, head };
+    const single_sha256 = singleWriterDigest(member);
+    assert.ok(single_sha256);
+    const grant = { assignment_sha256: "1".repeat(64), scope_kind: "single_repository" as const, single_sha256,
+      writer_terminal_sha256: "2".repeat(64), composite_sha256: "3".repeat(64), approval_sha256: "4".repeat(64), members: [{ ...member, dir }] };
+    const bare = join(groups, grant.assignment_sha256 + ".git");
+    let active = true;
+    const open = (mode: "inspect" | "advance" | "read") => protectedWriterGroup(groups, grant, mode, () => active);
+    const proposal = open("inspect");
+    assert.ok(proposal && !proposal.current() && !existsSync(groups));
+    assert.equal(proposal.receipt.single_sha256, single_sha256);
+    assert.ok(!("workspace_sha256" in proposal.receipt) && !("heads_sha256" in proposal.receipt));
+    const mix = { workspace_sha256: "5".repeat(64), heads_sha256: "6".repeat(64) };
+    const { scope_kind, single_sha256: omitted, ...common } = grant;
+    for (const invalid of [{ ...grant, ...mix }, { ...common, ...mix }, { ...common, scope_kind }, { ...common, single_sha256: omitted },
+      { ...grant, single_sha256: "7".repeat(64) }, { ...grant, members: [{ ...member, dir, alias: "other" }] },
+      { ...grant, members: [...grant.members, { ...member, alias: "extra", dir }] }]) {
+      assert.equal(protectedWriterGroup(groups, invalid as typeof grant, "inspect", () => true), null);
+    }
+    mkdirSync(groups, { mode: 0o700 });
+    active = false;
+    assert.equal(open("advance"), null);
+    assert.ok(!existsSync(bare));
+    active = true;
+    const merged = open("advance"), reopened = open("read");
+    assert.ok(merged && reopened && merged.current() && reopened.current());
+    assert.equal(merged.receipt_sha256, proposal.receipt_sha256);
+    assert.equal(reopened.receipt_sha256, proposal.receipt_sha256);
+    assert.equal(git("rev-parse", "refs/heads/main"), base);
+    assert.equal(gitOut(["rev-parse", "refs/heads/rehearsal/writer-0"], bare), head);
+    const archive = join(bare, "writer-0.tar"), bytes = readFileSync(archive);
+    assert.deepEqual(reopened.archives, [bytes]);
+    assert.deepEqual(reopened.receipt.members, [{ ...member, tree: git("rev-parse", "HEAD^{tree}"),
+      archive_sha256: createHash("sha256").update(bytes).digest("hex") }]);
+    assert.equal(protectedWriterGroup(groups, { ...grant, approval_sha256: "8".repeat(64) }, "read", () => true), null);
+    active = false;
+    assert.equal(reopened.current(), false);
+    active = true;
+    writeFileSync(archive, "changed");
+    assert.ok(!merged.current() && !open("read") && !open("advance"));
+    assert.equal(readFileSync(archive, "utf8"), "changed");
+  } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
 // a fast-forward merge names no commit of its own: git on this machine says the head is in the base, else the merged commit stays unread
@@ -406,8 +485,15 @@ say((await g.can("https://github.com/o/r.git", {})).event === true && g.standIn 
 // GitHub's merge calls: the exact argument lists, and no call ever passes --admin or a force flag
 {
   const sent: string[][] = [];
+  let inMerge: unknown = false; // what GitHub says about the merge queue
+  const inQueue = (v: unknown) => ({ code: 0, stderr: "", stdout: JSON.stringify({ data: { repository: { pullRequest: { isInMergeQueue: v } } } }) });
+  // what gh pr view shows (null: the read fails) and how gh pr merge exits
+  let prView: unknown = { state: "OPEN", autoMergeRequest: null }, mergeExit = 0;
   const merger = githubAdapter({ gh: async (argv) => {
     sent.push(argv);
+    if (argv[1] === "graphql") return inQueue(inMerge);
+    if (argv[0] === "pr" && argv[1] === "view") return { code: prView === null ? 1 : 0, stderr: "", stdout: prView === null ? "" : JSON.stringify(prView) };
+    if (argv[0] === "pr" && argv[1] === "merge") return { code: mergeExit, stderr: "", stdout: "" };
     const out = argv[1] === "repos/o/r" ? { allow_auto_merge: true } : argv[1] === "repos/o/r/rules/branches/main" ? [{ type: "pull_request", parameters: { required_approving_review_count: 1 } }, { type: "required_status_checks", parameters: { strict_required_status_checks_policy: true, required_status_checks: [{ context: "loki/merge", integration_id: 314159 }] } }, { type: "required_status_checks", parameters: { required_status_checks: [{ context: "lint" }] } }] : {};
     return { code: 0, stdout: JSON.stringify(out), stderr: "" };
   } });
@@ -441,6 +527,67 @@ say((await g.can("https://github.com/o/r.git", {})).event === true && g.standIn 
     mergeCommit: null, autoMergeRequest: null, mergeQueue: { id: "MQ_1" }, isInMergeQueue: false, mergeQueueEntry: null };
   const entry = { id: "MQE_1", state: "AWAITING_CHECKS", pullRequest: { id: pullRequestId },
     baseCommit: { oid: baseTip }, headCommit: { oid: "d".repeat(40) } };
+  {
+    const repoDir = mkdtempSync(join(process.env["LOKI_RUN_TMP"] || tmpdir(), "loki-ghes-observe."));
+    try {
+      const host = "github.enterprise.test", pinnedOrigin = `https://${host}/o/r.git`;
+      gitOut(["init", "-q"], repoDir);
+      gitOut(["remote", "add", "origin", pinnedOrigin], repoDir);
+      const enterprise = { repoDir, pinnedOrigin, host, repositoryId: 481, branch: "main",
+        env: { GH_HOST: host, GH_TOKEN: "cloud-only", GITHUB_TOKEN: "cloud-only" }, pr: { change: "7", head } };
+      const graph = (pr: unknown = pull, databaseId: unknown = 481) =>
+        ({ data: { repository: { nameWithOwner: "o/r", databaseId, pullRequest: pr } } });
+      const fixture = (reply: unknown = graph(), finalId = 481) => {
+        let calls = 0, repoReads = 0;
+        const gh: GhExec = async (argv, env, timeout, cap) => {
+          calls++;
+          assert.deepEqual(argv.slice(0, 3), ["api", "--hostname", host]);
+          assert.equal(env?.GH_HOST, host);
+          assert.equal(env?.GH_TOKEN, undefined);
+          assert.equal(env?.GITHUB_TOKEN, undefined);
+          assert.equal(timeout, 15_000);
+          assert.equal(cap, 262_144);
+          const path = argv[3];
+          if (path === "graphql") {
+            assert.ok(argv[5]?.startsWith("query=query("));
+            assert.ok(argv[5]?.includes("nameWithOwner databaseId"));
+            assert.deepEqual(argv.slice(6), ["-f", "owner=o", "-f", "name=r", "-F", "number=7"]);
+          } else {
+            assert.equal(argv.length, 4);
+            assert.ok(path === "repos/o/r" || path === "repos/o/r/rules/branches/main");
+          }
+          const body = path === "graphql" ? reply : path === "repos/o/r" ?
+            { id: ++repoReads === 3 ? finalId : 481, full_name: "o/r", allow_auto_merge: true } : queue;
+          return { code: 0, stdout: JSON.stringify(body), stderr: "" };
+        };
+        return { gh, count: () => calls };
+      };
+      const current = fixture(graph({ ...pull, isInMergeQueue: true, mergeQueueEntry: entry }));
+      const read = await observeEnterpriseMergeQueue(enterprise, "loki/merge", current.gh);
+      say(read.state === "queue_configured" && read.observation_only && !read.may_merge && "repository_id" in read &&
+        read.repository_id === 481 && "pull" in read && read.pull?.entry === entry.id && current.count() === 5,
+        "GHES: same-host fixed read calls observe the exact repository and pull head");
+      for (const wrong of [{ repositoryId: 0 }, { repositoryId: -1 }, { repositoryId: Number.MAX_SAFE_INTEGER + 1 },
+        { host: "other.enterprise.test" }, { env: { GH_HOST: "other.enterprise.test" } },
+        { pinnedOrigin: "https://other.enterprise.test/o/r.git" }, { repoDir: repo }]) {
+        const unused = fixture();
+        say((await observeEnterpriseMergeQueue({ ...enterprise, ...wrong }, "loki/merge", unused.gh)).state === "unknown" &&
+          unused.count() === 0, "GHES: invalid origin, host or repository ID stays unknown before a request");
+      }
+      for (const response of [graph(null), graph(pull, 482), graph(pull, null), graph({ ...pull, headRefOid: baseTip }),
+        graph({ ...pull, mergeQueueEntry: undefined }), graph({ ...pull, autoMergeRequest: {} }), { ...graph(), errors: [{ message: "partial" }] }]) {
+        say((await observeEnterpriseMergeQueue(enterprise, "loki/merge", fixture(response).gh)).state === "unknown",
+          "GHES: missing, conflicting or partial PR records stay unknown");
+      }
+      say((await observeEnterpriseMergeQueue(enterprise, "loki/merge", fixture(graph(), 482).gh)).state === "unknown",
+        "GHES: a same-named replacement repository cannot keep the previous observation");
+      const untouched = fixture(), cloudQueue = githubAdapter({ gh: untouched.gh });
+      const enterpriseMutation = { ...input, repoDir, pinnedOrigin, env: enterprise.env };
+      say(!(await cloudQueue.queueState!(enterpriseMutation)).ok &&
+        !(await cloudQueue.enqueuePullRequest!(enterpriseMutation)).ok && untouched.count() === 0,
+        "GHES: cloud queue state and enqueue paths still refuse before calling the host");
+    } finally { rmSync(repoDir, { recursive: true, force: true }); }
+  }
   const reply = { data: { enqueuePullRequest: { clientMutationId: request, mergeQueueEntry: {
     id: entry.id, pullRequest: { ...pull, repository: { nameWithOwner: "o/r" } },
   } } } };
@@ -455,15 +602,18 @@ say((await g.can("https://github.com/o/r.git", {})).event === true && g.standIn 
     return { code: 0, stderr: "", stdout: JSON.stringify({ errors, data: { repository: { nameWithOwner: "o/r", pullRequest: pr } } }) };
   } });
   const groupRevision = "d".repeat(40), finalRevision = "e".repeat(40);
-  const check = { name: "Loki verify", head_sha: groupRevision, status: "completed", conclusion: "success", app: { id: 26 } };
-  const readProof = (checks: unknown[], finalTree = head, count = checks.length, parents = [baseTip, head]) => githubAdapter({ gh: async argv => {
-    const endpoint = argv.at(-1)!;
-    const sha = endpoint.split("/").pop();
-    const body = endpoint === `repos/o/r/commits/${groupRevision}/check-runs?check_name=Loki%20verify&filter=latest&per_page=100`
-      ? { total_count: count, check_runs: checks }
-      : endpoint === `repos/o/r/git/commits/${sha}` ? { sha, parents: parents.map(sha => ({ sha })), tree: { sha: sha === finalRevision ? finalTree : head } } : null;
-    return { code: 0, stderr: "", stdout: JSON.stringify(body) };
-  } }).queueVerified!({ ...bound, revision: groupRevision, final: finalRevision, app: 26, member: { head, base: baseTip } });
+  const check = { id: 81, name: "Loki verify", head_sha: groupRevision, status: "completed", conclusion: "success", app: { id: 26 } };
+  const readProof = (checks: unknown[], finalTree = head, count = checks.length, parents = [baseTip, head], after = checks) => {
+    let observations = 0;
+    return githubAdapter({ gh: async argv => {
+      const endpoint = argv.at(-1)!;
+      const sha = endpoint.split("/").pop();
+      const body = endpoint === `repos/o/r/commits/${groupRevision}/check-runs?check_name=Loki%20verify&filter=latest&per_page=100`
+        ? (++observations === 1 ? { total_count: count, check_runs: checks } : { total_count: after.length, check_runs: after })
+        : endpoint === `repos/o/r/git/commits/${sha}` ? { sha, parents: parents.map(sha => ({ sha })), tree: { sha: sha === finalRevision ? finalTree : head } } : null;
+      return { code: 0, stderr: "", stdout: JSON.stringify(body) };
+    } }).queueVerified!({ ...bound, revision: groupRevision, final: finalRevision, app: 26, member: { head, base: baseTip } });
+  };
   say((await readProof([check])).ok, "github: the pinned check and matching source trees bind the delivered revision");
   say(!(await readProof([check], head, 1, [head, baseTip])).ok, "github: reversed parent order cannot prove the approved target");
   say(!(await readProof([check], head, 1, [groupRevision, head])).ok, "github: a different combined parent needs separate approval");
@@ -473,6 +623,12 @@ say((await g.can("https://github.com/o/r.git", {})).event === true && g.standIn 
   }
   say(!(await readProof([])).ok && !(await readProof([check, check])).ok && !(await readProof([check], head, 2)).ok &&
     !(await readProof([check], baseTip)).ok, "github: missing, ambiguous, partial or changed group proof blocks promotion");
+  for (const late of [[], [{ ...check, id: 82 }], [{ ...check, conclusion: "failure" }],
+    [{ ...check, status: "in_progress", conclusion: null }], [{ ...check, app: { id: 27 } }], [{ ...check, head_sha: head }],
+    [{ ...check, name: "another check" }]]) {
+    say(!(await readProof([check], head, 1, [baseTip, head], late)).ok,
+      "github: the same successful check must survive the combined and final tree reads");
+  }
   const context = "Loki merge policy", failure = { context, state: "failure", description: "withdrawn" };
   const readPolicy = (statuses: unknown[], sha = head, total_count = statuses.length) => githubAdapter({ gh: async argv => {
     if (argv.at(-1) !== `repos/o/r/commits/${head}/status?per_page=100` || argv.includes("POST")) throw new Error("wrong status request");
@@ -536,7 +692,37 @@ say((await g.can("https://github.com/o/r.git", {})).event === true && g.standIn 
     say(!result.ok && result.unsure === true, "github: a potentially partial rule page or missing repository setting is inconclusive");
   say((await took(() => merger.branchRules({ ...ask, branch: "main" }))) === want(["api", "repos/o/r/rules/branches/main"], ["api", "repos/o/r"]), "github: the two reads of branch rules");
   say((await took(() => merger.armMerge({ ...ask, change: "7", head }))) === want(["pr", "merge", "7", "--repo", "o/r", "--auto", "--merge", "--match-head-commit", head]), "github: arming is gh's own auto-merge held to the head");
-  say((await took(() => merger.disarmMerge({ ...ask, change: "7" }))) === want(["pr", "merge", "7", "--repo", "o/r", "--disable-auto"]), "github: disarming turns auto-merge off");
+  const off = await took(() => merger.disarmMerge({ ...ask, change: "7" }));
+  say(off.startsWith(`true [${JSON.stringify(["pr", "merge", "7", "--repo", "o/r", "--disable-auto"])},["api","graphql",`) && sent.length === 4, "github: disarming turns auto-merge off and then asks whether the change is in the merge queue");
+  inMerge = true;
+  const stuck = await merger.disarmMerge({ ...ask, change: "7" });
+  inMerge = null;
+  const unread = await merger.disarmMerge({ ...ask, change: "7" });
+  inMerge = false;
+  say(!stuck.ok && /merge queue/.test(stuck.reason) && !unread.ok && unread.unsure === true, "github: a queued change or an unread queue is never reported as disarmed");
+  {
+    const disarm = () => merger.disarmMerge({ ...ask, change: "7" });
+    prView = { state: "OPEN", autoMergeRequest: {} }; // plant: trust the exit code of gh pr merge
+    const set = await disarm();
+    say(!set.ok && set.unsure === true && /does not show auto-merge as off/.test(set.reason), "github: a disarm that exits 0 with auto-merge still set is unsure, not done");
+    prView = { state: "OPEN", autoMergeRequest: null }; inMerge = null; // plant: pass the queue read's own reason on
+    const noQueue = await disarm();
+    say(!noQueue.ok && /already off/.test(noQueue.reason) && /merge queue/.test(noQueue.reason), "github: auto-merge off with an unread queue is not done and says it is off already");
+    inMerge = false; mergeExit = 1; // plant: return the failed command before reading the pull request back
+    const once = await disarm(), twice = await disarm();
+    say(once.ok && twice.ok, "github: a failed disarm of an open pull request with no request and no queue entry is done, twice over");
+    const ended: boolean[] = []; // plant: take a null autoMergeRequest for off whatever the state
+    for (const state of ["MERGED", "CLOSED"]) for (const code of [0, 1]) {
+      prView = { state, autoMergeRequest: null }; mergeExit = code;
+      const got = await disarm();
+      ended.push(!got.ok && (code === 1 || !got.unsure && got.reason.includes(`${state.toLowerCase()} already`)));
+    }
+    say(ended.every(Boolean), "github: a merged or closed pull request is never reported as disarmed");
+    prView = null; mergeExit = 0; // plant: take an unread pull request for disarmed when the command exits 0
+    const blindView = await disarm();
+    say(!blindView.ok && blindView.unsure === true && /could not be read back/.test(blindView.reason), "github: a disarm that exits 0 and cannot be read back is unsure");
+    prView = { state: "OPEN", autoMergeRequest: null };
+  }
   say((await took(() => merger.setStatus({ ...ask, sha: head, state: "success", description: "ok", context: "Loki merge policy" }))) === want(["api", "-X", "POST", `repos/o/r/statuses/${head}`, "-f", "state=success", "-f", "context=Loki merge policy", "-f", "description=ok"]), "github: a named status is posted on the commit");
   sent.length = 0;
   const no = [await merger.armMerge({ ...ask, change: "7", head: "main" }), await merger.armMerge({ ...ask, change: "7 --admin", head }), await merger.branchRules({ ...ask, branch: "../x" })];
@@ -550,7 +736,7 @@ say((await g.can("https://github.com/o/r.git", {})).event === true && g.standIn 
     say(!got.ok && got.unsure === true, "github: an incomplete branch rule is never a permissive one");
   }
   // plant: drop the ignore filter, isCrossRepository, baseRefName or the 5xx from CUT
-  const facts = githubAdapter({ gh: async (argv) => ({ code: 0, stderr: "", stdout: JSON.stringify(argv[1] === "checks" ? [{ name: "Loki merge policy", bucket: "fail" }, { name: "loki/receipt", bucket: "fail" }, { name: "build", bucket: "pass" }]
+  const facts = githubAdapter({ gh: async (argv) => argv[1] === "graphql" ? inQueue(false) : ({ code: 0, stderr: "", stdout: JSON.stringify(argv[1] === "checks" ? [{ name: "Loki merge policy", bucket: "fail" }, { name: "loki/receipt", bucket: "fail" }, { name: "build", bucket: "pass" }]
     : argv[1] === "list" ? [{ number: 9, url: "https://github.com/o/r/pull/9", title: "t", headRefName: "loki/a", isDraft: false, isCrossRepository: true }] : { state: "OPEN", headRefOid: head, baseRefName: "release", isDraft: true, isCrossRepository: false, autoMergeRequest: null }) }) });
   const [own, all, listed, state] = [await facts.checks({ ...ask, change: "9", ignore: ["Loki merge policy", "loki/receipt"] }), await facts.checks({ ...ask, change: "9" }), await facts.listChanges({ ...ask, branchPrefix: "loki/" }), await facts.mergeState({ ...ask, change: "9" })];
   say(own.ok && own.value.state === "green" && all.ok && all.value.state === "red", "github: Loki's own statuses can be left out of the checks");

@@ -11,7 +11,6 @@ import { readReceiptJson, readRunResult, RESULT_FILE, runEndedOf, runResultOf, t
 import { receiptDollars } from "./child_ledger.ts";
 import type { EventEnvelope } from "../engine10/types.ts";
 import { readShip, standings, type Standing } from "../ship/ledger.ts";
-import { redactEventData } from "./redact.ts";
 import { PUBLISHED_FILE, readPublished } from "./run_outputs.ts";
 import { blindDirOf, ensureSub, listRuns, readLease, readOutcomes, withGate, writeAtomic, type RunOutcome } from "./repo_record.ts";
 
@@ -41,7 +40,7 @@ export interface WorkAttempt {
 }
 /** state null: nobody has read it from the forge yet, so it is treated as open (a second pull request is never opened on a guess). */
 export interface WorkPr { url: string; state: "open" | "draft" | "merged" | "closed" | null; head: string | null; run_id: string | null; merged_at: string | null; read_at: string | null }
-export interface WorkClaim { run_id: string; host_id: string; where: string; heartbeat_at: string; live: boolean /* judged when it was read, never stored */ }
+export interface WorkClaim { run_id: string; host_id: string; where: string; heartbeat_at: string; live: boolean /* judged when it was read, never stored */; batch?: true }
 export interface WorkRecord extends WorkRef {
   v: 1; title: string; attempts: WorkAttempt[]; // oldest first
   branch: string | null; pr: WorkPr | null;
@@ -136,7 +135,7 @@ function leftBeside(items: WorkRecord["items"]): string {
 }
 /** What to do next on this change. Pure: the same record and request always give the same step. */
 export function nextStep(r: WorkRecord, q: WorkRequest = {}): NextStep {
-  if (r.claim?.live && r.claim.run_id !== q.run_id) return { kind: "refuse", holder: r.claim, say: `Run ${r.claim.run_id} is working on this now (${r.claim.where}, last seen ${r.claim.heartbeat_at}), so nothing was started` };
+  if (r.claim?.live && r.claim.run_id !== q.run_id) return { kind: "refuse", holder: r.claim, say: `Run ${r.claim.run_id} is working on this now (${r.claim.where}, last seen ${r.claim.heartbeat_at}), so nothing was started${r.claim.batch ? ". It is free when that issue's run ends" : ""}` };
   const open = r.pr && r.pr.state !== "merged" && r.pr.state !== "closed" && !q.no_pr ? r.pr : null, merged = r.pr?.state === "merged" ? r.pr : null;
   const edited = editedSince(r, q.asked_sha256), last = r.attempts.findLast((a) => a.ended === "finished");
   if (q.fresh) return { kind: "start", closes: open, items: [], say: open ? `Starting over; this replaces ${open.url}, which will be closed` : "Starting over" };
@@ -181,10 +180,12 @@ const belongs = (ref: WorkRef, ev: readonly EventEnvelope[]): boolean => {
   const text = ref.kind === "goal" && task?.["source"] === "text" ? str(task["task"]) : null;
   return text !== null && [text, ownWords(text)].some((t) => workRefOf({ goal: t })?.id === ref.id); // a run that went on with the goal's pull request had what was left open added to the words
 };
+/** Oldest first. Runs that started at the same moment go by their id, which begins with when it was made, never by the order the disk lists them. */
+export const byStart = (at: string, id: string, at2: string, id2: string): number => (at !== at2 ? (at < at2 ? -1 : 1) : id < id2 ? -1 : id > id2 ? 1 : 0);
 /** The record built from stored run folders (runs of other work are left out) and what the forge said of their pull requests. */
 export function workOf(ref: WorkRef, runs: readonly RunSource[], outcomes: ReadonlyMap<string, RunOutcome> = new Map()): WorkRecord {
   const w = emptyWork(ref), read = runs.map((s) => ({ s, ev: readEvents(join(s.folder, "events.jsonl")) })).filter((x) => x.ev.length > 0 && belongs(ref, x.ev))
-    .sort((a, b) => (a.ev[0]!.ts < b.ev[0]!.ts ? -1 : 1));
+    .sort((a, b) => byStart(a.ev[0]!.ts, a.ev[0]!.run, b.ev[0]!.ts, b.ev[0]!.run));
   for (const { s, ev } of read) {
     const receipt = readReceiptJson(join(s.folder, "receipt.json")), run_id = s.run_id ?? ev[0]!.run ?? basename(s.folder), intake = ev.findLast((e) => e.type === "stage.completed" && e.stage === "intake")?.data, end = ev.findLast((e) => e.type === "run.completed");
     const res = readRunResult(s.folder, run_id) ?? runResultOf({ runId: run_id, events: ev, receipt }), ended = runEndedOf(ev), pr_url = res.pr_url ?? readPublished(s.folder)?.url ?? null;
@@ -207,7 +208,7 @@ const stored = (dir: string, ref: WorkRef): WorkRecord | null => { try { const j
 /** The claim on an issue as this machine knows it: its lease. Another machine's claim is a ref on origin, read by a start (commands/issues_run.ts readClaimRef). */
 export function leaseClaim(dir: string, issue: number, now: Date = new Date()): WorkClaim | null {
   const l = readLease(dir, issue, now);
-  return l ? { run_id: l.lease.run_id, host_id: l.lease.host_id, where: l.lease.run_dir, heartbeat_at: l.lease.heartbeat_at, live: l.live } : null;
+  return l ? { run_id: l.lease.run_id, host_id: l.lease.host_id, where: l.lease.batch ? `a run over several issues, process ${l.lease.pid}` : l.lease.run_dir, heartbeat_at: l.lease.heartbeat_at, live: l.live, ...(l.lease.batch ? { batch: true as const } : {}) } : null;
 }
 /** The record of a change in a repository's record folder (repo_record.ts repoRecord().dir): the stored one, else built from the runs. A run that wrote
  *  to its log or got its result or its pull request after it was stored means it is built again, so a run that crashed or was answered is in it. Never null: work nobody began has no attempts. */
@@ -220,7 +221,15 @@ export function loadWorkRecord(dir: string, ref: WorkRef, now: Date = new Date()
     return folder ? [{ folder, run_id: s.run_id, checkout: s.path, branch: s.branch, started_at: s.started_at, ended_at: end?.ended_at ?? null }] : [];
   }), readOutcomes(dir)) };
   const mine = new Set([w.pr?.head, w.outcome?.delivered_head, w.outcome?.merge_sha].filter(Boolean));
-  const environments = standings(readShip(dir)).map((s) => ({ ...s, of_this_work: mine.has(s.commit) }));
+  const lines = readShip(dir);
+  const environments = standings(lines).map(s => {
+    // No checkout or current target policy is bound to a stored Work record.
+    const gitops = s.state === "live" && lines.some(l => l.trusted && l.target === s.target &&
+      l.environment === s.environment && l.data.provider === "gitops" &&
+      (l.id === s.deploy || (l.kind === "accept" && l.data.accepts === s.deploy)));
+    return gitops ? { ...s, state: "unknown" as const, healthy: false, verified: false, url: null, commit: null, of_this_work: false }
+      : { ...s, of_this_work: mine.has(s.commit) };
+  });
   const tests = testHistoryOf(blindDirOf(dir), w.attempts.map((a) => a.run_id));
   return { ...w, ...(tests.length > 0 ? { tests } : {}), claim: issue ? leaseClaim(dir, issue, now) : null, ...(environments.length ? { environments } : {}) };
 }

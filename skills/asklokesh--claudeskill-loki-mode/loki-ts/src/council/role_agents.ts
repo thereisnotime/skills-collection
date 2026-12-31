@@ -43,7 +43,8 @@ export function loadReviewStageAgent(repoDir: string, env: NodeJS.ProcessEnv = p
 }
 
 // Review provider selection (moved from engine10/stages/xreview.ts to keep the engine core inside its line budget).
-export type ReviewProvider = "claude";
+// A named reviewer is claude. With none named, the run's own provider reviews (engine10/stages/xreview.ts), so the type holds every provider.
+export type ReviewProvider = "claude" | "opencode" | "codex" | "gemini" | "loki";
 export const asProvider = (v: string | undefined): ReviewProvider | null => { const s = v?.trim().toLowerCase(); return s === "claude" ? s : null; }; export const isOff = (v: string | undefined): boolean => /^(off|none|false|0)$/i.test(v?.trim() ?? "");
 /** Explicit setting: env wins over loki.yaml top-level `review:`. A provider, "off", or undefined (nothing set). */
 export function explicitReview(repoDir: string, env: NodeJS.ProcessEnv): ReviewProvider | "off" | undefined {
@@ -51,7 +52,7 @@ export function explicitReview(repoDir: string, env: NodeJS.ProcessEnv): ReviewP
   const ev = env["LOKI_REVIEW_PROVIDER"], e = asProvider(ev); if (e) return e; if (flag && isOff(ev)) return "off";
   for (const f of ["loki.yaml", "loki.yml"]) {
     const p = join(repoDir, f); if (!existsSync(p)) continue;
-    try { const m = /^review:[ \t]*["']?([A-Za-z]+)["']?[ \t]*(?:#.*)?$/m.exec(readFileSync(p, "utf8")); const v = asProvider(m?.[1]); if (v) return v; if (flag && isOff(m?.[1])) return "off"; } catch { /* unreadable: nothing set */ }
+    try { const m = /^review:[ \t]*["']?([A-Za-z]+|0)["']?[ \t]*(?:#.*)?$/m.exec(readFileSync(p, "utf8")); const v = asProvider(m?.[1]); if (v) return v; if (flag && isOff(m?.[1])) return "off"; } catch { /* unreadable: nothing set */ }
   }
   return undefined;
 }

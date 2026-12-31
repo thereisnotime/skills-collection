@@ -15,6 +15,7 @@ import { currentActor } from "../actor.ts";
 import { isLoopbackHost } from "../auth.ts";
 import { recomputeLegacy } from "../runs.ts";
 import type { RouteCtx } from "./index.ts";
+import { hubVersion } from "../repos.ts";
 import { doingReader } from "./work.ts";
 import { originOk } from "./start.ts";
 import { sameOrigin } from "./session_control.ts";
@@ -86,11 +87,13 @@ const bad = (error: string, code = "bad_request"): Result => ({ status: 400, bod
 export const stateOf = (lastHeard: string, now: Date): State => {
   const age = now.getTime() - Date.parse(lastHeard);
   if (!Number.isFinite(age)) return "gone";
-  return age <= LIVE_MS ? "live" : age < GONE_MS ? "quiet" : "gone";
+  return age >= 0 && age <= LIVE_MS ? "live" : age < GONE_MS ? "quiet" : "gone";
 };
 const cleanName = (s: string): string => s.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80);
 const ver = (v: string | null): [number, number, number] | null => { const m = /^(\d{1,6})\.(\d{1,6})\.(\d{1,6})/.exec(v ?? ""); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; };
 const older = (a: [number, number, number], b: [number, number, number]): boolean => a[0] !== b[0] ? a[0] < b[0] : a[1] !== b[1] ? a[1] < b[1] : a[2] < b[2];
+/** Whether version a is older than b; false when either cannot be read. */
+export const olderThan = (a: string | null, b: string | null): boolean => { const x = ver(a), y = ver(b); return !!x && !!y && older(x, y); };
 const intIn = (v: unknown, lo: number, hi: number): number | null | undefined => v === undefined || v === null ? undefined : Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi ? (v as number) : null;
 
 /** The changes of what runners wait for, oldest first, kept in the audit list. org is as in the runners table: '' for the owner's. */
@@ -99,8 +102,8 @@ function waitRows(sqlite: Database, target: string | null = null): { org: string
     where a.kind = 'runner.waits' and a.target = coalesce(?, a.target) order by a.id`).all(target) as { org: string; target: string; detail: string; ts: string }[];
 }
 
-/** Records one report. Idempotent: the same report twice leaves one row (last_heard_at moves) and one run claim. */
-export function report(sqlite: Database, db: RouteCtx["db"], b: Record<string, unknown>, o: { now?: Date; orgId?: string } = {}): Result {
+/** Records one report. Repeated reports keep one runner row and one claim per run. */
+export function report(sqlite: Database, db: RouteCtx["db"], b: Record<string, unknown>, o: { now?: Date; orgId?: string; runToken?: boolean } = {}): Result {
   const r = b.runner as Record<string, unknown> | undefined;
   if (!r || typeof r !== "object" || Array.isArray(r)) return bad("runner must be an object");
   if (typeof r.id !== "string" || !ID_RE.test(r.id)) return bad("runner.id must be rn_ followed by 16 to 40 of A-Z a-z 0-9 _ -, optionally .queue or .ci");
@@ -113,6 +116,10 @@ export function report(sqlite: Database, db: RouteCtx["db"], b: Record<string, u
   if (capacity === null || holding === null) return bad("runner.capacity and runner.holding must be integers from 0 to 1000");
   if (r.kind !== "queue" && (capacity !== undefined || holding !== undefined)) return bad("only a queue runner reports capacity and holding");
   if (capacity !== undefined && holding !== undefined && holding > capacity) return bad("runner.holding is over runner.capacity");
+  if (o.runToken && (capacity !== undefined || holding !== undefined || r.waits === "sign_in")) {
+    return { status: 403, body: { error: "queue status requires the owner token", code: "owner_only" } };
+  }
+  const slots = capacity !== undefined && holding !== undefined ? { capacity, holding } : null;
   const key = r.key === undefined ? undefined : keyClaim(r.key);
   if (key === null) return bad("runner.key must be { kid, jwk } with a public Ed25519 JWK whose kid it is");
   const hasRun = b.source !== undefined || b.run_id !== undefined;
@@ -130,12 +137,15 @@ export function report(sqlite: Database, db: RouteCtx["db"], b: Record<string, u
     if (!prev) {
       first = true;
       sqlite.query("insert into runners (org_id, id, name, kind, version, capacity, holding, where_kind, pool, first_seen, last_heard_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(org, r.id as string, name, r.kind as string, version, capacity ?? null, holding ?? null, where, pool, now, now);
+        .run(org, r.id as string, name, r.kind as string, version, slots?.capacity ?? null, slots?.holding ?? null, where, pool, now, now);
       audit(db, { kind: "runner.seen", target: r.id as string, result: "ok", detail: `${r.kind} ${name} ${version ?? "?"}` });
     } else {
-      // a run under a queue worker reports the worker's id without capacity: it keeps the worker's capacity and holding
-      sqlite.query("update runners set name = ?, kind = ?, version = ?, capacity = coalesce(?, capacity), holding = coalesce(?, holding), where_kind = coalesce(?, where_kind), pool = ?, last_heard_at = ? where org_id = ? and id = ?")
-        .run(name, r.kind as string, version, capacity ?? null, holding ?? null, where, pool, now, org, r.id as string);
+      // Child runs can report the worker's id. Once the worker has reported slots, only another complete sample refreshes them.
+      sqlite.query(`update runners set name = ?, kind = ?, version = ?, capacity = coalesce(?, capacity), holding = coalesce(?, holding),
+        where_kind = coalesce(?, where_kind), pool = ?,
+        last_heard_at = case when kind = 'queue' and capacity is not null and holding is not null and ? = 0 then last_heard_at else ? end
+        where org_id = ? and id = ?`)
+        .run(name, r.kind as string, version, slots?.capacity ?? null, slots?.holding ?? null, where, pool, slots ? 1 : 0, now, org, r.id as string);
       if (prev.name !== name || prev.kind !== r.kind || prev.version !== version || (where !== null && prev.where_kind !== where) || prev.pool !== pool) {
         changed = `${prev.kind} ${prev.name} ${prev.version ?? "?"} ${prev.where_kind ?? "?"} ${prev.pool ?? "-"} -> ${r.kind} ${name} ${version ?? "?"} ${where ?? prev.where_kind ?? "?"} ${pool ?? "-"}`;
         audit(db, { kind: "runner.changed", target: r.id as string, result: "ok", detail: changed });
@@ -143,7 +153,7 @@ export function report(sqlite: Database, db: RouteCtx["db"], b: Record<string, u
     }
     // Only the fixed word counts. A run under a queue worker reports the worker's id with no capacity and no word: it changes nothing here.
     const waits = r.waits === "sign_in" ? "sign_in" : "none";
-    if (waits === "sign_in" || r.kind !== "queue" || capacity !== undefined) {
+    if (waits === "sign_in" || r.kind !== "queue" || slots !== null) {
       const said = waitRows(sqlite, r.id as string).filter((x) => x.org === org).at(-1)?.detail.startsWith("sign_in") ? "sign_in" : "none";
       if (said !== waits) audit(db, { kind: "runner.waits", target: r.id as string, result: "ok", detail: waits, org: org || null });
     }
@@ -224,7 +234,7 @@ function pruneClaims(sqlite: Database, db: RouteCtx["db"], now: Date, orgId: str
  *  run.started recorded (runs.runner_id, identity "recorded"), else, when its source is a checkout on this Hub's own machine (local_repos), to this
  *  machine's runner (`local`, read with readRunnerBaseId: no write on a GET), else it joins its source's "no runner identity reported" group. A gone
  *  row never counts running work. Filters narrow the list; gone rows are hidden unless asked for, and counted in hidden_gone. */
-export function listRunners(sqlite: Database, db: RouteCtx["db"], o: { now?: Date; orgId?: string | null; filter?: RunnerFilter; localId?: string | null; localName?: string } = {}): { runners: RunnerRow[]; hidden_gone: number; counts: RunnerCounts; thresholds: { live_s: number; gone_s: number } } {
+export function listRunners(sqlite: Database, db: RouteCtx["db"], o: { now?: Date; orgId?: string | null; filter?: RunnerFilter; localId?: string | null; localName?: string } = {}): { runners: RunnerRow[]; hidden_gone: number; counts: RunnerCounts; thresholds: { live_s: number; gone_s: number }; newest_version: string | null } {
   const now = o.now ?? new Date();
   const scoped = o.orgId !== undefined && o.orgId !== null;
   const inOrg = (org: string | null): boolean => !scoped || org === o.orgId;
@@ -255,8 +265,11 @@ export function listRunners(sqlite: Database, db: RouteCtx["db"], o: { now?: Dat
     const l = agg.get(`${r.org_id}\0${r.id}`), w = said.get(`${r.org_id}\0${r.id}`);
     if (scoped && !(r.org_id === o.orgId || l?.visible)) continue;
     seen.add(`${r.org_id}\0${r.id}`);
-    out.push({ id: r.id, name: r.name, kind: r.kind, version: r.version, running: l?.running ?? 0, capacity: r.kind === "queue" ? r.capacity : null, holding: r.kind === "queue" ? r.holding : null,
-      last_heard_at: r.last_heard_at, state: stateOf(r.last_heard_at, now), version_behind: false, identity: "reported", source: null, where: r.where_kind, pool: r.pool, ...shape(l), ...(w?.detail.startsWith("sign_in") ? { waits: "sign_in" as const, waits_since: w.ts } : {}) });
+    const state = stateOf(r.last_heard_at, now);
+    const liveStatus = state === "live" && inOrg(r.org_id);
+    const liveSlots = liveStatus && r.kind === "queue" && r.capacity !== null && r.holding !== null && r.holding <= r.capacity;
+    out.push({ id: r.id, name: r.name, kind: r.kind, version: r.version, running: l?.running ?? 0, capacity: liveSlots ? r.capacity : null, holding: liveSlots ? r.holding : null,
+      last_heard_at: r.last_heard_at, state, version_behind: false, identity: "reported", source: null, where: r.where_kind, pool: r.pool, ...shape(l), ...(liveStatus && w?.detail.startsWith("sign_in") ? { waits: "sign_in" as const, waits_since: w.ts } : {}) });
   }
   for (const [id, rec] of recorded) { // known only from run.started: heard when its newest run last wrote an event
     const l = agg.get(`\0${id}`); if (seen.has(`\0${id}`) || !l?.visible) continue;
@@ -274,7 +287,7 @@ export function listRunners(sqlite: Database, db: RouteCtx["db"], o: { now?: Dat
     out.push({ id: `source:${src}`, name: UNNAMED, kind: "unknown", version: null, running: g.running, capacity: null, holding: null, last_heard_at: at, state: stateOf(at, now), version_behind: false, identity: "none", source: src, where: null, pool: null, ...shape(g) });
   }
   for (const r of out) if (r.state === "gone") { r.running = 0; r.work_now = []; r.waits = null; r.waits_since = null; } // a gone row never counts running work (a run killed without run.completed stays "open" forever)
-  let newest: [number, number, number] | null = null;
+  let newest = ver(hubVersion()); // the Hub's own version counts: a lone worker behind the Hub is not current
   for (const r of out) { const v = ver(r.version); if (v && (!newest || older(newest, v))) newest = v; }
   if (newest) for (const r of out) { const v = ver(r.version); r.version_behind = !!v && older(v, newest); }
   const f = o.filter ?? {}, q = (f.q ?? "").trim().toLowerCase(), showGone = !!f.include_gone || f.state === "gone";
@@ -286,7 +299,7 @@ export function listRunners(sqlite: Database, db: RouteCtx["db"], o: { now?: Dat
   for (const r of out) if (matchBase(r)) counts[r.state]++;
   const shown = showGone ? matched : matched.filter((r) => r.state !== "gone");
   shown.sort((a, b) => (a.last_heard_at < b.last_heard_at ? 1 : a.last_heard_at > b.last_heard_at ? -1 : a.id.localeCompare(b.id)));
-  return { runners: shown.slice(0, 1000), hidden_gone: hidden, counts, thresholds: { live_s: LIVE_MS / 1000, gone_s: GONE_MS / 1000 } };
+  return { runners: shown.slice(0, 1000), hidden_gone: hidden, counts, thresholds: { live_s: LIVE_MS / 1000, gone_s: GONE_MS / 1000 }, newest_version: newest ? (newest as [number, number, number]).join(".") : null };
 }
 
 /** Forget one gone runner (owner only). Its run claims stay, so its runs never reappear as an unnamed runner; a later report brings it back. */
@@ -331,7 +344,7 @@ export function registerRunners(ctx: RouteCtx): void {
     try { r = f(); } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (!warned) { warned = true; process.stderr.write(`loki-control: runner registry unavailable: ${msg}\n`); }
-      r = { status: 503, body: { error: `runner registry unavailable: ${msg.slice(0, 200)}`, code: "runners_unavailable" } };
+      r = { status: 503, body: { error: "runner registry unavailable", code: "runners_unavailable" } };
     }
     return c.json(r.body, r.status as 200);
   };
@@ -345,7 +358,7 @@ export function registerRunners(ctx: RouteCtx): void {
     let body: unknown;
     try { body = JSON.parse(text); } catch { return c.json({ error: "invalid JSON", code: "bad_request" }, 400); }
     if (body === null || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "body must be a JSON object", code: "bad_request" }, 400);
-    return safe(c, () => report(sqlite, ctx.db, body as Record<string, unknown>));
+    return safe(c, () => report(sqlite, ctx.db, body as Record<string, unknown>, { runToken: !!(a && a.kind !== "owner") }));
   });
   app.get("/v1/runners", (c) => {
     const no = refusal(c, "read");

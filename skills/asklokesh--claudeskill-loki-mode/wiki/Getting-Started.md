@@ -16,6 +16,7 @@ Get Loki Mode running in under 5 minutes.
 
 ```bash
 loki doctor
+loki                  # what needs you (Hub: dashboard)
 loki "fix the login redirect loop" --no-pr   # a task
 loki owner/repo#123                          # a GitHub, GitLab or Jira issue to a pull request
 loki verify                                  # re-check the newest signed receipt
@@ -31,7 +32,7 @@ The legacy engine was removed; the walkthrough below was written for it and may 
 
 ```bash
 bun install -g loki-mode
-npm install -g loki-mode   # works without Bun (bash fallback)
+npm install -g loki-mode   # brings Bun as an optional dependency; loki start needs Bun
 ```
 
 ### Option 2: Homebrew (macOS/Linux)
@@ -99,17 +100,10 @@ loki start my-app.md
 
 ### Step 3: Monitor Progress
 
-Open the dashboard:
-
 ```bash
 loki dashboard open
-```
-
-Or check status via CLI:
-
-```bash
 loki status
-loki logs --follow
+loki status --follow
 ```
 
 ---
@@ -119,15 +113,15 @@ loki logs --follow
 ### Start from GitHub Issue
 
 ```bash
-# Use a GitHub issue as the spec (converts issue body to a PRD and starts)
-loki issue https://github.com/owner/repo/issues/123 --start
+# Use a GitHub issue as the spec
+loki start https://github.com/owner/repo/issues/123
 ```
 
 ### Run in Background
 
 ```bash
 loki start my-app.md --background
-loki logs --follow  # Monitor progress
+loki status --follow  # Monitor progress
 ```
 
 ### Use Different Provider
@@ -137,10 +131,10 @@ loki logs --follow  # Monitor progress
 loki start my-app.md --provider opencode --model openrouter/deepseek/deepseek-v3.2
 ```
 
-### Enable Parallel Mode
+### Run Several Issues at Once
 
 ```bash
-loki start my-app.md --parallel
+loki start owner/repo --label bug --parallel 2
 ```
 
 ---
@@ -150,35 +144,26 @@ loki start my-app.md --parallel
 | Command | Description |
 |---------|-------------|
 | `loki status` | Check current session status |
-| `loki pause` | Pause after current phase |
+| `loki pause` | Pause at the next stage boundary |
 | `loki resume` | Resume paused session |
 | `loki stop` | Stop the current folder's session (use `--all` for all folders) |
-| `loki logs` | View recent output |
-| `loki logs -f` | Follow logs in real-time |
+| `loki status --follow` | Follow run events in real time |
 
 ---
 
 ## Configuration (Optional)
 
-Create `.loki/config.yaml` in your project:
+Create `loki.yaml` in your project:
 
 ```yaml
-core:
-  max_retries: 50
-
-dashboard:
-  enabled: true
-  port: 57374   # LOKI_DASHBOARD_PORT; the Control Plane ignores it and uses 47821
-
-notifications:
-  enabled: true
+budgets:
+  per_run: 5   # USD spend cap for one run
 ```
 
 Or set environment variables:
 
 ```bash
 export LOKI_SLACK_WEBHOOK_URL="https://hooks.slack.com/..."
-export LOKI_MAX_RETRIES=100
 ```
 
 ---

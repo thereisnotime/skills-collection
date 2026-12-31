@@ -2,16 +2,18 @@
 // the organisation). New file: no route kept anything per person. Every row is held to one organisation, and a person reads only their own rows and the
 // ones another person of the same organisation shared. The owner of a Hub with no organisations is one person ("owner") in the organisation "".
 //
-//   GET    /v1/me           { name, kind, role, org, org_name, density, theme }
+//   GET    /v1/me           { name, kind, role, org, org_name, density, theme, started }
+//                           started: the caller has asked for work in this organisation; null: it cannot be told (the Hub's owner token, a service)
 //   PUT    /v1/me           { density?, theme? }
 //   GET    /v1/views?page=  { views: [{ id, page, name, query, shared, mine, by, updated_at }] }
 //   PUT    /v1/views        { id?, page, name, query, shared? }   a new view, or one of yours changed
 //   DELETE /v1/views/:id    one of yours
 import { randomBytes } from "node:crypto";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, inArray, like, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
-import { orgs, personPrefs, savedViews } from "../../db/schema.ts";
-import { ownerOrg } from "../../db/tenancy.ts";
+import { memberNames } from "../../db/caps.ts";
+import { orgs, personPrefs, queueItems, runs, savedViews } from "../../db/schema.ts";
+import { listMembers, ownerOrg } from "../../db/tenancy.ts";
 import { audit } from "../audit.ts";
 import { currentActor, personKey, viewerName } from "../auth.ts";
 import { masked } from "../error_words.ts";
@@ -34,9 +36,23 @@ export function mount(ctx: RouteCtx): void {
     return { density: r?.density ?? "comfortable", theme: r?.theme ?? "system" };
   };
 
+  // A run names its asker (runs.actor, LOKI_ACTOR), and so does a Hub start before any run exists (queue_items request.by, said by the Hub, never the
+  // request). LIKE only narrows: its wildcards and SQLite's case folding are settled by the parsed value, so both stores answer the same.
+  const started = (): boolean | null => {
+    const a = currentActor();
+    if (a?.kind !== "user" || !a.userId) return null;
+    const who = a.userId;
+    // A run may also name them by e-mail address or code host login, as the spend caps count it. A name that is another member's id in another case is left to that member.
+    const others = new Set(listMembers(db, a.orgId).filter((m) => m.user_id !== who).map((m) => m.user_id.toLowerCase()));
+    const names = (memberNames(db, a.orgId).get(who) ?? []).filter((n) => !others.has(n));
+    if (db.select({ r: runs.runId }).from(runs).where(and(eq(runs.orgId, a.orgId), or(eq(runs.actor, who), inArray(sql`lower(${runs.actor})`, names)))).limit(1).get()) return true;
+    return db.select({ q: queueItems.request }).from(queueItems).where(and(eq(queueItems.orgId, a.orgId), inArray(queueItems.kind, ["start", "goal"]), like(queueItems.request, `%"by":${JSON.stringify(who)}%`))).all()
+      .some((r) => { try { return (JSON.parse(r.q) as { by?: unknown }).by === who; } catch { return false; } });
+  };
+
   app.get("/v1/me", (c) => {
     const a = currentActor(), org = orgOf();
-    return c.json({ name: viewerName(db, a), kind: a?.kind ?? "owner", role: a && a.kind !== "owner" ? a.role : "owner", org: org || null, org_name: (org && db.select({ n: orgs.name }).from(orgs).where(eq(orgs.id, org)).get()?.n) || null, ...prefs(org, personKey(a)) });
+    return c.json({ name: viewerName(db, a), kind: a?.kind ?? "owner", role: a && a.kind !== "owner" ? a.role : "owner", org: org || null, org_name: (org && db.select({ n: orgs.name }).from(orgs).where(eq(orgs.id, org)).get()?.n) || null, ...prefs(org, personKey(a)), started: started() });
   });
   app.put("/v1/me", async (c) => {
     const b = await json(c);
@@ -59,7 +75,11 @@ export function mount(ctx: RouteCtx): void {
     const org = orgOf(), me = personKey(currentActor()), page = c.req.query("page");
     if (page !== undefined && !PAGE.test(page)) return c.json({ error: "page is a short lower-case name", code: "bad_request" }, 400);
     const rows = db.select().from(savedViews).where(and(eq(savedViews.orgId, org), or(eq(savedViews.person, me), eq(savedViews.shared, 1)), page ? eq(savedViews.page, page) : undefined)).orderBy(savedViews.page, savedViews.name).all();
-    return c.json({ views: rows.map((r) => shown(r, me)) });
+    const a = currentActor(), held = a && a.kind !== "owner" ? a.repos : null;
+    return c.json({ views: rows.map((r) => shown(r, me)).filter((v) => { // a shared filter can name a repository this reader may not see
+      const repo = (v.query as { repo?: unknown }).repo;
+      return v.mine || held === null || typeof repo !== "string" || held.includes(repo.toLowerCase());
+    }) });
   });
   app.put("/v1/views", async (c) => {
     const b = await json(c);

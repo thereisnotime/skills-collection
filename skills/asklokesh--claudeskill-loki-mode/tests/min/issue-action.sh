@@ -333,7 +333,10 @@ cp -R "$W/runner-a/loki-out" "$W/loki-out.keep"
 git clone -q "$W/origin.git" "$W/action"
 mkdir -p "$W/runner-c"
 printf '# PRD: add a multiply(a, b) function to calc.ts\n\ncalc.ts needs multiply(a, b).\n' > "$W/prd.md"
+# No inherited LOKI_ISOLATION (lib.sh exports "none"): the step itself must keep the run in this checkout.
+_iso="${LOKI_ISOLATION-none}"; unset LOKI_ISOLATION
 step action-run "$W/action" ISSUE_REF=acme/calc#7 PRD_FILE="$W/prd.md" GITHUB_ACTOR=tester RUNNER_TEMP="$W/runner-c" GITHUB_OUTPUT="$W/action.out"
+export LOKI_ISOLATION="$_iso"
 [ "$RC" = 0 ] && grep -q '^+export function multiply' "$W/runner-c/loki-out/loki.patch" 2>/dev/null && grep -q "^patch=$W/runner-c/loki-out/loki.patch$" "$W/action.out" && grep -q "^receipt=" "$W/action.out" \
     && ok "action: the issue-to-pr action's patch output holds the change (cut from the receipt's head_sha, not HEAD)" || { bad "action: exit $RC, patch $(wc -c < "$W/runner-c/loki-out/loki.patch" 2>/dev/null | tr -d ' ') bytes"; dump "$T/action-run.out"; }
 
@@ -388,6 +391,8 @@ git clone -q "$W/origin.git" "$W/action"; mkdir -p "$W/runner-c"
 step action-run "$W/action" ISSUE_REF=acme/calc#7 PRD_FILE="$SMALL_W/prd.md" GITHUB_ACTOR=tester RUNNER_TEMP="$W/runner-c" GITHUB_OUTPUT="$W/action.out" LOKI_RISK_TIER=medium LOKI_REVIEW_DEFAULT=1 E2E_STUB_REVIEW=FLAG "E2E_STUB_REVIEW_EXTRA=UNMET: Acceptance: a planted line is not met"
 AID="$(sed -n 's/^run_id=//p' "$W/action.out")"
 [ "$RC" = 6 ] && [ -s "$W/runner-c/loki-run/$AID/events.jsonl" ] && ok "record: the action's run step exits 6 with the record already copied" || { bad "record: action exit $RC, run '$AID'"; dump "$T/action-run.out"; }
+head -n 1 "$W/runner-c/loki-out/pr-body.md" 2>/dev/null | grep -q '^Refs acme/calc#7\. Loki result: ' && ! grep -q '^Resolves ' "$W/runner-c/loki-out/pr-body.md" \
+    && ok "action: a result that is not VERIFIED only refers to the issue, so a merge does not close it" || bad "action: pr body of a NOT PROVEN run starts: $(head -n 1 "$W/runner-c/loki-out/pr-body.md" 2>/dev/null)"
 W="$SMALL_W"; export GH_STATE="$SMALL_GH"
 
 # --- rerun: a new pull request names the earlier ones for a person to close; nothing is closed, edited or deleted ------
@@ -641,5 +646,27 @@ const ok = [
 console.log(ok.join(","));' "$WF" "$EX" "$ROOT/.github/actions/issue-to-pr/action.yml" "$WFC" 2>&1)" && [ "$YS" = "true,true,true,true,true,true,true,true,true,true" ]; then
     ok "syntax: the reusable workflow, the example, the composite action and the caller setup writes parse as YAML; publish (not agent) holds statuses: write, and the caller and the example grant the four writes and call the same pinned workflow"
 else bad "syntax: YAML check gave: $YS"; fi
+
+# --- the example's /loki fix job: its own script hands over a patch that holds the change -------------------------------
+world fix "add a multiply(a, b) function to calc.ts" "calc.ts needs multiply(a, b)."
+FIXSTEP='Apply the request (model key, no GitHub token)'
+mkdir -p "$W/runner-a/loki-cmd"; printf 'add a multiply(a, b) function to calc.ts\n' > "$W/runner-a/loki-cmd/fix-text.txt"
+if python3 -I "$T/wf.py" "$EX" step pr-fix "$FIXSTEP" "$T/steps" && mv "$T/steps/$FIXSTEP.sh" "$T/steps/prfix.sh" && mv "$T/steps/$FIXSTEP.env" "$T/steps/prfix.env"; then
+    step prfix "$W/agent" ANTHROPIC_API_KEY=stub GITHUB_ACTOR=tester RUNNER_TEMP="$W/runner-a" E2E_STUB_LINECHECK_FILE="$T/rw02-met.txt"
+    [ "$RC" = 0 ] && grep -q '^+export function multiply' "$W/runner-a/loki-out/loki.patch" 2>/dev/null \
+        && ok "example /loki fix: the patch handed to the publish job holds the change" || { bad "example /loki fix: exit $RC, patch is $(wc -c < "$W/runner-a/loki-out/loki.patch" 2>/dev/null | tr -d ' ') bytes"; dump "$T/prfix.out"; }
+else bad "example /loki fix: no pr-fix agent step"; fi
+
+# --- the review action: its directory input reaches the CLI as one argument ----------------------------------------------
+mkdir -p "$T/steps/review" "$T/review-bin"
+printf '#!/bin/sh\nprintf "[%%s]" "$@"\n' > "$T/review-bin/loki"; chmod +x "$T/review-bin/loki"
+if python3 -I "$T/wf.py" "$ROOT/.github/actions/review/action.yml" step runs review "$T/steps/review"; then
+    out="$(PATH="$T/review-bin:$PATH" REVIEW_DIRECTORY="services/my api" REVIEW_JSON=true bash --noprofile --norc -eo pipefail "$T/steps/review/review.sh" 2>&1)"
+    [ "$out" = "[review][services/my api][--json]" ] && ok "review action: a directory with a space is one argument" || bad "review action: the CLI got: $out"
+else bad "review action: no review step"; fi
+vc_body=0; for f in "$WF" "$ROOT/.github/actions/issue-to-pr/action.yml"; do grep -q 'download the loki-run artifact of this run and run \\`loki verify ${RUN_DIR##\*/}/receipt.json' "$f" && vc_body=$((vc_body + 1)); done
+[ "$vc_body" = 2 ] && ok "the pull request body names the artifact that holds the events beside the receipt, so loki verify has both" || bad "pull request body check line: $vc_body of 2"
+! grep -qi 'max_iterations' "$ROOT/.github/actions/issue-to-pr/action.yml" && ! grep -q '^  verbose:' "$ROOT/.github/actions/review/action.yml" \
+    && ok "actions: the inputs nothing read (max_iterations, verbose) are gone" || bad "actions: an input nothing reads is back"
 
 finish

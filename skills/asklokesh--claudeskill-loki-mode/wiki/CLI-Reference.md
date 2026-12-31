@@ -23,33 +23,33 @@ loki doctor
 ## Quick Start Examples
 
 ```bash
-# Build a sample todo app end to end to see Loki Mode in action (real run)
-loki demo
+# Replay a signed sample receipt offline (no provider, no spend)
+loki tour
 
-# Quick single-task mode (lightweight, 3 iterations max)
+# A tiny real task in a temporary repository (asks before spending)
+loki tour --live
+
+# One small task (no pull request is opened)
 loki quick "add dark mode to the app"
 
-# Build a spec (PRD markdown) interactively from templates
-loki init
-
-# Start from a template
-loki init -t saas-starter
+# Say what you want done
+loki "add a health check endpoint"
 
 # Start with a spec (PRD markdown file)
 loki start ./prd.md
 
-# Start without a spec (analyzes existing codebase)
+# Resume an interrupted or cancelled run
 loki start
 
 # Use a GitHub issue as the spec
-loki issue 42 --start
+loki start owner/repo#42
 
-# Import all open GitHub issues and work on them
-LOKI_GITHUB_IMPORT=true loki start --github
+# Run every open issue carrying a label
+loki start owner/repo --label bug
 
 # Check what's happening
 loki status
-loki logs
+loki status --follow
 loki dashboard open
 ```
 
@@ -65,15 +65,17 @@ Options:
   --help, -h       Show help
 ```
 
+At a terminal, `loki` alone shows what needs you and the next step (the Hub is `loki dashboard`). A sentence such as `loki fix the login bug` starts work after one line saying what Loki will do; an unclear one gets one question, and an empty reply starts nothing. A release sentence only prints advice, an undo sentence only the plan, and merging asks first. `loki --why <words>` shows how they were read and starts nothing. Without a terminal, commands work as before.
+
 ---
 
 ## Core Commands
 
 ### `loki start`
 
-Start autonomous execution from a spec. Works with or without one -- if no spec is provided, Loki analyzes the existing codebase and generates one. A spec is typically a PRD markdown file, but can also be sourced from a GitHub issue (`loki issue`).
+Start autonomous execution from a spec or a one-line goal. A spec is typically a PRD markdown file, but can also be a GitHub issue (`loki start owner/repo#N`). With no input, `loki start` resumes an interrupted or cancelled run, else prints usage (outside a git repository it shows an offline sample receipt).
 
-**v7.25.0 behaviors:** For interactive foreground sessions, `loki start` automatically opens the dashboard in the default browser after the run starts (cross-platform: macOS `open`, Linux `xdg-open`/`wslview`, Windows `start`). Automatically skipped in CI (`CI=true`), with `--detach`/`--background`, over SSH without a TTY, or with piped stdin. Set `LOKI_NO_AUTO_OPEN=1` to opt out. The run completion summary (`.loki/COMPLETION.txt`) now includes "Your app is live at <url>" plus the dashboard URL when the built app is running.
+A run also starts the dashboard beside it unless `LOKI_CONTROL=0`. It does not open a browser; run `loki dashboard open`.
 
 ```bash
 loki start [SPEC_FILE] [OPTIONS]
@@ -99,7 +101,7 @@ loki start [SPEC_FILE] [OPTIONS]
 # Start with a spec (PRD markdown file)
 loki start ./my-app-prd.md
 
-# Analyze existing codebase (no spec needed)
+# Resume an interrupted or cancelled run
 loki start
 
 # Use opencode with an OpenRouter model (needs OPENROUTER_API_KEY)
@@ -121,55 +123,27 @@ loki start owner/repo#123
 loki start owner/repo --label bug --parallel 3 --budget 10.00
 ```
 
+Several issues are compared first: one that says it depends on another runs after it, on its branch (not at all if the first does not land), and a stated duplicate is not run. A likely order, likely duplicate or apparent conflict is only shown. `--dry-run` prints the comparison without a model call, reading the issues with `gh`.
+
 ---
 
 ### `loki quick`
 
-Quick single-task mode. Lightweight execution with a maximum of 3 iterations.
+Quick single-task mode. Runs the Loki 10 engine on one small task; no pull request is opened.
 
 ```bash
 loki quick "TASK_DESCRIPTION"
 ```
 
-**Examples:**
-
 ```bash
-# Add a feature
 loki quick "add a dark mode toggle to the settings page"
-
-# Fix a bug
-loki quick "fix the login form validation error on empty email"
-
-# Add tests
-loki quick "add unit tests for the user authentication module"
-
-# Refactor
-loki quick "refactor the database connection pool to use async/await"
-```
-
----
-
-### `loki demo`
-
-Build a sample todo app end to end in a temporary directory to see Loki Mode in action. This is a real autonomous run (it drives the provider and builds actual code), not a simulation. It works in a temp dir, so it does not touch your current project.
-
-Since v7.29.0 the demo prints the real cost/time/iteration estimate before
-spending anything and asks for confirmation on interactive terminals
-(`[Y/n]`, Enter confirms). `--yes` skips the prompt but still shows the
-estimate; non-interactive runs without `--yes` refuse with exit 2 rather
-than spending unattended. Declining prints "Cancelled. Nothing was spent."
-
-```bash
-loki demo
-loki demo --yes       # skip the confirm, still shows the estimate
-loki demo --dry-run   # estimate only, never spends
 ```
 
 ---
 
 ### `loki mcp`
 
-Launch the Loki Mode MCP server (up to 41 tools) over stdio from any project
+Launch the Loki Mode MCP server (up to 46 tools) over stdio from any project
 directory. The server is TypeScript and part of the `loki` bundle: there is no
 Python SDK, virtualenv or bootstrap. The server resolves the project's `.loki`
 from your current directory. The tool list is `docs/dev/mcp-capabilities.md`.
@@ -191,7 +165,7 @@ exit code and output summary. Paths must be inside the project root.
 ```bash
 loki mcp                       # launch over stdio (default)
 loki mcp --transport http      # launch over HTTP, bound to 127.0.0.1:8421
-loki mcp --read-only           # offer only the 20 read tools
+loki mcp --read-only           # offer only the 21 read tools
 loki mcp lsp                   # language-server proxy (symbols, references, diagnostics)
 loki mcp install --client cursor --print
 loki mcp --help
@@ -205,68 +179,14 @@ transport is unaffected by this variable.
 
 | Environment variable | Effect |
 |----------------------|--------|
+| `LOKI_CONTROL_URL=<address>` | The Hub the `cp_*` and work tools read, for example `http://127.0.0.1:47821`. Without it the `cp_*` tools answer `not_configured`. |
 | `LOKI_MCP_AUTH_TOKEN=<token>` | Optional; `--transport http` only. When set, every HTTP request must send `Authorization: Bearer <token>` or gets `401`. When unset, the HTTP server is loopback-only and unauthenticated (unchanged). No effect on stdio. |
-
----
-
-### `loki quickstart` (v7.29.0)
-
-A guided first build: four quick questions, then the build starts. Pressing
-Enter at every step builds the sample Todo app.
-
-1. Setup check: detects an AI provider CLI; if none is installed, offers to
-   install Claude Code (consent-gated, interactive terminals only; the only
-   install command it ever runs is `npm install -g @anthropic-ai/claude-code`,
-   printed before execution; auth via `claude auth login`).
-2. What to build: one line, or a path to an existing PRD file.
-3. Template pick: the closest 3 of the bundled templates, matched by a
-   deterministic offline keyword scorer (no LLM, no network).
-4. Plan review: the real estimator's tier/cost/time/iterations, labeled as
-   an estimate, then a final `[Y/n]` confirm before any spend.
-
-The PRD lands at `./prd.md`; existing files are never silently overwritten
-(declining the overwrite walks to `prd-quickstart.md`, `prd-quickstart-2.md`,
-and so on). Non-interactive/CI invocations exit 2 with an automation hint
-and produce zero side effects.
-
-```bash
-loki quickstart
-loki quickstart --yes   # auto-confirm the final build prompt only
-```
 
 ---
 
 ### `loki init`
 
-Build a PRD markdown spec interactively or from one of 12 built-in templates. Output is a `.md` file you can pass to `loki start`.
-
-```bash
-loki init [OPTIONS]
-```
-
-**Options:**
-
-| Option | Description |
-|--------|-------------|
-| `-t, --template NAME` | Start from a template |
-| `-l, --list` | List available templates |
-
-**Examples:**
-
-```bash
-# Interactive PRD spec builder
-loki init
-
-# List available templates
-loki init --list
-
-# Start from a template
-loki init -t saas-starter
-loki init -t cli-tool
-loki init -t discord-bot
-loki init -t landing-page
-loki init -t api-service
-```
+`loki init` was removed and exits 2. Use `loki "<idea>"` in an empty folder.
 
 ---
 
@@ -289,7 +209,7 @@ Docker containers on this machine.
 
 ---
 
-### `loki preview` / `loki open`
+### `loki preview`
 
 Open the running app that Loki built and started locally in your browser.
 Prints the app URL to stdout and launches it in the default browser. Works
@@ -297,18 +217,15 @@ whether or not the dashboard is open. Added in v7.24.0.
 
 ```bash
 loki preview       # print app URL and open in browser
-loki open          # alias for loki preview
 ```
 
-For interactive foreground runs, `loki start` (v7.25.0+) automatically opens
-the dashboard in the browser on startup. Use `loki preview` any time you want
-to re-open the running app URL explicitly.
+`loki open` was removed and exits 2.
 
 ---
 
 ### `loki pause`
 
-Pause after current session completes. The agent finishes its current iteration before stopping.
+Pause the active run. A Loki 10 run pauses at its next stage boundary.
 
 ```bash
 loki pause
@@ -328,10 +245,10 @@ loki resume
 
 ### `loki status`
 
-Show current session status including phase, iteration count, active agents, and task queue.
+Show the current or latest Loki 10 run.
 
 ```bash
-loki status [OPTIONS]
+loki status [run-id] [OPTIONS]
 ```
 
 **Options:**
@@ -339,6 +256,10 @@ loki status [OPTIONS]
 | Option | Description |
 |--------|-------------|
 | `--json` | Machine-readable JSON output |
+| `--follow` | One line per event until the run ends; Ctrl-C detaches and does not stop the run |
+| `--compare <first-run-id> <second-run-id>` | First recorded difference in stage outcomes and test results |
+| `--badge` | Print the verified deploy badge |
+| `--probe` | Re-probe the last deploy health URL; exit 1 on regression |
 
 **Examples:**
 
@@ -350,7 +271,7 @@ loki status
 loki status --json
 
 # Use in scripts
-if loki status --json | jq -e '.running' > /dev/null; then
+if loki status --json | jq -e '.outcome == "running"' > /dev/null; then
   echo "Loki is running"
 fi
 ```
@@ -359,10 +280,10 @@ fi
 
 ### `loki logs`
 
-View session logs.
+View the log files in `.loki/logs/` (`autonomy-*.log`, else `agent.log`). Loki 10 runs do not write these; follow a run with `loki status --follow`, and its record is `.loki/runs/<run id>/events.jsonl`.
 
 ```bash
-loki logs [LINES]
+loki logs [LINES] [--tail N] [--all] [--follow]
 ```
 
 **Examples:**
@@ -374,40 +295,15 @@ loki logs
 # Show last 200 lines
 loki logs 200
 
-# Real-time log following (use tail directly)
-tail -f .loki/logs/session.log
+# Real-time log following
+loki logs --follow
 ```
 
 ---
 
 ### `loki reset`
 
-Reset session state.
-
-```bash
-loki reset [TYPE]
-```
-
-**Types:**
-
-| Type | Description |
-|------|-------------|
-| `all` | Reset all state (default) |
-| `retries` | Reset only retry counter |
-| `failed` | Clear failed task queue |
-
-**Examples:**
-
-```bash
-# Reset everything
-loki reset
-
-# Just reset retry counter (after fixing an issue)
-loki reset retries
-
-# Clear failed tasks to retry them
-loki reset failed
-```
+`loki reset` drove the removed legacy loop and was removed; it exits 2.
 
 ---
 
@@ -415,75 +311,8 @@ loki reset failed
 
 ### `loki issue`
 
-Use a GitHub issue as a spec -- converts the issue body to a PRD markdown file and optionally starts working on it.
-
-```bash
-loki issue [URL|NUMBER] [OPTIONS]
-```
-
-**Options:**
-
-| Option | Description |
-|--------|-------------|
-| `--repo OWNER/REPO` | Specify repository (default: auto-detect) |
-| `--number NUM` | Specify issue number |
-| `--start` | Start Loki Mode after generating the PRD spec |
-| `--dry-run` | Preview without saving |
-| `--output FILE` | Custom output path |
-
-**Examples:**
-
-```bash
-# Generate a spec from a GitHub issue number (auto-detects repo from git remote)
-loki issue 123
-
-# Generate a spec from a full GitHub issue URL
-loki issue https://github.com/myorg/myapp/issues/42
-
-# Generate and immediately start working
-loki issue 123 --start
-
-# Preview the generated spec (PRD markdown) without saving
-loki issue 123 --dry-run
-
-# Save to custom path
-loki issue 123 --output ./docs/feature-prd.md
-
-# Specify a different repo
-loki issue 42 --repo myorg/other-repo
-
-# Parse issue details only
-loki issue parse 123
-
-# View issue in terminal
-loki issue view 123
-```
-
----
-
-### `loki import`
-
-Import GitHub issues as tasks into the Loki queue.
-
-```bash
-loki import
-```
-
-**Examples:**
-
-```bash
-# Import all open issues
-loki import
-
-# Import with filters (via environment variables)
-LOKI_GITHUB_LABELS=bug loki import
-LOKI_GITHUB_MILESTONE=v2.0 loki import
-LOKI_GITHUB_ASSIGNEE=@me loki import
-LOKI_GITHUB_LIMIT=10 loki import
-
-# Import and start working
-LOKI_GITHUB_IMPORT=true loki start --github
-```
+`loki issue` was removed and exits 2. Give the issue (`owner/repo#123`, a URL or a number) to `loki start`.
+`loki import` was removed too; for many issues, `loki start owner/repo --label L`.
 
 ---
 
@@ -500,45 +329,10 @@ loki github [SUBCOMMAND]
 | Command | Description |
 |---------|-------------|
 | `status` | Show GitHub integration status and config |
-| `sync` | Sync completed task statuses back to GitHub issues |
-| `export` | Export local tasks as new GitHub issues |
-| `pr [name]` | Create pull request from completed work |
-
-**Examples:**
-
-```bash
-# Check GitHub integration status
-loki github status
-
-# Sync completed tasks back to GitHub issues
-loki github sync
-
-# Export local tasks as GitHub issues
-loki github export
-
-# Create PR from completed work
-loki github pr "Add user authentication"
-
-# Full workflow: import issues, work on them, sync status, create PR
-LOKI_GITHUB_IMPORT=true \
-LOKI_GITHUB_SYNC=true \
-LOKI_GITHUB_PR=true \
-loki start --github
-```
-
-**Environment Variables:**
-
-```bash
-LOKI_GITHUB_IMPORT=true        # Import open issues as tasks on start
-LOKI_GITHUB_SYNC=true          # Sync status back to issues during session
-LOKI_GITHUB_PR=true            # Create PR when session completes
-LOKI_GITHUB_LABELS=bug,task    # Filter issues by labels
-LOKI_GITHUB_MILESTONE=v2.0     # Filter by milestone
-LOKI_GITHUB_ASSIGNEE=@me       # Filter by assignee
-LOKI_GITHUB_LIMIT=50           # Max issues to import (default: 100)
-LOKI_GITHUB_REPO=owner/repo    # Override auto-detected repo
-LOKI_GITHUB_PR_LABEL=automated # Label for created PRs
-```
+| `publish [name] [--public] [--dir PATH]` | Push to GitHub (a new repository is private unless `--public`) and set a `loki/receipt` commit status from the run's receipt |
+| `protect [--dry-run] [--off]` | Require `loki/receipt` on the default branch (`--off` restores the earlier protection) |
+| `setup [--dry-run] [--repo o/r] [--label L]` | Label an issue, get a pull request: write the workflow, create the label, set the key and the Actions setting |
+| `sync`, `export`, `pr` | Removed with the legacy loop; each prints why and exits 2 |
 
 ---
 
@@ -546,7 +340,7 @@ LOKI_GITHUB_PR_LABEL=automated # Label for created PRs
 
 ### `loki provider`
 
-Manage AI providers (Claude, opencode).
+`show`, `list` and help need Bun (the npm install includes it); without it they exit 1.
 
 ```bash
 loki provider [SUBCOMMAND]
@@ -557,25 +351,11 @@ loki provider [SUBCOMMAND]
 | Command | Description |
 |---------|-------------|
 | `show` | Display current provider |
-| `set {claude\|opencode}` | Set default provider |
+| `set {claude\|opencode\|codex\|gemini\|loki}` | Set default provider (codex, gemini and loki run in a container) |
 | `list` | List available providers with status |
 | `info [provider]` | Get detailed provider information |
-
-**Examples:**
-
-```bash
-# Show current provider
-loki provider show
-
-# Switch to opencode
-loki provider set opencode
-
-# List all providers and their CLI status
-loki provider list
-
-# Get detailed info about a provider
-loki provider info opencode
-```
+| `matrix` | Capability matrix per provider and engine |
+| `models` | Resolved model configuration |
 
 ---
 
@@ -596,54 +376,21 @@ loki dashboard [SUBCOMMAND] [OPTIONS]
 | `start [--port PORT]` | Start dashboard server |
 | `stop` | Stop dashboard server |
 | `status` | Get dashboard status |
-| `url [--format {url\|json}]` | Get dashboard URL |
+| `url [--format {text\|json}]` | Get dashboard URL |
 | `open` | Open dashboard in browser |
-
-**Examples:**
-
-```bash
-# Start dashboard
-loki dashboard start
-
-# Start on custom port
-loki dashboard start --port 8080
-
-# Open in browser
-loki dashboard open
-
-# Check if dashboard is running
-loki dashboard status
-
-# Get URL for sharing
-loki dashboard url
-```
+| `share`, `service`, `link`, `connect` | The Hub for other people: network access, always-on unit, one-time link, shared Hub |
 
 ---
 
-### `loki serve` / `loki api`
+### `loki control serve`
 
-Manage the HTTP API server (alias for dashboard).
-
-```bash
-loki serve [OPTIONS]
-loki api [SUBCOMMAND] [OPTIONS]
-```
-
-**Examples:**
+Start the Control Plane, the dashboard and HTTP API server.
 
 ```bash
-# Start API server
-loki serve
-loki api start
-
-# Start on custom host/port
-loki serve --port 9000 --host 0.0.0.0
-
-# Stop API server
-loki api stop
-
-# Check status
-loki api status
+loki control serve                            # start the server
+LOKI_CONTROL_PORT=9000 loki control serve     # on a custom port
+loki control status                           # check status
+loki control stop                             # stop it
 ```
 
 ---
@@ -707,22 +454,13 @@ loki memory clear mistakes
 
 ## Knowledge Commands (grouped surface)
 
-The CLI consolidation (Phase B) groups the repo-intelligence commands under a
-single `loki analyze` noun. Each subcommand forwards 1:1 to the original
-top-level command; the old names still work as deprecated aliases (see
-[Deprecated Command Aliases](#deprecated-command-aliases)).
+`loki analyze` and `loki explain` were removed.
 
 ```bash
-loki analyze explain [path]   # explain a codebase architecture in prose (was: loki explain)
-loki analyze onboard [path]   # analyze a repo and generate CLAUDE.md      (was: loki onboard)
-
-loki analyze --help           # lists all subcommands
-loki analyze <subcommand> --help
+loki onboard                  # inspect the current folder without running its code: stack and test hints
+loki onboard access o/r       # how far the gh sign-in reaches; --require exits 2 if known to reach further
+loki onboard pilot-summary FILE   # summarize first-use attempts, unfinished ones too
 ```
-
-`loki analyze` is a thin dispatcher: no handler logic moved during the
-consolidation, so each subcommand behaves exactly like its former top-level
-command.
 
 ---
 
@@ -739,11 +477,10 @@ loki modernize . --to "Python 3.12"             # record, build, prove; one pull
 loki modernize status                           # each slice: tests, result, where its new code runs
 loki modernize cutover <slice> --target staging # switch one proven slice over; asks for a yes
 loki modernize rollback <slice> --target staging
+loki modernize <repo> --assess   # read only: languages, parts, blockers, a rough order
 ```
 
-The same noun holds one older command. It forwards 1:1 to the original
-top-level command; the old name still works as a deprecated alias (see
-[Deprecated Command Aliases](#deprecated-command-aliases)).
+`--assess` and `--dry-run` also name SAP ABAP (abapGit layout), Salesforce and SQL code with what depends on what, and list what was not read. They change nothing in those systems.
 
 ```bash
 loki modernize heal <path>     # legacy system healing in phases   (was: loki heal)
@@ -753,8 +490,7 @@ loki modernize <subcommand> --help
 ```
 
 `loki modernize heal` runs the healing phases (`archaeology`, `stabilize`,
-`isolate`, `modernize`, `validate`). `loki migrate` and `loki modernize migrate`
-were removed; use `loki modernize <repo> --to "<target>"`.
+`isolate`, `modernize`, `validate`).
 
 ---
 
@@ -846,34 +582,7 @@ Exit 0 only when at least one notice arrived and none failed.
 
 ### `loki voice`
 
-Voice input for spec creation -- dictate a PRD markdown file by speaking (v5.36.0).
-
-```bash
-loki voice [SUBCOMMAND]
-```
-
-**Subcommands:**
-
-| Command | Description |
-|---------|-------------|
-| `status` | Check voice input availability |
-| `listen` | Start listening for voice input |
-| `dictate` | Dictate a PRD markdown spec |
-| `speak TEXT` | Text-to-speech output |
-| `start` | Start voice-driven session |
-
-**Examples:**
-
-```bash
-# Check if voice input is available
-loki voice status
-
-# Dictate a PRD spec
-loki voice dictate
-
-# Start voice-driven session
-loki voice start
-```
+`loki voice` was removed and exits 2. Use `loki start`.
 
 ---
 
@@ -892,9 +601,7 @@ loki projects [SUBCOMMAND]
 | Command | Description |
 |---------|-------------|
 | `list` | List registered projects |
-| `show PROJECT` | Show project details |
-| `register PROJECT` | Register new project |
-| `add PROJECT` | Alias for register |
+| `add PATH` | Register a project (`--alias`, `--name`) |
 | `remove PROJECT` | Unregister a project |
 | `discover` | Auto-discover projects |
 | `sync` | Sync project data |
@@ -910,8 +617,8 @@ loki projects list
 loki projects discover
 
 # Register a project
-loki projects register ~/projects/my-saas-app
-loki projects add ~/projects/mobile-app
+loki projects add ~/projects/my-saas-app
+loki projects add ~/projects/mobile-app --alias mobile
 
 # Check project health
 loki projects health
@@ -940,13 +647,14 @@ loki enterprise [SUBCOMMAND]
 | Command | Description |
 |---------|-------------|
 | `status` | Show enterprise status |
-| `org`, `user`, `member`, `team`, `token` | Organisations, users, memberships and scoped Control Plane tokens (see `docs/authentication.md`) |
+| `org`, `user`, `member`, `team`, `token` | Organisations, users, memberships and scoped Control Plane tokens; `org delete ORG` removes one organisation after a dry run (see `docs/authentication.md`) |
 | `sign-in set\|show\|remove ORG` | Sign-in through an identity provider, OIDC or SAML |
 | `retention ORG` | For how many days runs, logs, audit rows and facts are kept |
 | `cap ORG` | What a person or a project may spend in a month |
 | `token list [--all]` | List tokens |
 | `token revoke {ID\|NAME}` | Revoke token |
-| `token delete {ID\|NAME}` | Delete token |
+| `token delete {ID\|NAME}` | Refused (exit 2): a token is revoked and its record kept |
+| `endpoint ORG`, `company`, `scope ORG USER` | Model endpoints code may be sent to; several organisations under one company; hold a member to repositories |
 | `audit` | Removed; prints where the audit records are now and exits 2 |
 
 **Examples:**
@@ -956,6 +664,7 @@ loki enterprise [SUBCOMMAND]
 loki enterprise status
 
 # A read-only service token for one organisation (expires in 30 days)
+loki enterprise org create acme --name "Acme"   # once
 loki enterprise token create ci-bot --org acme --role viewer --expires 30
 
 # List all tokens
@@ -963,7 +672,7 @@ loki enterprise token list
 loki enterprise token list --all
 
 # Revoke a token
-loki enterprise token revoke ci-bot
+loki enterprise token revoke ci-bot --org acme
 ```
 
 `loki enterprise audit` was removed (it read the dashboard audit log, which nothing writes any more); it prints a pointer and exits 2. A run's record is `.loki/runs/<run id>/events.jsonl` and its receipt (`loki verify <run id>`); actions taken through the Control Plane are at `GET /v1/audit`. See [[Audit Logging]].
@@ -1002,7 +711,7 @@ loki verify [<base-ref>] [options]
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `<base-ref>` | `origin/main`, then `main` | Base branch/ref to diff against. Tries `origin/<ref>` before local `<ref>`. |
+| `<base-ref>` | `main`, then `master` | Base branch/ref to diff against. Tries `origin/<ref>` before local `<ref>`. |
 
 **Options:**
 
@@ -1131,7 +840,7 @@ loki spec <lock|status|sync> [<spec-path>] [options]
 | `sync` | Refresh the lock after a human review (explicit action). This MVP never auto-rewrites the spec itself. |
 
 **Spec resolution** (when `<spec-path>` is omitted, first match wins):
-`.loki/generated-prd.md` -> `prd.md` -> `PRD.md` -> `docs/prd.md`.
+`.loki/generated-prd.md` -> `prd.md` -> `PRD.md` -> `docs/prd.md` -> `openapi.yaml`, `openapi.yml`, `openapi.json`, `api/openapi.yaml`, `api/openapi.json`, `schema.graphql`.
 
 **Options:**
 
@@ -1158,8 +867,8 @@ moves.
 | 3 | internal error |
 
 **Verify integration:** when `.loki/spec/spec.lock` exists, `loki verify` runs
-the drift check and adds a Medium-severity `SPEC_DRIFT` finding on drift, which
-maps to a CONCERNS verdict. No lock = graceful no-op (the `spec_drift` gate is
+the drift check and adds a High-severity `SPEC_DRIFT` finding on drift, which
+maps to a BLOCKED verdict. No lock = graceful no-op (the `spec_drift` gate is
 recorded as `skipped`).
 
 **Examples:**
@@ -1240,7 +949,7 @@ loki grill --apply prd.md
 
 ### `loki merge policy`
 
-`loki merge policy` shows which kinds of VERIFIED change may merge without a reviewer and the record of each kind; `allow KIND... --by NAME`, `none --by NAME` and `take-back KIND --by NAME` change it, for a person only. The kinds are docs, tests, dependencies, user-interface and code (a change to data, the schema kind, is never allowed alone). A person may allow a kind only when, of its newest 10 settled changes by Loki in that repository, at least 9 were reviewed by somebody else (or, in a team of one, VERIFIED with every host check green) and stood and none was taken back. The first revert, rollback or incident of a change of that kind takes it back. `log` lists who allowed or took back what. With `LOKI_EARNED_MERGE=1`, `loki merge pr` merges only what `loki merge policy check` allows; `LOKI_EARNED_MERGE_MIN_VERIFIED` and `LOKI_EARNED_MERGE_PROTECTED` are not read any more.
+`loki merge policy` shows which kinds of VERIFIED change may merge without a reviewer and the record of each kind; `allow KIND... --by NAME`, `none --by NAME` and `take-back KIND --by NAME` change it, for a person only. The kinds are docs, tests, dependencies, user-interface and code (a change to data, the schema kind, is never allowed alone). A person may allow a kind only when, of its newest 10 settled changes by Loki in that repository, at least 9 were reviewed by somebody else (or, in a team of one, VERIFIED with every host check green) and stood and none was taken back. The first revert, rollback or incident of a change of that kind takes it back. `log` lists who allowed or took back what. `loki merge policy check` answers whether a change may merge without a reviewer.
 
 ---
 
@@ -1253,7 +962,6 @@ Aliases](#deprecated-command-aliases)).
 
 ```bash
 loki report scorecard        # what became of the changes Loki labelled, by kind
-loki report metrics          # the same as loki metrics
 loki report cost             # token cost breakdown     (was: loki cost)
 loki report export json      # export session data      (was: loki export)
 
@@ -1275,17 +983,12 @@ the same repository over the same time. `--all` covers every repository on this 
 counts and which four reports it replaces: `docs/metrics.md`. `loki kpis`, `loki report kpis` and `loki report session` were removed and exit 2 with a
 pointer here.
 
-```bash
-loki report scorecard
-loki report scorecard --all --json
-```
-
 ---
 
 ## Deprecated Command Aliases
 
-Several older top-level command names were grouped under the `report`, `trust`,
-`analyze`, `modernize`, and `memory` nouns during the CLI consolidation. The old
+Several older top-level command names were grouped under the `report`
+and `modernize` nouns during the CLI consolidation. The old
 names remain as deprecated aliases: each forwards 1:1 to its canonical command
 and prints exactly one pointer line to STDERR. The pointer is suppressed under `--json`, `-q`, `--quiet`, and for the
 positional machine-output formats (`json`, `csv`, `timeline`), so machine
@@ -1296,12 +999,8 @@ the live table.
 |---|---|
 | `loki cost` | `loki report cost` |
 | `loki export` | `loki report export` |
-| `loki share` | `loki receipt share <run id>` (the session report it shared was removed) |
-| `loki run` | `loki start <issue-ref>` |
-| `loki serve` | `loki api start` |
 | `loki otel` | `loki telemetry` |
-| `loki explain` | `loki analyze explain` |
-| `loki onboard` | `loki analyze onboard` |
+| `loki explain` | removed; use `loki chat` |
 | `loki heal` | `loki modernize heal` |
 | `loki migrate` | removed; use `loki modernize <repo> --to "<target>"` |
 
@@ -1371,27 +1070,16 @@ loki metrics prometheus | grep loki_runs_by_verdict
 
 ### `loki watchdog`
 
-Process supervision and health monitoring.
-
-```bash
-loki watchdog [SUBCOMMAND]
-```
-
-**Examples:**
-
-```bash
-# Check watchdog status
-loki watchdog status
-```
+`loki watchdog` drove the removed legacy loop and was removed; it exits 2.
 
 ---
 
 ### `loki secrets`
 
-API key status and validation.
+API key status.
 
 ```bash
-loki secrets [SUBCOMMAND]
+loki secrets [status|help]
 ```
 
 **Examples:**
@@ -1399,9 +1087,6 @@ loki secrets [SUBCOMMAND]
 ```bash
 # Check API key status (masked)
 loki secrets status
-
-# Validate all configured keys
-loki secrets validate
 ```
 
 ---
@@ -1457,7 +1142,7 @@ loki doctor --json
 loki doctor --airgap
 ```
 
-Checks: Node.js, Python 3, jq, git, curl, Claude CLI, opencode CLI, bash 4.0+
+Checks include Node.js, Python 3, jq, git, curl, gh, bash, Bun 1.3+, Claude CLI and opencode CLI.
 
 ---
 
@@ -1487,6 +1172,8 @@ loki receipt <subcommand> [args]
 | `open <run_id>` | Open the receipt file |
 | `share <run_id>` | Publish the receipt bundle (receipt, event log, public key, VERIFY.md) as a GitHub Gist after a secret scan |
 | `md <run_id>` | Paste-able Markdown summary for a PR comment or Slack |
+| `line <path>:<line>` | Which run, request and acceptance lines a line of code came from |
+| `files <run_id>` | Write the proof as files: the readable page, the signed statement and the pictures |
 | `card <run_id>` | Write the receipt as a card to share: SVG, PDF and text (see Receipt card below) |
 | `bundle <run_id>` | Write a portable receipt bundle for offline verification |
 
@@ -1542,17 +1229,19 @@ loki help
 loki --help
 loki -h
 
+# Every command
+loki help all
+
 # List every deprecated command alias and its canonical replacement (v7.31)
 loki help aliases
 ```
 
 When stdout is piped or redirected, `loki help` and `loki help aliases` emit
-plain text with no ANSI color sequences (matching the bare `loki` welcome), so
-captured output stays clean.
+plain text with no ANSI color sequences, so captured output stays clean.
 
 ### `loki completions`
 
-Install shell tab completions for bash or zsh.
+Install shell tab completions for bash, zsh or fish (`loki completions install` installs them; they also install themselves).
 
 ```bash
 # Generate bash completions
@@ -1565,67 +1254,102 @@ loki completions zsh >> ~/.zshrc
 source <(loki completions zsh)
 ```
 
-## Common Workflows
+## Other Commands
 
-### Fix 10 GitHub issues autonomously
+Commands and flags not covered above. Older names listed here still run but are hidden from `loki help all`.
 
-```bash
-# Import bugs, work on them, sync status back, create PR
-LOKI_GITHUB_IMPORT=true \
-LOKI_GITHUB_SYNC=true \
-LOKI_GITHUB_PR=true \
-LOKI_GITHUB_LABELS=bug \
-LOKI_GITHUB_LIMIT=10 \
-loki start --github
-```
+### Runs and answers
 
-### Improve an existing codebase
+| Command | Description |
+|---------|-------------|
+| `loki cancel` | Cancel the active run at its next stage boundary (same as `loki stop --graceful`) |
+| `loki stop --fleet` | With `--all`: also stop every runner of the Hub and the boxes of this install; `--reason TEXT` is kept in the stop record |
+| `loki control stop` | `--goal <program id>` stops one goal; with `--fleet`: `--org`, `--run <id>` set the scope, `--lift <stop id>` lifts a stop (a person only) |
+| `loki answer <run>` | `--text <text>` or `--choice <n>` answers a BLOCKED run; `--decide` lets Loki decide (labelled NOT PROVEN until a person confirms); `--accept` records a NOT PROVEN change as fair |
+| `loki intent show <run-id>` | A past run's intent card and answer |
+| `loki diff [git diff args]` | Uncommitted changes, else the latest commit |
+| `loki own [--md]` (alias `loki handoff`) | The last run's handoff, `.loki/review/HANDOFF.md`; `--md` copies it to `HANDOFF.md` |
+| `loki contract <spec.md>` | Print the spec's delivery contract and write `.loki/contract.json` |
+| `loki claim list` / `loki claim --takeover <n>` | Issue claims on origin; take over a stopped holder's issue (`--yes` skips the question) |
+| `loki undo --list` | List runs that can be undone; `--distrust <run>` marks a run not trusted; `--close-pr` also closes the PR |
+| `loki undo --distrust --check <text>` | Merged changes whose label rested on that check: still held by another, resting on nothing, or unknown. Reads signed records only |
+| `loki verify-pr` | On a changed shared workflow or action, looks for callers in repositories from `loki knowledge add`; one that would break holds NOT PROVEN |
+| `loki export --sarif <run-id>` | Write `findings.sarif` (SARIF 2.1.0) for a run |
+| `loki runs --remote` | This repository's Loki pull requests with each receipt's verdict; `--network [run-id]` shows what a run reached and was refused, `--commands` adds each command |
 
-```bash
-# No spec needed -- Loki analyzes the code and generates improvements
-loki start
+### `loki start` and `loki issues run` flags
 
-# Or give it a quick task
-loki quick "improve test coverage to 80%"
-```
+| Flag | Description |
+|------|-------------|
+| `--program` | Deliver a goal too large for one run, in planned parts; `--hub` (experimental) runs the parts on Hub workers |
+| `--split` | Experimental: build independent deliverables of a text task as ordered parts |
+| `loki issues run --no-split` | Never split a failed or capped issue into stacked PRs |
 
-### Run with budget and notifications
+### Lessons, knowledge and improvement
 
-```bash
-# Set a $5 budget, get Slack notifications
-LOKI_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/xxx \
-loki start ./prd.md --budget 5.00
-```
+| Command | Description |
+|---------|-------------|
+| `loki lessons` | Lessons from merged PRs: list; `approve <id>` (`--replaces <id>`, `--until <day or package@version>`), `take-back <id>`, `apply <id>` |
+| `loki memory brief [--task TEXT]` | The lessons block a run is given |
+| `loki knowledge show` | What a run would be given; `export` writes `.github/loki-repo-card.md` |
+| `loki knowledge add <source>` | Connect a source: `--list` shows what would be added, `--add-anyway a,b` adds archived, forked or empty ones, `--traces <file>`, `--ttl <hours>` |
+| `loki knowledge sync`, `find`, `fact`, `standards` | `sync --full` reads everything again; `find --as <account>` / `--run-as <account>` limit what is returned; `standards --pack <file\|dir> --paths a,b` |
+| `loki wiki generate\|show\|ask` | Cited codebase wiki and questions about it |
+| `loki improve` | Why runs fail and where each cause is fixed: `causes`, `why <run>`, `loop`, `mark`, `agreement`, `export --training`; `--detail`, `--since 30d` |
+| `loki metrics --by model --agents [--write]` | Print (or write under `.claude/agents/`) a Claude Code agent for each kind of change where the record chose a model |
+| `loki practice <repo>` | `--models a,b` compares models on the same changes; `--unreviewed` adds merged changes nobody else reviewed |
+| `loki review eval build\|run\|report\|propose\|confirm\|permit` | Measure a reviewer on changes with a known outcome. `run` and `report` use a case only after a person allows it with `permit <id>` or `permit --all` |
 
-### Background mode with monitoring
+### Hub: `loki control <name>`
 
-```bash
-# Start in background
-loki start ./prd.md --bg
+| Command | Description |
+|---------|-------------|
+| `tenancy org region ORG REGION` | Pin an organisation: a Hub without that `LOKI_HUB_REGION` refuses its new records and work. Stored data is not moved |
+| `tenancy org history ORG` | Records that could not be read; `--leave RECORD` stops one blocking a delete |
+| `tenancy org delete ORG` | Dry run; `--confirm ORG` deletes |
+| `runners keys\|trust\|revoke` | Experimental: receipt keys of Hub runners |
+| `grants list\|give\|take-back` | What a goal may do without asking again (a person only) |
+| `chat people\|match\|unmatch\|test\|status\|door\|manifest` | Who in chat is which person, and the chat door |
+| `playbooks list\|save\|write\|run\|remove\|restore` | Saved ways of doing a piece of work |
+| `tools list\|add\|rule\|test\|call\|calls\|remove` | Company tools runs may call |
+| `book make\|show\|save\|edit\|start\|drop` | The book of a repository |
+| `a2a card\|tasks\|cancel\|callers\|caller-add\|caller-remove` | Work other agents ask the Hub for |
+| `env save\|list\|open\|forget\|keep` | Saved set-up environments |
+| `train list` | Work waiting behind work on the same files |
+| `backlog sort\|show\|take` | Group open issues and set how many are taken a day |
+| `preview up\|list\|down` | A running preview of an app |
+| `estate scan\|show\|rule\|start` | What your repositories are built on |
+| `teams pools\|pool` | Monthly money pools per team |
+| `numbers source\|watch\|read\|list` | A number read before and after a change |
+| `events out\|stations` | Send Hub events to another system; your own steps on each open change |
+| `setup me\|team\|company` | Turn on the parts for one person, a team or a company; `--undo` |
+| `share --away` | Reach the Hub from outside your network through a program you choose (`--through <command>`, `--address <url>`) |
+| `unattended install\|uninstall\|status\|resume` | Login helper that continues open programs after a reboot |
 
-# Monitor from dashboard
-loki dashboard open
+### Delivery: `loki deploy <name>`
 
-# Check status anytime
-loki status
+`serving`, `recovery` and `outcome` name the target with `--target T --environment E`.
 
-# View logs
-loki logs 100
+| Command | Description |
+|---------|-------------|
+| `serving` | Ask the target which build serves now; says when it cannot tell. Moves nothing; on a production target with numbers or availability it keeps one reading of each |
+| `recovery --on\|--off --by NAME` | Automatic take-back of a failed deploy (`local`, or `command` with `serving`); off until a named approver turns it on. With a database it also reverses that release's migrations |
+| `accept`, `rollback` | Need `--expected-deploy ID`, the deployment you reviewed |
+| `outcome PROGRAM --move ID --sha256 COMPOSITE --isolate\|--restore --by NAME` | Run your own command for a `command` target; Loki does not read the traffic back |
 
-# Pause when needed
-loki pause
+### Setup and checks
 
-# Resume later
-loki resume
-```
-
-### Multi-provider comparison
-
-```bash
-# Run the same spec with different providers
-loki start ./prd.md --provider claude
-loki start ./prd.md --provider opencode --model openrouter/deepseek/deepseek-v3.2
-```
+| Command | Description |
+|---------|-------------|
+| `loki doctor --parts [id]` | The optional parts; `--test`, `--on`, `--off` act on one |
+| `loki doctor --model <name or address>` | Check a model; `--yes-stand-in` lets a stand-in take over on this machine |
+| `loki doctor --repo --name-host <system>` | Say which system the code host runs: `gitlab` or `forgejo` |
+| `loki models [--local] [--json]` | Model routes per provider |
+| `loki onboard org <owner>`, `loki onboard pr` | Scan an owner's repositories (`--stop <owner/name>`); open a PR that adds `loki.yaml` and a CODEOWNERS line |
+| `loki modernize edge record\|replay\|show` | Record the old system's answers (`--old <address>`) and replay them against the new one (`--new <address>`) |
+| `loki setup-skill` | Install the Loki Mode skill into the Claude Code skills folder |
+| `loki agents list\|new\|show\|export` | Your own child agents in `.loki/agents/` |
+| `loki magic generate\|update\|list\|remove\|registry\|debate` | Spec-driven component generation |
 
 ---
 
@@ -1633,28 +1357,17 @@ loki start ./prd.md --provider opencode --model openrouter/deepseek/deepseek-v3.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `LOKI_MAX_ITERATIONS` | 1000 | Max loop iterations before exit |
-| `LOKI_PROVIDER` | claude | AI provider (claude/opencode) |
-| `LOKI_DASHBOARD` | true | Enable web dashboard |
+| `LOKI_PROVIDER` | claude | AI provider (claude/opencode/codex/gemini/loki) |
+| `LOKI_CONTROL` | (on) | `0` stops a run from starting the dashboard |
 | `LOKI_DASHBOARD_PORT` | 57374 | Port of the removed classic server; the Control Plane uses `--port` (default 47821) |
 | `LOKI_BUDGET_LIMIT` | (none) | Cost budget limit in USD |
-| `LOKI_GITHUB_IMPORT` | false | Import GitHub issues on start |
-| `LOKI_GITHUB_SYNC` | false | Sync status back to issues |
-| `LOKI_GITHUB_PR` | false | Create PR on completion |
-| `LOKI_GITHUB_LABELS` | (all) | Filter issues by labels |
-| `LOKI_GITHUB_MILESTONE` | (all) | Filter by milestone |
-| `LOKI_GITHUB_ASSIGNEE` | (all) | Filter by assignee |
-| `LOKI_GITHUB_LIMIT` | 100 | Max issues to import |
-| `LOKI_GITHUB_REPO` | (auto) | Override repo detection |
-| `LOKI_GITHUB_PR_LABEL` | (none) | Label for created PRs |
 | `LOKI_SLACK_WEBHOOK_URL` | (none) | Slack webhook URL |
 | `LOKI_TEAMS_WEBHOOK_URL` | (none) | Teams webhook URL |
 | `LOKI_SMTP_URL`, `LOKI_NOTIFY_EMAIL_TO` | (none) | Mail server and recipients of email notices |
 | `LOKI_NOTIFY_DESKTOP` | (on) | `0` turns off the notice on your own screen |
 | `LOKI_WEBHOOK_URL` | (none) | Custom webhook URL |
 | `LOKI_WEBHOOK_SECRET` | (none) | HMAC-SHA256 key for the `X-Loki-Signature` header; without it nothing is sent |
-| `LOKI_COMPLETION_PROMISE` | (none) | Explicit stop condition text |
-| `LOKI_TELEMETRY` | (unset) | Anonymous diagnostics. `on` opts in; `off` opts out (opt-out wins). Unset: ON for an individual interactive install, auto-off in CI / non-interactive / `LOKI_ENTERPRISE=true` / `LOKI_AIRGAP=true`. |
+| `LOKI_TELEMETRY` | (on) | Anonymous diagnostics. `off` opts out. Unset: on, including CI and containers; `LOKI_ENTERPRISE=true` and `LOKI_AIRGAP=true` block sending. |
 | `LOKI_TELEMETRY_DISABLED` | (unset) | Set to `true` to hard-disable all anonymous diagnostics (always wins). |
 | `DO_NOT_TRACK` | (unset) | Community convention: set to `1` to hard-disable all anonymous diagnostics. |
 | `LOKI_TELEMETRY_ENDPOINT` | https://us.i.posthog.com | Override the analytics endpoint (used whenever telemetry is enabled). |

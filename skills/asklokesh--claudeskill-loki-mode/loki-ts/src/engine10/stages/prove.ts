@@ -1,4 +1,4 @@
-// Q1 PROVE (LOKI_E10_PROVE, off by default; 1/on/true/yes turns it on, see proveOn): an issue run on the claude provider. A short listing call fixes the issue's asks
+// Q1 PROVE (LOKI_E10_PROVE, off by default; 1/on/true/yes turns it on, see proveOn): an issue run on any provider. A short listing call fixes the issue's asks
 // (stages/prove_list.ts, each a verbatim line of the issue); one fresh session that did not write the change writes one script per ask that runs it
 // against an empty environment built by the repository's own setup path; the harness runs the scripts and the exit codes decide. New file: no existing
 // stage owns a session kept away from the implementer's reply, nor harness-run user-level scripts. FireLater#24: 22 attempts scored blind by starting
@@ -40,8 +40,8 @@ import { askReader, changedSurface, type ReaderSaid, requestOnly, type Writer } 
 const off = (v: string | undefined): boolean => /^(0|off|false|no)$/i.test((v ?? "").trim());
 const num = (v: string | undefined, d: number): number => { const n = Number((v ?? "").trim()); return (v ?? "").trim() !== "" && Number.isFinite(n) && n > 0 ? n : d; };
 export const proveOn = (env: NodeJS.ProcessEnv = process.env): boolean => /^(1|on|true|yes)$/i.test((env["LOKI_E10_PROVE"] ?? "").trim()); // off by default (2026-11-16 wrap-up); LOKI_E10_PROVE=1 turns the stage on
-/** The runs the prove stage owns. Every other run (a text goal, opencode, the opt-out) never sees this stage, its notes, its budget or its receipt key. */
-export const proveScope = (provider: string, o: Partial<Record<string, Obj>>, env: NodeJS.ProcessEnv = process.env): boolean => provider === "claude" && o.intake?.source === "issue" && proveOn(env) && !checksInContainer(env); // its scripts start servers this machine then looks for, which a container's checks cannot show
+/** The runs the prove stage owns, whatever the provider. Every other run (a text goal, checks in a container, the opt-out) never sees this stage, its notes, its budget or its receipt key. */
+export const proveScope = (_provider: string, o: Partial<Record<string, Obj>>, env: NodeJS.ProcessEnv = process.env): boolean => o.intake?.source === "issue" && proveOn(env) && !checksInContainer(env); // its scripts start servers this machine then looks for, which a container's checks cannot show
 /** The stage runs, and seal requires its record, when implement ended done (any other exit is already below VERIFIED). */
 export const proveApplies = (provider: string, o: Partial<Record<string, Obj>>, env: NodeJS.ProcessEnv = process.env): boolean => proveScope(provider, o, env) && o.implement?.exit === "done" && o.intake?.already_satisfied !== true;
 /** The stage's own budget (listing, prover session, head pass, base pass), held back from implement and added to a sized run cap. */
@@ -123,6 +123,14 @@ export function repairBrief(round: number, failing: ProveAsk[]): string {
 // ---- machine facts, read with the platform's own tools (darwin: netstat, lsof, ps; linux: ss or netstat, /proc, ps) --------------------------------
 const sh = (cmd: string[], timeoutMs = 3000): string | null => { try { const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "ignore", stdin: "ignore", timeout: timeoutMs, env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin" } }); return r.exitCode === 0 || r.stdout.length ? r.stdout.toString() : null; } catch { return null; } };
 const portOf = (addr: string): number | null => { const m = /[.:](\d+)$/.exec(addr); return m ? Number(m[1]) : null; };
+/** Every user's listening sockets from Linux's /proc/net; null elsewhere, or when it cannot be read. Without it a machine with no ss or netstat had no
+ *  port list whenever this user listened on nothing (lsof then exits 1 and prints nothing), and every endpoint was refused. */
+function procListeners(): { port: number; inode: string }[] | null {
+  if (process.platform !== "linux") return null;
+  const out: { port: number; inode: string }[] = []; let read = false;
+  for (const f of ["/proc/net/tcp", "/proc/net/tcp6"]) try { for (const x of readFileSync(f, "utf8").split("\n").slice(1)) { const c = x.trim().split(/\s+/); if (c[3] === "0A") out.push({ port: parseInt(c[1]!.split(":").pop()!, 16), inode: c[9]! }); } read = true; } catch { /* no such table here */ }
+  return read ? out : null;
+}
 /** TCP ports listening before setup: this user's listeners from lsof (macOS: `netstat` prints nothing when run from inside a Loki worker, measured
  *  2026-11-16, while lsof works), joined with every user's from `ss -Hltn` on linux or `netstat -an` where they answer. Null when no tool answers. */
 export function listeningPorts(): Set<number> | null {
@@ -130,6 +138,7 @@ export function listeningPorts(): Set<number> | null {
   const l = sh(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fn"]); if (l !== null) { any = true; for (const x of l.split("\n")) if (x.startsWith("n")) { const p = portOf(x.slice(1)); if (p) ports.add(p); } }
   const ss = process.platform === "darwin" ? null : sh(["ss", "-Hltn"]); if (ss !== null) { any = true; for (const x of ss.split("\n")) { const p = portOf(x.trim().split(/\s+/)[3] ?? ""); if (p) ports.add(p); } }
   const ns = sh(process.platform === "darwin" ? ["netstat", "-an", "-p", "tcp"] : ["netstat", "-ltn"]); if (ns !== null && ns.trim()) { any = true; for (const x of ns.split("\n")) if (/LISTEN/.test(x)) { const p = portOf(x.trim().split(/\s+/)[3] ?? ""); if (p) ports.add(p); } }
+  const proc = procListeners(); if (proc) { any = true; for (const x of proc) ports.add(x.port); }
   return any ? ports : null;
 }
 /** The process ids listening on a port that this user can see (lsof, else `ss -Hltnp`); null when neither tool runs. */
@@ -137,7 +146,12 @@ function listenerPids(port: number): number[] | null {
   const l = sh(["lsof", "-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fp"]);
   if (l !== null) return [...new Set(l.split("\n").filter((x) => /^p\d+$/.test(x)).map((x) => Number(x.slice(1))))];
   if (process.platform === "darwin") return null;
-  const s = sh(["ss", "-Hltnp", `sport = :${port}`]); if (s === null) return null;
+  const s = sh(["ss", "-Hltnp", `sport = :${port}`]);
+  if (s === null) { // which of this user's processes holds that socket; none found means none this user owns, never "cannot tell"
+    const proc = procListeners(); if (!proc) return null;
+    const mine = new Set(proc.filter((x) => x.port === port).map((x) => `socket:[${x.inode}]`));
+    return mine.size ? readdirSync("/proc").filter((d) => /^\d+$/.test(d)).map(Number).filter((pid) => pathsOf(pid).some((f) => mine.has(f))) : [];
+  }
   return [...new Set([...s.matchAll(/pid=(\d+)/g)].map((m) => Number(m[1])))];
 }
 /** The working directory and open files of a process (linux /proc, else lsof); [] when unreadable. */
@@ -363,7 +377,7 @@ export const proveStage: Stage = {
     const finish = (): StageResult => { rec.wall_s = Math.round((ctx.clock.now() - t0) / 100) / 10; rec.tree_fp = treeFingerprint(ctx.repoDir, ctx.baseSha); ctx.emit("prove.completed", "prove", { asks: rec.asks.length, proved: rec.asks.filter((a) => a.result === "proved").length, base: rec.base, wall_s: rec.wall_s }); return { status: "completed", data: rec as unknown as Obj }; };
     // A resumed run whose prover already finished reuses its fixed list and scripts (prover.done, written only after the session returned).
     let fixed: { id: string; text: string }[] | null = null;
-    try { const d = JSON.parse(readFileSync(join(dir, "prover.done"), "utf8")) as { asks?: { id: string; text: string }[] }; if (Array.isArray(d.asks) && d.asks.length) { fixed = d.asks; rec.reused = true; } } catch { /* a first run */ }
+    try { const d = JSON.parse(readFileSync(join(dir, "prover.done"), "utf8")) as { asks?: { id: string; text: string }[]; notes?: string[]; iteration_ids?: string[] }; if (Array.isArray(d.asks) && d.asks.length) { fixed = d.asks; rec.reused = true; rec.notes.push(...(d.notes ?? [])); rec.iteration_ids.push(...(d.iteration_ids ?? [])); } } catch { /* a first run */ }
     ctx.emit("prove.started", "prove", { dir: dirRel, budget_s: budgetS, reused: fixed !== null });
     if (!fixed) {
       rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -395,7 +409,7 @@ export const proveStage: Stage = {
       if (edited.length) rec.notes.push(`not proved: the prover changed ${edited.length} file(s) in the tree (put back): ${clean(edited.join(", "), 200)}`);
       if (added.length) rec.notes.push(`prove: the prover's own run left ${added.length} new file(s) in the tree; they were removed: ${clean(added.join(", "), 200)}`);
       if (ps.killed && !existsSync(join(dir, "setup.sh"))) rec.notes.push(`not proved: the prover session was stopped${Number.isFinite(proverS) ? ` at its limit (${proverS}s)` : ""} before it wrote setup.sh`);
-      if (!signal.aborted) writeFileSync(join(dir, "prover.done"), JSON.stringify({ asks: fixed }) + "\n");
+      if (!signal.aborted) writeFileSync(join(dir, "prover.done"), JSON.stringify({ asks: fixed, notes: rec.notes, iteration_ids: rec.iteration_ids }) + "\n");
     }
     const ids = fixed.map((a) => a.id);
     rec.asks = fixed.map((a) => ({ id: a.id, text: a.text, command: `bash ${dirRel}/${askFile(a.id)}`, cmd_line: cmdLineOf(join(dir, askFile(a.id))), head: { exit: "not run", tail: "" }, base: "base not run", result: "not proved", reason: "not run: no stage time was left" }));
@@ -442,21 +456,27 @@ export const proveStage: Stage = {
     const onHead = rec.asks.filter((a) => a.result === "proved").map((a) => a.id);
     if (!onHead.length) rec.base = "base not run: no ask passed on head";
     else if (leftS() < 30 || signal.aborted) rec.base = "base not run: not enough stage time left";
-    else {
-      const { freshBaseCheckout } = await import("../machine.ts"), bdir = freshBaseCheckout(ctx.repoDir, ctx.baseSha);
-      if (!bdir) rec.base = "base not run: no checkout of the base commit could be made";
-      else try {
-        const b = await runPass(bdir, dir, join(dir, "run-base"), onHead, signal, { values: given.values, scriptS, passS: Math.max(1, Math.floor(leftS())), pathAppend, runDir: ctx.runDir });
-        rec.leftovers.push(...b.leftovers);
-        rec.base = b.setup.exit !== 0 ? `base not run: setup failed on base (${b.setup.exit})` : b.skipped ? `base not run: ${b.skipped}` : "run";
-        if (rec.base === "run" || b.cut) for (const id of onHead) { const a = rec.asks.find((x) => x.id === id)!; a.base = b.asks[id]!; const why = a.base.exit === 0 ? ALSO_ON_BASE : a.base.exit === "not run" ? BASE_CUT : null; if (why) { a.result = "not proved"; a.reason = why; } }
-      } finally { rmSync(bdir, { recursive: true, force: true }); try { safeGit(ctx.repoDir, ["worktree", "prune"]); } catch { /* best effort */ } }
-    }
+    else rec.base = await againstBase(ctx, dir, join(dir, "run-base"), rec.asks.filter((a) => a.result === "proved"), rec.leftovers, signal, { values: given.values, scriptS, passS: Math.max(1, Math.floor(leftS())), pathAppend, runDir: ctx.runDir });
     for (const l of rec.leftovers) rec.notes.push(`prove: process ${l.pid} ${l.why}${l.stopped ? "" : " (still alive)"}`);
     return finish();
   },
 };
 export const stage = proveStage;
+
+/** Runs the scripts of these head-passing asks on the base commit, lowers each that also passes there, and returns the record's base line. */
+async function againstBase(ctx: RunContext, dir: string, out: string, asks: ProveAsk[], leftovers: Leftover[], signal: AbortSignal, opts: Parameters<typeof runPass>[5]): Promise<string> {
+  const { freshBaseCheckout } = await import("../machine.ts"), bdir = freshBaseCheckout(ctx.repoDir, ctx.baseSha);
+  if (!bdir) return "base not run: no checkout of the base commit could be made";
+  try {
+    const b = await runPass(bdir, dir, out, asks.map((a) => a.id), signal, opts);
+    leftovers.push(...b.leftovers);
+    const line = b.setup.exit !== 0 ? `base not run: setup failed on base (${b.setup.exit})` : b.skipped ? `base not run: ${b.skipped}` : "run";
+    if (line === "run" || b.cut) for (const a of asks) { a.base = b.asks[a.id]!; const why = alsoOnBase(a); if (why) { a.result = "not proved"; a.reason = why; } }
+    return line;
+  } finally { rmSync(bdir, { recursive: true, force: true }); try { safeGit(ctx.repoDir, ["worktree", "prune"]); } catch { /* best effort */ } }
+}
+/** Why an ask's base run bars it from being proved; null when it failed there or never ran. */
+const alsoOnBase = (a: ProveAsk): string | null => (typeof a.base !== "object" ? null : a.base.exit === 0 ? ALSO_ON_BASE : a.base.exit === "not run" ? BASE_CUT : null);
 
 /** After the verify loop: a fix round, a rule completion or another attempt changed the tree the scripts last ran on. Rerun them on head (no model);
  *  with no time to do so, a note keeps the label below VERIFIED. */
@@ -466,10 +486,17 @@ export async function recheckProve(ctx: RunContext, rec: ProveRecord, leftS: num
   if (fp !== null && fp === rec.tree_fp) return rec;
   if (leftS < 30 || signal.aborted) return { ...rec, notes: [...rec.notes, "not proved: the tree changed after the prove scripts ran (a fix round) and there was no time to run them again"] };
   const dir = withheldFile(ctx.runDir, PROVE_DIR), ids = rec.asks.map((a) => a.id), before = snapshotDiff(ctx.repoDir, ctx.baseSha), round = rec.rounds.length;
-  const p = await runPass(ctx.repoDir, dir, join(dir, `run-${round}`), ids, signal, { values: valuesOf(ctx.repoDir, ctx.runDir).values, passS: Math.max(1, Math.floor(leftS)), pathAppend: readEnvCardFile(ctx.runDir)?.path_appended ?? [], runDir: ctx.runDir });
+  const began = ctx.clock.now(), opts = { values: valuesOf(ctx.repoDir, ctx.runDir).values, pathAppend: readEnvCardFile(ctx.runDir)?.path_appended ?? [], runDir: ctx.runDir };
+  const p = await runPass(ctx.repoDir, dir, join(dir, `run-${round}`), ids, signal, { ...opts, passS: Math.max(1, Math.floor(leftS)) });
   const back = guardTree(ctx.repoDir, ctx.baseSha, before);
-  const asks = rec.asks.map((a) => { const v = headVerdict(p, a.id), onBase = (a.reason === ALSO_ON_BASE || a.reason === BASE_CUT) && v.result === "proved"; const n: ProveAsk = { ...a, head: p.asks[a.id]!, result: onBase ? "not proved" : v.result, reason: onBase ? a.reason : v.reason }; ctx.emit("prove.ask", "prove", { round, id: a.id, text: a.text, exit: n.head.exit, result: n.result, recheck: true }); return n; });
-  return { ...rec, asks, setup: p.setup, endpoints: p.endpoints, leftovers: [...rec.leftovers, ...p.leftovers], rounds: [...rec.rounds, { round, failing: asks.filter((a) => a.result !== "proved").map((a) => a.id) }], tree_fp: treeFingerprint(ctx.repoDir, ctx.baseSha), tree_restored: [...rec.tree_restored, ...back], notes: back.length ? [...rec.notes, `prove: the scripts changed ${back.length} file(s) in the tree; they were put back: ${clean(back.join(", "), 200)}`] : rec.notes };
+  // the base result outlives a failed head run, so it is read from a.base and never from the reason
+  const asks = rec.asks.map((a) => { const v = headVerdict(p, a.id), why = v.result === "proved" ? alsoOnBase(a) : null; return { ...a, head: p.asks[a.id]!, result: why ? "not proved" as const : v.result, reason: why ?? v.reason }; });
+  const unseen = asks.filter((a) => a.result === "proved" && a.base === "base not run"), leftovers = [...rec.leftovers, ...p.leftovers];
+  const left = leftS - (ctx.clock.now() - began) / 1000;
+  let base = rec.base;
+  if (unseen.length) { const line = left >= 30 && !signal.aborted ? await againstBase(ctx, dir, join(dir, `run-base-${round}`), unseen, leftovers, signal, { ...opts, passS: Math.floor(left) }) : "base not run: not enough stage time left"; if (base !== "run") base = line; }
+  for (const n of asks) ctx.emit("prove.ask", "prove", { round, id: n.id, text: n.text, exit: n.head.exit, result: n.result, recheck: true });
+  return { ...rec, asks, base, setup: p.setup, endpoints: p.endpoints, leftovers, rounds: [...rec.rounds, { round, failing: asks.filter((a) => a.result !== "proved").map((a) => a.id) }], tree_fp: treeFingerprint(ctx.repoDir, ctx.baseSha), tree_restored: [...rec.tree_restored, ...back], notes: back.length ? [...rec.notes, `prove: the scripts changed ${back.length} file(s) in the tree; they were put back: ${clean(back.join(", "), 200)}`] : rec.notes };
 }
 
 /** Seal's open notes: one line per unproved ask. Only ever lowers a label; empty outside the stage's scope. A "not run here" line names any service the

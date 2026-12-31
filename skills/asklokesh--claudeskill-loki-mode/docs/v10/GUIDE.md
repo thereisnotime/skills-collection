@@ -2,21 +2,27 @@
 
 Default: Loki 10 engine for `loki start`, `loki "<task>"`, `loki owner/repo#N` and `loki quick "<task>"`. `loki legacy` was removed in 11.0.0 and the previous loop itself later; `--engine legacy` and `LOKI_ENGINE=legacy` are refused with one line (see Routing). <!-- loki10-default -->
 
-Loki 10 is the rewritten engine. Since the D48 flip it
-runs `loki "<task>"`, `loki owner/repo#N` (issue mode) and `loki quick
-"<task>"`, each printing one start line beginning `Loki 10 engine`, then the
-summary below. `loki start <issue ref | issue URL | "multi-word task">` takes
-the same v10 path as `loki <ref>`. `loki keys` and `loki verify --pubkey`
-always run on Loki 10. Bare `loki verify` (or `loki verify e10-<id>`)
-follows the newest run: when .loki/runs/ holds a v10 run, it re-checks that
-run's signed receipt;
-otherwise it checks the change in this folder against a base ref
-(default origin/main; loki-ts/src/verify). If bun is missing or
-LOKI_PROVIDER is unsupported, the run exits 2 with one stderr line saying
-why. In 11.0.0 (LEGACY-ZERO W1-01) `loki
-legacy` was removed (it exits 2 with a removal message), and later the
-previous loop itself: `--engine legacy` and `LOKI_ENGINE=legacy` are refused
-(see Routing below).
+`loki start <issue ref | issue URL | "multi-word task">` takes the same path as
+`loki <ref>`. `loki keys` and `loki verify --pubkey` always run on Loki 10. Bare
+`loki verify` (or `loki verify e10-<id>`) follows the newest run: when .loki/runs/
+holds a v10 run, it re-checks that run's signed receipt; otherwise it checks the
+change in this folder against a base ref (default origin/main).
+
+## Plain words at a terminal
+
+With a terminal on both ends, `bin/loki` first asks `loki-ts/src/front` what
+the words mean, prints one line saying what it will do, and runs the command
+they stand for. Work becomes `loki start`, a question `loki ask` (no model
+call), "check my changes" `loki verify`, "undo that" the undo plan, "release
+it" the advice of `loki deploy` with nothing released. A sentence that fits
+none of these gets one question; an empty reply starts nothing and exits 2.
+`loki` alone prints what needs you now and the next step; the Hub is `loki
+dashboard`. `loki --why <words>` prints the reading, the command and the choices Loki works
+out (provider, code host, result, spend limit) with the reason for each, and
+starts nothing. `loki help` lists the common commands and `loki help all` every
+one. Without a terminal, in CI, inside a build session or with
+`LOKI_LEGACY_BASH=1`, none of this applies and every form behaves as below.
+Quote a sentence that holds `?`, `*`, `'` or `#`: the shell reads those first.
 
 ## Routing
 
@@ -39,9 +45,9 @@ exits 2 with "PRD file not found".
 Inside a git repository, `loki start` and `loki quick` with no task resume an
 interrupted run when there is one; otherwise they print the `loki "<goal>"`
 usage and exit 64. A bare `loki start` takes `LOKI_PRD_FILE` as its PRD, and
-outside a repository it shows the offline sample receipt. `loki demo` and
-`loki quickstart` build with `loki start <prd>`, so they run Loki 10 too; in an
-empty folder they create the repository first.
+outside a repository it shows the offline sample receipt. `loki "<goal>"` in
+an empty folder creates the repository first. `loki tour` replays the sample
+receipt offline, and `loki tour --live` tries a tiny real task.
 
 A flag Loki 10 does not support (for example `--simple`, `--parallel`,
 `--github`, `--sandbox`, `--max-iterations`) is refused with exit 2 and a line
@@ -69,16 +75,13 @@ runs on Loki 10 like the positional form.
 ```
 loki route start prd.md
 loki route quick "fix the login redirect loop" --json
-loki start --simple prd.md --explain-route
+loki start prd.md --explain-route
 ```
 
 `loki route [start|quick] <same args>` and `--explain-route` on start or quick
 print the engine, provider, model, input type and the reason, then exit 0
 without running anything. `--json` prints one JSON object with the keys
 `engine`, `provider`, `model`, `input_type`, `input`, `reason`.
-
-Some pieces named in this guide are still being built. Each one below says
-so plainly instead of describing a finished feature.
 
 ## Quickstart
 
@@ -96,9 +99,8 @@ loki start "fix the login redirect loop" --no-pr
 (see Chat below).
 
 The Wall session (a separate model session that writes acceptance tests from the
-task alone) is off by default: in the 2026-11-05 measurement it raised the cost
-per merge-ready change and lowered the merge-ready count. `LOKI_E10_WALL=1`
-turns it back on; `LOKI_E10_WALL=blind` measures label definition version 2 after
+task alone) is off by default. `LOKI_E10_WALL=1`
+turns it on; `LOKI_E10_WALL=blind` measures label definition version 2 after
 the run instead and changes no label (`docs/PROOF-PASSPORT.md`). With it off, a run reads VERIFIED only on evidence the harness
 produced itself: your repo's own tests all pass, a test exercises the changed
 code, no existing test was weakened, and nothing regressed. A test the run wrote
@@ -108,25 +110,20 @@ otherwise the run reads NOT PROVEN and its open items say "no test shown to fail
 base commit and pass on the change".
 
 `loki quick "<task>"` is the small-task entry. It runs the same engine
-without opening a pull request (the legacy quick never opened one), and the
+without opening a pull request, and the
 engine's own sizing picks the lean path for a small task: Plan and Wall are
 skipped and implement runs on your run's own model, like a raw session.
 Work that stalls moves up to a stronger model you allow, never down (see
 "Which model does what").
 The first build model is the first one under `model_policy` in loki.yaml, or
 `--session-model`. Work that stalls moves to the next model you allow.
-Every Haiku session (router on or off) carries a 100K `autoCompactWindow`, which keeps requests under Haiku's 100K price cliff. This overrides a user's or project's own `autoCompactWindow` on Haiku sessions; a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set in the environment wins over it. Sonnet and Opus sessions are not touched.
+Every Haiku session (router on or off) carries a 100K `autoCompactWindow`. It overrides a user's or project's own `autoCompactWindow` on Haiku sessions; a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set in the environment wins over it. Sonnet and Opus sessions are not touched.
 `loki quick --help` prints the help; `loki quick -v "<task>"` runs on Loki 10 with
 `--verbose`.
 
 ```
 loki quick "fix the login redirect loop"
 ```
-
-If bun is not installed, or LOKI_PROVIDER names a provider the v10 engine
-has no invoker for, these entry points exit 2
-with the fix; a removed provider (cline, aider) prints the
-migration line above.
 
 Issue refs work the same way:
 
@@ -146,16 +143,19 @@ trailing slash, ?query or #fragment, and "#123", "fix #123" or "fix issue 123"
 becomes owner/repo#123 from the checkout's origin ("#N" needs a GitHub origin;
 quote it, since an unquoted # starts a shell comment). Loki prints a `goal:`
 line when it read a ref. Extra words ("fix #123 and add a test") keep the goal
-as text, and LOKI_GOAL_REF=0 turns the reading off. The run itself asks
-nothing: headless intake records its assumptions in the receipt, and no
-rating prompt follows a VERIFIED run. Models and --deep are not auto-picked yet.
+as text, and LOKI_GOAL_REF=0 turns the reading off.
 
-bin/loki routes GitHub, GitLab (`.../-/issues/N`) and Jira
-(`.../browse/KEY`) issue URLs to the v10 engine, and the issue-fetch step
-(autonomy/issue-providers.sh) fetches title/body/labels from all three.
-Only the extra already-done check (an issue's `state` and whether it was
-closed by a merged PR) is GitHub-only; a GitLab or Jira issue still runs,
-just without that extra signal.
+With a Claude model, before building, Loki reads the code a request points at, its history, related
+pull requests, linked tickets and the repository's rules, and writes a short
+brief that marks each line as said by the requester, found in a source or
+assumed by Loki. Assumptions are listed in the pull request. With someone at the
+terminal it asks every question that has no safe default, and at most one other;
+an unattended run takes the defaults and stops only on a question with no safe
+default.
+
+GitHub, GitLab (`.../-/issues/N`) and Jira (`.../browse/KEY`) issue URLs all
+work. Only the already-done check (the issue closed by a merged PR) is
+GitHub-only.
 
 The task the agent works from is the issue's title and description plus an
 "Issue tracker context" section: the labels, and the comments of people the
@@ -169,8 +169,9 @@ Linear trust is set in `docs/trackers.md`.
 Flags, from the engine's own `--help`:
 
 - `--no-pr`: build and verify, but skip opening a pull request.
-- `--deep`: request the deep verify pass; the implement time budget goes
-  from 480s to 1800s (`loki-ts/src/engine10/types.ts`).
+- `--deep`: where time limits are on (`--max-duration` or
+  `LOKI_E10_DEFAULT_BUDGETS=1`), the implement limit is 1800s; without
+  `--deep`, implement gets the time left in the run, at least 480s. By default a run has no implement limit, with or without it.
 - `--provider <name>`: pick the coding provider for this run. See the
   provider table below.
 - `--max-cost <usd>`: per-run cost cap in dollars (`--budget` and
@@ -194,6 +195,8 @@ Flags, from the engine's own `--help`:
 
 Use `loki status` to follow a run and `loki verify` to check its receipt.
 Open `loki dashboard` to see work in the [Hub](../INSTALLATION.md#control-plane).
+Home, Work, the run page and Repositories each show one main button, with rare
+actions under **More**; spending, merging, deploying and deleting still confirm.
 On **Home**, use **Focus** to inspect a decision or **Metrics** to open
 the records behind a count. The **Workstream** filters are part of the
 address, so a bookmark can reopen the same view.
@@ -203,15 +206,6 @@ Choose **Hide workstream** for more reading room, **Show workstream** to
 bring it back, or **Back to list** to return to your filters. Use **Live**
 to check deployment records separately from merged pull requests.
 
-The free-text and issue-ref run itself (the supervisor that plans, builds
-and verifies) is wired into the CLI on main: `loki "<task>"` and `loki
-<issue-ref>` run the full worker flow (intake, plan, wall, implement,
-verify, seal) and then, in the supervisor, the pr stage, ending in the
-5-line summary below.
-
-Slack is not part of the v10 engine surface (no command, no notification
-hook) and is in progress, tracked with the other wave 3 items.
-
 ## A long goal, in parts
 
 For work too large for one run, give Loki one goal and let it work through the goal in parts:
@@ -220,16 +214,31 @@ For work too large for one run, give Loki one goal and let it work through the g
 loki start --program "Move the billing pages to the new design"
 ```
 
-This is new: no run on a real project has been recorded yet. Every part still carries its own proof.
+Every part carries its own proof. No goal has been planned with a real model yet.
 
 Loki first writes down what the goal promises, the goal lines, each with an id. When your goal has its own acceptance list, those
 lines are kept word for word. The lines are then frozen: only you can change them. Next it writes two plans, a product plan (who
 the result is for and what each part must do) and a technical plan (how the parts fit, the interfaces between them, the data and
 the risks), and cuts the goal into work orders. Every goal line is in at least one order.
 
-You see the plan once, before anything is built. At a terminal, Enter builds it, and you can change a line there. Anywhere else the
-build goes on, unless you set `LOKI_CONFIRM=1`: then it waits until you run `loki start` again. The plan is kept beside the goal's
-record as `.loki/milestones/<id>.plan.md`.
+At a terminal, review the plan and press Enter to build it, or change a line before it builds. For unattended work, set
+`LOKI_PLAN_WAIT=go` when you need an explicit approval. `LOKI_CONFIRM=1` has the same effect. A timed wait such as
+`LOKI_PLAN_WAIT=10m` lets the build proceed when the timer expires. The plan is kept beside the goal record as
+`.loki/milestones/<id>.plan.md`.
+
+Open the waiting goal in Hub **Work** and review **The plan, before it builds**. An edit or **Go** applies to the plan revision
+you saw. If another person changes or approves it first, refresh and review the new plan. An exact retry of a recorded
+decision returns its existing result. If the Hub loses the response, refresh the goal before sending another decision.
+For your own local goal, choose **Continue local goal** after **Go** if the driver has stopped to wait.
+The Hub reopens the exact saved goal and checkout. If either changed, refresh the goal and review the new state.
+If the Hub cannot find the original, check the request receipt before starting new work.
+
+For a goal assigned to a worker, the original worker must continue it. Check the requester, repository, success
+measure and time window before approving. Approval allows only the work you reviewed. A changed plan needs
+a new decision, and so does a further round on the Hub's own machine (goals with a pinned receiver or a set of
+writers keep later rounds held). A lost assignment or unavailable decision puts work on hold. A goal handed to you
+is listed on **Home** and, with
+`LOKI_QUEUE=control`, by `loki queue list`, with who handed it over and why.
 
 Each order runs as its own run, and starts with a context pack: its lines, what the orders before it hand over, and the code and
 facts chosen for it. The orders that pass are merged into one branch of the goal's own; your own branch is not touched. Each order's
@@ -243,6 +252,12 @@ workspace gives, when its checkout is beside this one or under `~/.loki/repos`. 
 **The ledger.** A goal is finished when every line is shown, or dropped with your agreement, and never before. Loki may propose to
 drop a line, with its reason; the line stays open until you answer. The ledger is in `loki status`: each line, the order and
 statement that showed it, what was asked of you, days and dollars.
+
+The Cost line in Hub uses tracked model charges for the goal. This includes recorded attempts, planning and judgment.
+A completed receipt can supply a full cost. A partial receipt contributes its known dollars once, and the attempt stays
+incomplete. For example, `$4.25 known (4 of 5 tracked charges incomplete)` is a subtotal. With no measured amount,
+Hub shows `not measured`. A recorded zero is a measured value. Older records that never stored a subtotal remain unknown.
+These figures describe tracked model spend. A budget still needs the full-cost evidence required by its policy.
 
 **Where to watch it.** Run `loki status` in the top folder of the repository, the one that holds `.git`; the goal's record is
 kept there, also when you started the goal from a folder inside it. It shows the parts with their receipts, each goal line as
@@ -271,11 +286,65 @@ Run these in the top folder of the repository too:
 |-------------|-----|
 | Answer a question a part asked | the `loki answer ...` command that `loki status` prints |
 | Tell it something before the next round | `loki answer --text "<your direction>"` |
+| Record a measurable customer target before approving or starting the build | `loki answer --outcome target.json` |
 | Agree to drop a line, or keep it | `loki answer --text "accept drop L3"`, or `"keep L3"`, then `loki start` if the goal is held |
 | Change a line of the goal | `loki answer --text "change L2: <new words>"`, `"drop L2: <why>"` or `"add line: <words>"` |
 | Continue after the computer restarted or the terminal closed | `loki start` |
 | Stop it while Loki is working on it | `loki stop` |
 | Go on with a goal that was stopped | `loki start --program "<the same goal>"`, which `loki status` prints for you |
+
+**Agree on a target.** For a target your team will check manually, choose **Define success** under **Success agreement**
+in the waiting Hub plan. Enter the owner, request reference, metric, direction, baseline, target and window in seconds.
+Choose **Review agreement** to check the draft. **Go** records it with the plan revision you reviewed. To collect signed
+measurements, attach the full agreement from the terminal first, then refresh the plan and review it in Hub.
+
+**Go** approves work on that revision with the exact attached agreement, or records that you chose to proceed without one
+if none is attached or proposed. You cannot add or replace the agreement after approval. If Hub cannot confirm it, choose
+**Refresh plan** and check the saved agreement with the owner. The driver checks that decision before starting work, on
+resume and before signing the result. Deployment and promotion require their own decisions.
+
+To attach the agreement from a terminal, use `loki answer --outcome target.json` before approval or dispatch.
+Copy the open program's `program.goal_sha256` from
+`loki status --json` into a small JSON file outside source control. Use opaque
+identifiers for the request, owner and metric. Here the team wants the
+number of duplicate refunds to fall from three to zero over a week.
+
+```json
+{
+  "goal_sha256": "<replace with the 64-character goal digest>",
+  "request_ref": "REQ-24",
+  "owner": "orders",
+  "metric": "duplicate_refunds",
+  "baseline": 3,
+  "direction": "decrease",
+  "target": 0,
+  "window_seconds": 604800
+}
+```
+
+For signed measurement, add this member to the original JSON object before running the command from the program's checkout.
+Replace the example target and key with your deployment target ID and the independent observer's raw Ed25519 public key.
+
+```json
+{
+  "observer": {
+    "target": "order-monitor",
+    "environment": "staging",
+    "public_key": "<replace with 64 lowercase hex characters>",
+    "min_samples": 2,
+    "max_age_s": 300
+  }
+}
+```
+
+Here the observer must measure at least two samples over the full week. The report expires five minutes after the window
+ends. Choose `preview`, `staging` or `production` for the environment. Keep the observer's private key outside the checkout
+and Hub, separate from the delivery journal key. Repeating the exact agreement is safe while the goal is open. Hub shows
+the configured target and environment for review.
+
+A finished program can still have a pending or missed target. Follow the
+[deployment outcome commands](../DEPLOYMENT.md#read-or-submit-a-measured-business-outcome) to read the current installation,
+record a repair against the missed window and submit a fresh independent observation.
 
 `loki stop` is for a goal Loki is working on. A goal that says "is stopped (nothing is working on it)" costs nothing while it
 waits, but `loki start` with nothing after it goes on with it (and so may the background helper, if you installed it with
@@ -295,6 +364,9 @@ open, or else the last one that finished or was stopped.
   the reason when it was dropped.
 - `ledger` is the whole ledger: `finished`, every line as `shown`, `open` or `dropped` (with who agreed), both plans, the orders with
   their inputs, hand-over and pack hash, `asks`, `days`, `usd`, and the hash the lines were frozen under.
+- `ledger.outcome`, when present, carries the agreement and current `observation`. Check `measurement.scope` before using a
+  result. A local rehearsal establishes only what happened in that rehearsal. A replacement's first window stays in
+  `replacement.first_window` even if a later observation changes the current result.
 - `state` is `stopped` both when the goal was stopped and when only its process ended; `wanted` is `stopped` in the first case
   only. `stop_reason` says why it stopped or what it waits for, or is `null`.
 - `pull_request` is `{ "url", "draft" }`, or `null` until one is open. With several repositories (`--repo`) it is the one of the
@@ -404,9 +476,9 @@ questions over MCP while the Hub runs:
 claude mcp add loki-knowledge -- loki knowledge mcp
 ```
 
-`loki knowledge check` counts the two ways this could go wrong, on planted
-cases: a stale fact served as true, and an item served to someone who may not
-read it. On this release: 0 of 10 and 0 of 12.
+A pull request that changes a shared GitHub workflow or action has its callers in
+connected repositories looked for ([verify-pr](../verify-pr.md)); a single
+`loki start` run does not look.
 
 ## Small changes: loki edit
 
@@ -480,20 +552,21 @@ exploring and small steps, and it hands off to and from `loki start`.
 - `loki chat --tui` launches the full Claude Code TUI with the Loki system
   prompt appended.
 
-## Setup, doctor and config
+## Doctor and config
 
 ```
-loki setup            # wizard: tools, Claude login, provider, model route, spend cap
-loki setup --yes      # non-interactive defaults
-loki setup --check    # report only
 loki doctor --fix     # create state dirs and a default config; prints exact commands for the rest
 loki config list      # also: get <key>, set <key> <value>, path
 ```
 
-`loki setup` flags: `--provider claude|opencode`,
-`--model`, `--budget USD` and `--global`. `loki doctor --fix` never installs
+`loki doctor --fix` never installs
 system packages and never runs sudo. Prerequisites are in
 [INSTALLATION.md](../INSTALLATION.md).
+
+`loki onboard access [owner/repo]` says how far your GitHub sign-in reaches;
+`--require` exits 2 when it is known to reach further than that repository, and
+`LOKI_GITHUB_ACCESS=repo` refuses such a run. A reach the host does not state
+(a fine-grained token) is not refused.
 
 ## Exit codes
 
@@ -505,90 +578,28 @@ an empty diff or a non-git directory.
 
 ## The summary
 
-Every run also ends with one unified block: `Result:`
-(verified, done-unverified, failed or stopped), `Files:` (N changed, +ins
--del), `Cost:` (`$X.XX`, marked `(estimated)` when not provider-reported,
-`not measured` when unknown), `Elapsed:`, `Receipt:` (path, when one exists)
-and one `next:` line naming the suggested command (`loki diff`, `loki verify`,
-`loki undo`, `loki status`, `loki doctor`, or `loki chat --attach`). Pass
-`--quiet` to print only this block and `--json` to add a `summary` object to
-the JSON output. `NO_COLOR=1` disables color, which is also off when stdout is
-not a TTY.
+A finished engine10 run prints the rows `Outcome` (the label), `Done`, `Left`,
+`Who`, `Next`, then `PR` when one was opened (with `(draft)` for a draft) and
+`Cost`. Other rows, such as `Signed`, `Merge` and `Details`, appear when they
+apply. `loki edit` instead ends with a block that starts with `Result:`.
+`--quiet` leaves out the one-time hints and the size quote; `NO_COLOR=1` turns
+color off.
 
-A finished engine10 run prints the start line, then one label per line (Outcome,
-PR, Receipt, NOT PROVEN, Cost, Time; a Reason line is added for any
-outcome other than VERIFIED or ALREADY_SATISFIED). The quiet default stays
-within 8 lines. The block below is the older 5-line form; the labels are the
-same:
+The pull request body puts warnings a person must see first, then the result
+(`## Loki: <label>` with Done, Left, Who, Next), the links, and one folded
+section per topic. With a repository pull request template, the sections fill
+its headings.
 
-```
-PR:         https://github.com/owner/repo/pull/1
-Verdict:    VERIFIED
-NOT PROVEN: full suite, app boot, security scan
-Cost:       $0.42 (claude, 212k tokens)
-Time:       4m12s (intake 11s, plan 20s, implement 3m10s, verify 31s)
-```
-
-- **PR**: the opened pull request URL, or `none` when the run used
-  `--no-pr` or never got that far. A draft PR adds the draft reason in
-  parentheses.
-
-The PR body is reviewable in 60 seconds (note: the INTEL-3 `renderPrBody` renderer, a 60-line reviewer-first layout, exists but is not yet wired into the live PR stage, which still uses `renderReviewerBody`). It leads with what the issue asked,
-then what changed and why, how it was tested, NOT PROVEN, and the receipt digest
-with the `loki verify` command. A field the run did not record reads "not
-recorded", never a number:
-
-```
-## What the issue asked
-- handles empty input
-- rejects bad tokens
-
-## What changed and why
-- Why: Fix the parser
-- src/parser.ts
-- tests/parser.test.ts
-
-## How it was tested
-- Verdict: VERIFIED
-- Checks: 2 passed, 0 failed, 0 not run, 0 flaky (4 individual tests counted)
-- Command: `bun test tests/parser.test.ts` -> pass
-- Target tests (written before the fix): parser.test.ts
-- Before the fix: 2 failing, 0 passing on base; after: pass
-
-## NOT PROVEN
-- none
-
-## Receipt
-- Digest: sha256:ab12... (signed)
-- Verify: `loki verify run-1`
-```
-- **Verdict**: one of VERIFIED, NOT PROVEN, ALREADY_SATISFIED, SPEC_CONFLICT or
-  FAILED.
 - What a VERIFIED run also had to pass, and where the receipt says it: the change edits no file that decides how the tests
   run (`protected_files` lists them; a person accepts them); the base commit's copy of every test it edited still passes, or
   the task asks for the new behavior; a test it wrote counts as proof only when it failed on the base commit on an assertion,
   also with a stand-in for every name the change adds (`fail_before` gives the reason of each: assertion, missing name, crash or
   timeout); and the same checks pass on
   the change merged with its target as it is now (`merge_check` names both commits and says what voids the label).
-- **NOT PROVEN**: everything the run did not check, comma-joined. Never
-  empty by omission: a check that was skipped or deferred is always listed
-  here, not silently dropped. A flaky test found during verify appears as a
-  separate `; flaky ...` clause on the same line.
 - **Cost**: the provider-reported dollar figure and token count. When the
   provider does not report cost, this line reads `not measured` instead of
-  `$0.00`; a missing cost is never rendered as free. The one exception is the
-  CLI invoker (LOKI_E10_INVOKER=cli, which the first-run gate's stub uses): it
-  has no dollar figure to report, so the run records 0 with the source marker
-  `cli-invoker-unmetered` in the cost event, the receipt (`cost.source`) and
-  the efficiency record, shows `$0.00 (...; CLI invoker records no cost)`, and
-  adds `cost unmetered (CLI invoker; recorded as 0)` to NOT PROVEN. The cost
-  fields are never null on such a run.
-- **Time**: total wall time, then each stage's own duration in parentheses.
-
-This formatter (`loki-ts/src/engine10/output.ts`, `formatSummary`) is
-called by the supervisor at the end of every run, so a real `loki "<task>"`
-or `loki <issue-ref>` run prints this block on completion. The block above
-is that function's real output, not a mockup.
+  `$0.00`. With `LOKI_E10_INVOKER=cli`, an unpriced session is not counted as
+  `$0.00` either, and NOT PROVEN says `cost not measured for one or more CLI sessions`.
 
 ## Triggers without a cloud
 
@@ -608,9 +619,9 @@ jobs:
       pull-requests: write
       issues: write
       statuses: write
-    uses: asklokesh/loki-mode/.github/workflows/loki-issue-to-pr.yml@v13.119.0
+    uses: asklokesh/loki-mode/.github/workflows/loki-issue-to-pr.yml@v13.139.0
     with:
-      version: '13.119.0'
+      version: '13.139.0'
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
@@ -621,7 +632,7 @@ jobs:
   - if the secret or the setting is missing, the same comment says which one and where to set it. The job must grant the four permissions above: a called workflow cannot raise them.
   - the commit status `loki/receipt` on the pushed commit, set only when that commit's tree is the tree the receipt measured: success for VERIFIED, failure otherwise. A branch rule can require it (`loki github protect`). When the trees differ or the status is refused, the comment says so and the pull request still opens.
 
-  Put the label on again (remove it, add it back) to run again: the new run opens a new pull request on a new branch, and its body and the comment link the earlier open Loki pull request for you to close. Loki never closes, edits or deletes a pull request or branch. The comment is edited in place. The agent job holds a read-only token; a separate job that runs no agent applies its patch and opens the pull request. A change that touches `.github/workflows/` cannot be pushed with the workflow token; the comment says so. GitHub documents that events made with the workflow token do not start other workflows, so a pull request this workflow opens does not start your `pull_request` CI by itself. Keep the tag (`@v<release>`) and `with: version:` (the loki-mode npm version, an exact release) the same; `with: label:` changes the label. The workflow is checked offline (its own scripts against a local mirror with a stub model and a stub `gh`); it has not yet been run on GitHub. [docs/examples/loki-issue-to-pr.yml.example](../examples/loki-issue-to-pr.yml.example) adds the `/loki` comment trigger, a manual trigger and the `/loki fix`, `/loki explain` and `/loki reseal` pull request commands.
+  Put the label on again (remove it, add it back) to run again: the new run opens a new pull request on a new branch, and its body and the comment link the earlier open Loki pull request for you to close. Loki never closes, edits or deletes a pull request or branch. The comment is edited in place. The agent job holds a read-only token; a separate job that runs no agent applies its patch and opens the pull request. A change that touches `.github/workflows/` cannot be pushed with the workflow token; the comment says so. GitHub documents that events made with the workflow token do not start other workflows, so a pull request this workflow opens does not start your `pull_request` CI by itself. Keep the tag (`@v<release>`) and `with: version:` (the loki-mode npm version, an exact release) the same; `with: label:` changes the label. The workflow is checked offline with a stub model and a stub `gh`; it has not yet been run on GitHub. [docs/examples/loki-issue-to-pr.yml.example](../examples/loki-issue-to-pr.yml.example) adds the `/loki` comment trigger, a manual trigger and the `/loki fix`, `/loki explain` and `/loki reseal` pull request commands.
 - Nightly: add a workflow in `.github/workflows/`. Its `schedule:` trigger runs `loki start owner/repo --label loki`, one run and one pull request per labelled open issue:
 
 ```yaml
@@ -631,6 +642,8 @@ on:
 # ...
       - run: loki start "${GITHUB_REPOSITORY}" --label loki
 ```
+
+Name several issues of one repository (`loki start owner/repo#12 owner/repo#15`) to compare them first: a ticket that says it depends on another runs after it, on its branch, and not at all if that one does not land; a stated duplicate is not run twice. A guessed order, duplicate or conflict is only shown. `--dry-run` prints the comparison without a model call.
 
 `loki start owner/repo --label <label>` is the command for many issues at once: each issue in its own worktree, one shared dollar cap, one pull request per issue, three at a time (`LOKI_START_PARALLEL` changes that). Its digest ends with one line: how many issues ended with checks passed and a pull request to review, the dollars in all, and dollars per such pull request. With no terminal it does not ask before it starts: the label is the consent. `loki backlog`, described next, is the older form with a deterministic triage step; `loki start --label` runs every matching issue. `loki backlog` also takes `--all`, `--issues 1,2,3` and `--dry-run`, and `jira:PROJ` or `linear:TEAM` in place of `owner/repo` to work a Jira project or Linear team the same way (see [Jira and Linear intake](../trackers.md)). Either job runs the agent and a write token together, so label only issues you trust.
 
@@ -674,8 +687,39 @@ any provider other than claude, `worker killed by the supervisor backstop
 a reverted test edit, a model override a non-claude provider could not
 honor, a task source the intake step did not record, an uncomputable
 diff, an individual check that did not run, or a failed receipt signature.
-The Cost line above separately reads `not measured` (never `$0.00`)
-whenever the provider reported no dollar figure.
+
+
+## After a run: undo, checks, delivery
+
+- **Undo.** `loki undo --list`, then `loki undo <run-id> --plan`: read-only.
+  Applying it is a separate step; the plan prints the command.
+- **A check was wrong.** `loki undo --distrust --check <text>` lists merged
+  changes whose label rested on it, from signed records. It changes nothing. In
+  the Hub: a run, **What it reached and who acted**.
+- **What got past the checks.** `loki review eval misses` (after
+  `loki review eval build`) shows each bug fix with the change that let the bug
+  in and what its checks did. It counts and gives no rate.
+- **Test the check.** On a repository's page, **Loki verify on pull requests**,
+  the Hub owner can start **Planted wrong versions** of merged changes.
+- **Deploy.** `loki deploy` ([DEPLOYMENT.md](../DEPLOYMENT.md)). `accept` and
+  `rollback` need `--expected-deploy <id>`, the one you reviewed. `serving` says
+  what serves now and moves nothing; on a production target with numbers or
+  availability it also keeps one reading of each. A `package` target only prepares a change
+  for your own change system.
+- **Automatic take-back** of a failed deploy is off until a named approver runs
+  `loki deploy recovery --target T --environment E --on --by NAME` (a `local`
+  target, or `command` with a `serving` command). With a database it also
+  reverses that release's migrations.
+
+## Team Hub: access and spending
+
+- **Metrics** shows limits and team budgets against this month's spend. An
+  organisation admin's system can send your own goal figures with
+  `PUT /v1/montrics/business`; Loki does not check them.
+- The Hub owner can **Disconnect** a repository on the organisations page.
+- `loki control tenancy org delete <org>` is a dry run until `--confirm <org>`.
+- `loki control tenancy org region <org> <region>`, with `LOKI_HUB_REGION` on
+  each Hub, keeps new work in that region. It moves or deletes nothing stored.
 
 ## Receipts
 
@@ -694,8 +738,9 @@ receipt with no signing key configured (or a key that failed to load) reads
 | Provider | Cost measured | Spend cap enforced | Guardrail scan | Kill blocking enforced |
 |----------|---------------|--------------------|----------------|------------------------|
 | claude   | yes (provider-reported) | yes | native | yes |
-| opencode | estimated from the tokens it reports | no; wall clock limit still applies | yes | no |
+| opencode | estimated from the tokens it reports | no; a wall clock limit applies only when you set one | yes | no |
 
+codex, gemini and loki (Loki's own loop) are early and run only in a container.
 Claude Code is the default and the only Tier-1 provider. It runs through the
 `claude` CLI, or, for API-key users, through the Anthropic Agent SDK
 (`@anthropic-ai/claude-agent-sdk`) with `ANTHROPIC_API_KEY`; both are
@@ -705,33 +750,26 @@ were removed.
 
 ### Guardrails on non-Claude providers
 
-With opencode, engine10 enforces the wall-clock limit
-and `BUDGET_LIMIT` (for example `BUDGET_LIMIT=5 loki start prd.md`) by killing
-the process group. After each iteration it scans the diff and reverts and
+With opencode, no cost cap stops a session while it runs, and a wall clock limit
+applies only when you set one. After each iteration it scans the diff and reverts and
 fails the iteration on mass deletion of tracked files, `.git/config` changes,
 new git hooks, and symlinks or paths outside the project (a `guard.violation`
 event). opencode has no sandbox flag; its container is the boundary. The scan is post-hoc rather than
 inline, so receipts still list `kill blocking not enforced` for opencode.
 
-For opencode, a run's cost comes from the tokens opencode reports for each step:
-opencode's own dollars when it gives them, else the tokens at Loki's price table
-(marked estimated), else `not measured` for a model with no known price. The NOT PROVEN line
-adds the literal entry `kill blocking not enforced`
-(`loki-ts/src/engine10/stages/seal.ts`). opencode is a supported
-engine10 provider (`loki-ts/src/runner/provider_opencode.ts`): install it with
-`npm install -g opencode-ai` and select it with `--provider opencode`. opencode
-has no sandbox of its own, so each of its sessions runs in a container and
-Docker must be running: the session sees the repository, not your home folder or
-your deploy, registry or GitHub logins, and can reach only its model's endpoint
-and the public package registries. Without Docker the run is refused with one
-line. Name the model with `--model provider/model` and export that provider's
-key; an endpoint of your own is `provider.<id>.options.baseURL` in
-`~/.config/opencode/opencode.json`. It runs
-`opencode run --auto` non-interactively, takes a `provider/model` id from
-`LOKI_OPENCODE_MODEL` (for example `openrouter/deepseek/deepseek-v3.2`; unset
-uses the default model of your opencode config), passes extra flags from `LOKI_OPENCODE_FLAGS`,
-and honors `LOKI_OPENCODE_CLI` for the binary path. `LOKI_HOST_GUARD=1` is
-incompatible with opencode.
+For opencode, a run's cost is opencode's own dollars when it gives them, else
+its tokens at Loki's price table (marked estimated), else `not measured`.
+Install it with `npm install -g opencode-ai` and select it with
+`--provider opencode`. opencode has no sandbox of its own, so each session runs
+in a container and Docker must be running: the session sees the repository, not
+your home folder or your deploy, registry or GitHub logins, and can reach only
+its model's endpoint and the public package registries. Without Docker the run
+is refused with one line. Name the model with `--model provider/model` and export
+that provider's key; an endpoint of your own is `provider.<id>.options.baseURL`
+in `~/.config/opencode/opencode.json`. `LOKI_OPENCODE_MODEL` also takes a
+`provider/model` id (unset uses your opencode config's default),
+`LOKI_OPENCODE_FLAGS` passes extra flags and `LOKI_OPENCODE_CLI` sets the binary
+path. `LOKI_HOST_GUARD=1` is incompatible with opencode.
 
 #### opencode with OpenRouter
 
@@ -786,7 +824,7 @@ ready-to-paste values. Both accept `--json`.
 A run prints its model policy when it starts, and the receipt carries it: the
 models the build may use, weakest first, the model that decides what happens after
 a failed check, and the checker's own models. Without a policy of yours the build
-starts on Sonnet and may move to Opus. Solving with such a move is not measured yet.
+starts on Sonnet and may move to Opus.
 
 Set your own in `loki.yaml`, per adapter:
 
@@ -837,7 +875,8 @@ change, and the reading that says which line is shown run on one fixed model
 (`checker_models` in `providers/model_catalog.json`), whatever model builds. You can
 name another with `--test-model`, `--review-model` or `loki.yaml`; the receipt then
 says so. On a gateway, a cloud or another adapter the site's own model is used, and
-the receipt says "checker model not calibrated". The reading of the lines is made up
+the receipt says "checker model not calibrated". With no reviewer named, the
+run's own provider reviews a high-risk change (medium with `LOKI_REVIEW_DEFAULT=1`). The reading of the lines is made up
 to three times with the lines in another order each time, and the majority decides.
 
 ### Advisor
@@ -850,27 +889,9 @@ set, when `ANTHROPIC_BASE_URL` points at a non-Anthropic host, when
 (remembered for the rest of the run). A run never fails for it, and it never changes
 the model that builds.
 
-### Pricing
-
-Haiku 5.5 is priced on its exact model id: $0.10 in and $0.50 out per MTok
-for prompts up to 100K tokens, and $0.50 in and $2.50 out over 100K, with
-the cache rates in `loki-ts/data/model-pricing.json`. The `haiku` family
-alias row in that file is still the Haiku 4.5 price of $1 and $5, because
-the exact-id key is matched first (`loki-ts/src/runner/budget.ts`).
-
 ### What you see
 
-In 11.2.0 the receipt carries a `route` block (initial decision, each
-escalation with its trigger, advisor availability and the share of requests
-above 100K), and `loki doctor` prints an advisor line. The executor and any
-fallback reason are also printed on the start line.
-
-## After the flip
-
-D48 made v10 the default for `loki start`, `loki "<task>"`,
-`loki owner/repo#N` and `loki quick "<task>"`. 11.0.0 removed `loki legacy`
-(it exits 2 with a removal message). From 11.4.0 PRD-file starts, flag-first
-calls, one-word briefs and the opencode provider run on Loki 10 (see Routing).
-The previous bash loop was removed; there is one engine. The marked
-line near the top of this file and of README.md's Loki 10 section records the
-current state.
+The receipt carries a `route` block (initial decision, each escalation with its
+trigger, advisor availability and the share of requests above 100K), and
+`loki doctor` prints an advisor line. The executor and any fallback reason are
+also printed on the start line.

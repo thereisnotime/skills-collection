@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Driver for tests/min/control-ui.sh: the runner registry (Loki Hub). Prints "PASS <leg>" or "FAIL <leg>: <why>".
 // New file: control-queue.ts owns the work queue and control-tenancy.ts auth; no fixture owns runner identity, its report route or GET /v1/runners.
 // Route legs use createApp in-process (routes/index.ts registers registerRunners in routeModules; RN15 checks that and the scopes); the
@@ -21,6 +22,8 @@ import { hostname } from "node:os";
 
 const ROOT = process.argv[2]!, T = process.argv[3]!;
 const CP = join(ROOT, "packages/control-plane/src");
+// the Hub's own version counts as a candidate newest; 0.0.0 keeps the legs below about what runners report
+const hubFile = join(T, "HUB_VERSION"); writeFileSync(hubFile, "0.0.0\n"); process.env.LOKI_VERSION_FILE = hubFile;
 const { createApp } = await import(join(CP, "server/app.ts"));
 const { routeModules } = await import(join(CP, "server/routes/index.ts"));
 const R = await import(join(CP, "server/routes/runners.ts"));
@@ -176,6 +179,10 @@ await leg("RN8 version_behind: a runner older than the newest reported version i
   for (const [id, v] of [["rn_CCCCCCCCCCCCCCCCCCCCCC", "11.211.2"], ["rn_DDDDDDDDDDDDDDDDDDDDDD", "11.99.0"], ["rn_EEEEEEEEEEEEEEEEEEEEEE", "11.211.2"]] as const) eq((await call(a, "POST", "/v1/runners/report", { body: { runner: ident({ id, version: v }) } })).status, 200, id);
   const rows = await list(a);
   eq(rows.map((r) => [r.id, r.version_behind]).sort(), [["rn_CCCCCCCCCCCCCCCCCCCCCC", false], ["rn_DDDDDDDDDDDDDDDDDDDDDD", true], ["rn_EEEEEEEEEEEEEEEEEEEEEE", false]], "behind");
+  // planted defect: runners are compared with each other only
+  writeFileSync(hubFile, "11.300.0\n");
+  eq((await list(a)).map((r) => r.version_behind), [true, true, true], "behind the Hub");
+  writeFileSync(hubFile, "0.0.0\n");
   a.close();
 });
 
@@ -451,6 +458,15 @@ await leg("RN-W a runner that says it waits for a sign-in: the row and one audit
   await rep({});
   eq([await waits(), n()], [null, 2], "signed in again");
   await rep({ waits: "sign_in" });
+  const quiet = new Date(Date.now() - R.LIVE_MS - 1000).toISOString();
+  sq(a).query("update runners set last_heard_at = ?").run(quiet);
+  await rep({}, {});
+  const stale = (await list(a))[0]!;
+  eq([stale.last_heard_at, stale.state, stale.capacity, stale.holding, stale.waits],
+    [quiet, "quiet", null, null, null], "a child report cannot refresh stale queue capacity");
+  await rep({});
+  const fresh = (await list(a))[0]!;
+  eq([fresh.state, fresh.capacity, fresh.holding], ["live", 1, 0], "the worker's complete sample restores capacity");
   sq(a).query("update runners set last_heard_at = ?").run(new Date(Date.now() - R.GONE_MS - 1000).toISOString());
   eq(await waits(), null, "gone");
   a.close();
@@ -485,4 +501,5 @@ await leg("RN27 gone pods are forgotten by themselves: not a machine, a quiet po
 });
 
 process.stdout.write(out.join("\n") + "\n");
+if (process.env.LOKI_TEST_PG) console.log("PG_FIXTURE_COMPLETE");
 process.exit(0);

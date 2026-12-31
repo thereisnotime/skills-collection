@@ -17,13 +17,6 @@
 
 set -euo pipefail
 
-# shellcheck disable=SC2034
-HOOKS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-# Kept as a no-op because autonomy/loki cmd_heal still calls it. The hooks that
-# read .loki/migration-hooks.yaml (pre/post file edit, post step, pre phase gate,
-# on agent stop) had no caller and were removed; no remaining hook reads a config.
-
 # Auto-detect test command for the codebase
 detect_test_command() {
     local codebase_path="${1:-.}"
@@ -73,6 +66,15 @@ detect_test_command() {
 is_no_test_cmd() {
     [[ "${1:-}" == "__LOKI_NO_TEST_CMD__" ]]
 }
+
+# Run the test command in a subshell, so a cd or exit in it never reaches the gate.
+# A detected command cds by itself; a set LOKI_TEST_COMMAND runs in the codebase.
+_heal_run_tests() (
+    if [[ -n "${LOKI_TEST_COMMAND:-}" ]]; then
+        cd -- "$1" || exit 1
+    fi
+    eval "$2"
+)
 
 #===============================================================================
 # RANK 4: Golden-master boundary-equivalence for heal/migrate
@@ -206,26 +208,29 @@ hook_capture_behavioral_baseline() {
     while IFS=$'\t' read -r bid cmd; do
         [[ -z "$bid" || -z "$cmd" ]] && continue
         any=1
-        local out rc art errf
+        local out rc art errf outf
         errf=$(mktemp)
+        outf=$(mktemp)
         # stdout is the compared channel; stderr is diverted to $errf (recorded
         # separately, never compared).
-        out=$(cd "$codebase_path" && eval "$cmd" 2>"$errf")
-        rc=$?
-        local err
-        err=$(cat "$errf" 2>/dev/null); rm -f "$errf"
+        # stdin is /dev/null: a command that reads it would eat the boundary list.
+        out=$(cd "$codebase_path" && eval "$cmd" 2>"$errf" </dev/null) && rc=0 || rc=$?
         art="$baseline_dir/$(_heal_boundary_artifact_name "$bid")"
         # Write a self-describing artifact: id + reproduction command + observed
         # stdout (compared) + stderr (recorded, not compared) + observed exit.
         # validate re-runs `command` and compares stdout+exit only.
-        if BID="$bid" CMD="$cmd" OUT="$out" ERR="$err" RC="$rc" ART="$art" python3 -c "
+        # Output goes to python by file: a large one does not fit the environment.
+        if printf '%s' "$out" > "$outf" && BID="$bid" CMD="$cmd" OUTF="$outf" ERRF="$errf" RC="$rc" ART="$art" python3 -c "
 import json, os
+def read(k):
+    with open(os.environ[k], encoding='utf-8', errors='surrogateescape', newline='') as f:
+        return f.read()
 art = {
     'boundary': os.environ['BID'],
     'boundary_type': os.environ['BID'].split(':', 1)[0],
     'command': os.environ['CMD'],
-    'stdout': os.environ['OUT'],
-    'stderr': os.environ.get('ERR', ''),
+    'stdout': read('OUTF'),
+    'stderr': read('ERRF').rstrip('\\n'),
     'exit_code': int(os.environ['RC']),
     'captured_by': 'hook_capture_behavioral_baseline',
     'note': 'stdout+exit_code are the compared channels; stderr is informational only.',
@@ -235,6 +240,7 @@ with open(os.environ['ART'], 'w') as f:
 " 2>/dev/null; then
             captured=$((captured + 1))
         fi
+        rm -f "$errf" "$outf"
     done < <(_heal_enumerate_boundaries "$heal_dir")
 
     if [[ "$any" -eq 0 ]]; then
@@ -284,28 +290,39 @@ hook_compare_behavioral_baseline() {
         # -newline strip does not corrupt a value (bid/cmd are single-line by
         # construction, but this keeps the read exact and robust).
         local bid cmd base_rc
-        bid=$(ART="$art" python3 -c "import json,os;print(json.load(open(os.environ['ART']))['boundary'])" 2>/dev/null) || continue
-        cmd=$(ART="$art" python3 -c "import json,os;print(json.load(open(os.environ['ART']))['command'])" 2>/dev/null) || continue
-        base_rc=$(ART="$art" python3 -c "import json,os;print(json.load(open(os.environ['ART']))['exit_code'])" 2>/dev/null)
+        # An artifact that cannot be read proves nothing: it counts as changed.
+        if ! bid=$(ART="$art" python3 -c "import json,os;print(json.load(open(os.environ['ART']))['boundary'])" 2>/dev/null) ||
+            ! cmd=$(ART="$art" python3 -c "import json,os;print(json.load(open(os.environ['ART']))['command'])" 2>/dev/null); then
+            changed=$((changed + 1))
+            report+="  [CHANGED] ${art}: unreadable golden-master artifact"$'\n'
+            continue
+        fi
+        base_rc=$(ART="$art" python3 -c "import json,os;print(json.load(open(os.environ['ART']))['exit_code'])" 2>/dev/null) || base_rc=""
 
         # Re-run the boundary NOW. stderr diverted (not compared), matching the
         # capture channel; only stdout + exit are compared.
-        local cur_out cur_rc
-        cur_out=$(cd "$codebase_path" && eval "$cmd" 2>/dev/null)
-        cur_rc=$?
+        local cur_out cur_rc curf same
+        cur_out=$(cd "$codebase_path" && eval "$cmd" 2>/dev/null </dev/null) && cur_rc=0 || cur_rc=$?
 
         # Byte-exact stdout comparison via python (handles trailing newlines /
         # binary-ish content that shell string compare would mangle).
-        if ART="$art" CUR="$cur_out" python3 -c "
+        same="false"
+        curf=$(mktemp)
+        if printf '%s' "$cur_out" > "$curf" && ART="$art" CURF="$curf" python3 -c "
 import json, os, sys
 base = json.load(open(os.environ['ART']))['stdout']
-sys.exit(0 if base == os.environ['CUR'] else 1)
-" 2>/dev/null && [[ "$cur_rc" == "$base_rc" ]]; then
+with open(os.environ['CURF'], encoding='utf-8', errors='surrogateescape', newline='') as f:
+    sys.exit(0 if base == f.read() else 1)
+" 2>/dev/null; then
+            same="true"
+        fi
+        rm -f "$curf"
+        if [[ "$same" == "true" && "$cur_rc" == "$base_rc" ]]; then
             continue
         fi
         # Recover baseline stdout for the report (may be multi-line).
         local base_out
-        base_out=$(ART="$art" python3 -c "import json,os,sys;sys.stdout.write(json.load(open(os.environ['ART']))['stdout'])" 2>/dev/null)
+        base_out=$(ART="$art" python3 -c "import json,os,sys;sys.stdout.write(json.load(open(os.environ['ART']))['stdout'])" 2>/dev/null) || base_out=""
 
         # Boundary changed. Is it documented-intentional for THIS boundary id?
         local is_doc="false"
@@ -412,7 +429,7 @@ except: print(0)
                 echo "GATE_BLOCKED: no test command available; set LOKI_TEST_COMMAND"
                 return 1
             fi
-            if ! eval "$test_cmd" >/dev/null 2>&1; then
+            if ! _heal_run_tests "$codebase_path" "$test_cmd" >/dev/null 2>&1; then
                 echo "GATE_BLOCKED: Characterization tests do not pass"
                 return 1
             fi
@@ -424,7 +441,7 @@ except: print(0)
                 echo "GATE_BLOCKED: no test command available; set LOKI_TEST_COMMAND"
                 return 1
             fi
-            if ! eval "$test_cmd" >/dev/null 2>&1; then
+            if ! _heal_run_tests "$codebase_path" "$test_cmd" >/dev/null 2>&1; then
                 echo "GATE_BLOCKED: Tests do not pass after stabilization"
                 return 1
             fi
@@ -436,7 +453,7 @@ except: print(0)
                 echo "GATE_BLOCKED: no test command available; set LOKI_TEST_COMMAND"
                 return 1
             fi
-            if ! eval "$test_cmd" >/dev/null 2>&1; then
+            if ! _heal_run_tests "$codebase_path" "$test_cmd" >/dev/null 2>&1; then
                 echo "GATE_BLOCKED: Tests do not pass after isolation"
                 return 1
             fi
@@ -448,7 +465,7 @@ except: print(0)
                 echo "GATE_BLOCKED: no test command available; set LOKI_TEST_COMMAND"
                 return 1
             fi
-            if ! eval "$test_cmd" >/dev/null 2>&1; then
+            if ! _heal_run_tests "$codebase_path" "$test_cmd" >/dev/null 2>&1; then
                 echo "GATE_BLOCKED: Tests do not pass after modernization"
                 return 1
             fi
@@ -457,9 +474,9 @@ except: print(0)
             # boundary. Compare each boundary to its golden-master baseline; block
             # any undocumented boundary change. Honest degrade (no baseline / no
             # boundaries) falls through as a no-op -- never a false-green.
-            local boundary_report boundary_rc
-            boundary_report=$(hook_compare_behavioral_baseline "$codebase_path")
-            boundary_rc=$?
+            # The status is taken on the same line: under set -e a failed assignment of its own would end the gate before it prints the report.
+            local boundary_report boundary_rc=0
+            boundary_report=$(hook_compare_behavioral_baseline "$codebase_path") || boundary_rc=$?
             if [[ "$boundary_rc" -ne 0 ]]; then
                 echo "GATE_BLOCKED: boundary equivalence violated after modernization (unit tests green but an observable boundary changed)."
                 echo "$boundary_report"

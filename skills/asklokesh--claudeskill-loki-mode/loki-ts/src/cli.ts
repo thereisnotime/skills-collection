@@ -22,9 +22,9 @@ async function dispatch(argv: readonly string[]): Promise<number> {
         process.stdout.write(`# Loki skill guide, version ${getVersion()}\n\n${readFileSync(join(root, "loki-ts", "data", "skill-guide.md"), "utf8")}`);
         return 0;
       }
-      const { renderHelp } = await import("./cli/registry.ts");
+      const { renderHelp, renderCommandHelp } = await import("./cli/registry.ts");
       const { getVersion } = await import("./version.ts");
-      const text = renderHelp(getVersion(), cmd === "help" ? (rest[0] ?? "") : "");
+      const text = renderHelp(getVersion(), cmd === "help" ? (rest[0] ?? "") : "") ?? (cmd === "help" ? renderCommandHelp(rest) : null);
       if (text === null) { process.stderr.write(`loki help: no topic '${rest[0]}'. Try: loki help, loki help all, loki help renamed\n`); return 2; }
       process.stdout.write(text);
       return 0;
@@ -97,27 +97,15 @@ async function dispatch(argv: readonly string[]): Promise<number> {
     case "doctor": {
       const { runDoctor } = await import("./commands/doctor.ts");
       const first = await import("./util/first_label.ts");
-      first.startFirstRunClock();
+      if (!rest.includes("--help") && !rest.includes("-h")) first.startFirstRunClock();
       const rc = await runDoctor(rest);
-      if (rest.some((a) => ["--json", "--parts", "--model"].includes(a)) || !first.firstRunOpen()) return rc;
+      if (rest.some((a) => ["--json", "--parts", "--model", "--help", "-h"].includes(a)) || !first.firstRunOpen()) return rc;
       const failed = "Fix the first line of that list, then check again: loki doctor";
       let next = rc === 0 ? "Open the Hub: loki dashboard" : failed;
       try { // local reads only: no model call, no network, no port
-        const d = await import("./commands/doctor.ts");
-        const { slugOnHost } = await import("./util/code_host.ts");
-        const { spawnSync } = await import("node:child_process");
-        const provider = d.readEffectiveProvider() ?? "claude";
-        const auth = d.providerAuthPath(provider, process.env);
-        let model: "ok" | "no" | "unknown" = "unknown";
-        if (d.claudeSdkReady(process.env)) model = "ok";
-        else if (provider === "claude" && Bun.which("claude")) {
-          const li = !auth.startsWith("cli_login") && auth !== "none" ? "yes" : d.claudeLoginProbeDetailed("claude").loggedIn; // a key or token is not probed, as in preflight
-          model = li === "no" ? "no" : li === "" ? "unknown" : "ok";
-        }
-        const remote = spawnSync("git", ["config", "--get", "remote.origin.url"], { encoding: "utf8" });
-        const host = slugOnHost(remote.stdout ?? "") === null ? "none" : Bun.which("gh") === null ? "no" : "ok";
-        const n = first.roadNext({ git: Bun.which("git") !== null, model, host, inRepo: remote.status === 0, hub: null });
-        next = rc !== 0 && n.run === "loki dashboard" ? failed : `${n.say} ${n.run}`;
+        const facts = await (await import("./front/now.ts")).roadFacts(), n = first.roadNext(facts);
+        if (rc === 0 && facts.inRepo && facts.host !== "no") next = 'Say what you want: loki "<what you want done>"'; // a start offers the sign-ins itself, not a gh install
+        else next = rc !== 0 && n.run === "loki dashboard" ? failed : `${n.say} ${n.run}`;
       } catch { /* the fallback sentence stands */ }
       const line = first.firstRunStep("doctor", next);
       if (line) process.stdout.write(`${line}\n`);
@@ -258,6 +246,8 @@ async function dispatch(argv: readonly string[]): Promise<number> {
           "                  or human with a one-line reason. Driven by loki backlog.",
           "  tracker-list    List the open items of a Jira project or Linear team",
           "                  (jira:PROJ, linear:TEAM) as JSON. Driven by loki backlog.",
+          "  front           Read what a person typed at a terminal and hand bin/loki the",
+          "                  command line for it (descriptor 3). Starts nothing itself.",
           "  suggest-command The closest command to a mistyped one, or nothing. Driven by",
           "                  the unknown-command line of the bash dispatcher.",
           "  run-home        Print the .loki folder of the newest run when it works",
@@ -290,6 +280,7 @@ async function dispatch(argv: readonly string[]): Promise<number> {
         process.stdout.write(`${help}\n`);
         return 0;
       }
+      if (subcmd === "front") return (await import("./front/index.ts")).front(rest.slice(1)); // what a person typed at a terminal, before bin/loki routes it
       if (subcmd === "suggest-command") { // the did-you-mean line of the bash dispatcher, so one registry answers for both
         const { suggestCommand } = await import("./cli/registry.ts");
         const hint = suggestCommand(rest[1] ?? "");
@@ -343,6 +334,10 @@ async function dispatch(argv: readonly string[]): Promise<number> {
         if ("error" in pp) { process.stderr.write(`start: ${pp.error}\n`); return 2; }
         process.stdout.write([...r.lines, ...pp.lines].map((l) => `${l}\n`).join(""));
         return 0;
+      }
+      if (subcmd === "related-preview") {
+        // `loki start <several issues> --dry-run` (autonomy/route.sh): what the tickets say about each other, nothing run.
+        return (await import("./brief/related.ts")).relatedPreview(rest.slice(1));
       }
       if (subcmd === "spec-text") {
         const { runInternalSpecText } = await import("./commands/start.ts");
@@ -487,6 +482,11 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       if (rest[0] === "job") return p.runPracticeJob(rest[1] ?? "", deps, out);
       return p.runPractice(rest, process.cwd(), host, deps, out, (s) => { process.stderr.write(s); });
     }
+    case "compare-fixes": {
+      // Candidate code runs only through the same container sandbox as verify-pr.
+      const { runCompareFixes } = await import("./features/compare_fixes.ts");
+      return runCompareFixes(rest);
+    }
     case "verify-pr": {
       // VPR-2: PR code runs only through the VPR-1 container sandbox.
       const { runVerifyPr } = await import("./commands/verify_pr.ts");
@@ -547,7 +547,7 @@ async function dispatch(argv: readonly string[]): Promise<number> {
   }
 }
 
-// These two operations must not follow a run, make a kept copy or activate any live route.
+// Local review operations must not follow a run, make a kept copy or activate any live route.
 // The installed launcher applies the same guard before its first startup writes.
 const [direct, ...options] = Bun.argv.slice(2);
 if (direct === "tour" && options.some(a => a === "--delivery" || a.startsWith("--delivery="))) {
@@ -556,24 +556,25 @@ if (direct === "tour" && options.some(a => a === "--delivery" || a.startsWith("-
     process.stderr.write(usage + "\n"); process.exit(64);
   }
   if (options[1] === "--help" || options[1] === "-h") {
-    process.stdout.write(usage + "\nRun the local store example in disposable repositories with a scripted provider and a simulated code host. Needs Git, Node, Python 3 and loopback access. No model account or external service.\n"); process.exit(0);
+    process.stdout.write(usage + "\nRun the local store example in disposable repositories with a scripted provider and a simulated code host. Needs Git, Node and loopback access; Python 3 is not needed. No model account or external service.\n"); process.exit(0);
   }
-  try { process.exit(await (await import("./ship/tour.ts")).runDeliveryTour(options[1] === "--json")); }
+  // The tour's worker imports this chunk and calls runStore. The build drops an export nothing names, so name both here.
+  try { const { runDeliveryTour, runStore } = await import("./ship/tour.ts"); if (!runStore) throw new Error("no tour worker"); process.exit(await runDeliveryTour(options[1] === "--json")); }
   catch {
-    const error = "Unable to start the local delivery tour. Check temporary folder access, Git, Node and Python 3.";
+    const error = "Unable to start the local delivery tour. Check temporary folder access, Git and Node.";
     if (options[1] === "--json") console.log(JSON.stringify({ ok: false, events: [], error }));
     else process.stderr.write("loki: " + error + "\n");
     process.exit(1);
   }
 }
-if (direct === "deploy" && (options[0] === "image" || options[0] === "expectations" || options[0] === "payments" || options.some((a, i) => (a === "--plan" || a.startsWith("--plan=")) &&
+if (direct === "deploy" && (options[0] === "image" || options[0] === "controller" || options[0] === "reconcile-data" || options[0] === "expectations" || options[0] === "payments" || options.some((a, i) => (a === "--plan" || a.startsWith("--plan=")) &&
     !(options[0] === "secrets" && options[1] === "run" && options.slice(0, i).includes("--"))))) {
   process.env["GIT_OPTIONAL_LOCKS"] = "0";
   process.env["GIT_ALLOW_PROTOCOL"] = "";
   process.env["GIT_NO_LAZY_FETCH"] = "1";
   process.env["GIT_TERMINAL_PROMPT"] = "0";
   try { process.exit(await (await import("./ship/cli.ts")).runDeployCli(options)); }
-  catch { process.stderr.write("loki: could not read the local deployment plan.\n"); process.exit(1); }
+  catch { process.stderr.write(options[0] === "reconcile-data" ? "loki: local recovery review unconfirmed. Check deployment history.\n" : "loki: could not read the local deployment plan.\n"); process.exit(1); }
 }
 
 // Crash handlers go in before dispatch: a scrubbed local report, then log and exit 1. Nothing leaves the machine.
@@ -628,6 +629,7 @@ if (!["completion", "version", "internal"].includes(Bun.argv[2] ?? "")) { // bin
 const argv = Bun.argv.slice(2), started = performance.now();
 let code = 0;
 try {
+  if (argv[0] === "ask" || argv[0] === "control" || argv[0] === "dashboard") await (await import("./util/funnel.ts")).beginFirstUse(argv);
   await followRun(argv);
   code = await dispatch(argv);
 } catch (e) {

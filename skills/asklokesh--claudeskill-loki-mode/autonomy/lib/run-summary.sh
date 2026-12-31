@@ -4,8 +4,7 @@
 # Sourced by autonomy/edit.sh; defines functions only.
 #
 #   loki_run_summary RESULT_CODE [START_SHA]
-# Honors NO_COLOR and LOKI_SUMMARY_JSON=1 (machine summary). LOKI_QUIET=1 is applied by the
-# caller's log threshold (banner noise off); the summary itself always prints.
+# Honors NO_COLOR and LOKI_SUMMARY_JSON=1 (machine summary). The summary always prints.
 
 loki_run_summary() {
     # Print once per process even if two exit paths both call it.
@@ -38,19 +37,7 @@ loki_run_summary() {
         [ -z "$del" ] && del=0
     fi
 
-    # Cost: legacy cost comes from the context tracker (token estimate), so it is always marked estimated.
-    if [ -f "$loki_dir/context/tracking.json" ]; then
-        cost="$(LOKI_TRK="$loki_dir/context/tracking.json" python3 -E -c "
-import json, os
-try:
-    c = json.load(open(os.environ['LOKI_TRK'])).get('totals', {}).get('total_cost_usd')
-    print('' if c is None else '%.2f' % float(c))
-except Exception:
-    print('')
-" 2>/dev/null || true)"
-    fi
-
-    # LOKI_SUMMARY_COST: exact cost from the caller (loki edit reads it from the provider).
+    # LOKI_SUMMARY_COST: exact cost from the caller (loki edit reads it from the provider). Without it: not measured.
     local cost_exact=false
     if [ -n "${LOKI_SUMMARY_COST:-}" ]; then cost="$LOKI_SUMMARY_COST"; cost_exact=true; fi
 
@@ -60,7 +47,7 @@ except Exception:
         *) if [ -n "$files" ] && [ "$files" != "0" ]; then next="loki undo"; else next="loki doctor"; fi ;;
     esac
 
-    # REQTRACE: requirements with no passing check, from .loki/state/requirements-map.json (written by the Bun runner and engine10).
+    # REQTRACE: requirements with no passing check, from .loki/state/requirements-map.json (written by engine10).
     local unc=""
     if [ -s "$loki_dir/state/requirements-map.json" ]; then
         unc="$(LOKI_RM="$loki_dir/state/requirements-map.json" python3 -I -c "

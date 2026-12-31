@@ -32,7 +32,7 @@ const depthOf = (p: string): number => p.split("/").length;
 function listShallow(repoDir: string): string[] {
   try {
     const out = safeGit(repoDir, ["ls-files", "-z"], { maxBuffer: 256 * 1024 * 1024 }); // FC-25: the supervisor (cost preview) holds the token
-    return out.split("\0").filter((p) => p !== "").slice(0, GATHER_CAPS.maxListFiles).filter((p) => depthOf(p) <= GATHER_CAPS.maxDepth);
+    return out.split("\0").filter((p) => p !== "").filter((p) => depthOf(p) <= GATHER_CAPS.maxDepth).slice(0, GATHER_CAPS.maxListFiles); // deep files never crowd out a later package
   } catch {
     return [];
   }
@@ -91,8 +91,8 @@ export function shallowDirs(repoDir: string): string[] {
 
 /** Cache key: the content of the fingerprint files plus the shallow directory set. A fingerprint
  *  that is not a regular file inside the repo is never opened (no FIFO or device can block a read). */
-/** Bumped when the model shape grows (rev 2: dependsOn and install; rev 3: dependsOn for every package, not only JS members), so a cached older model is rediscovered once. */
-export const MODEL_REV = "model-rev:3";
+/** Bumped when the model shape grows (rev 2: dependsOn and install; rev 3: dependsOn for every package, not only JS members; rev 4: Maven, Gradle, .NET and Swift packages), so a cached older model is rediscovered once. */
+export const MODEL_REV = "model-rev:4";
 export function computeKey(repoDir: string, fingerprintFiles: string[], dirs: string[], committedHash: string | null = null): string {
   const h = createHash("sha256");
   h.update(`${MODEL_REV}\n`);

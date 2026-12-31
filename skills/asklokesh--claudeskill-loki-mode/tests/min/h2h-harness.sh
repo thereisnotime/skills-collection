@@ -974,7 +974,7 @@ nhard="$(python3 -I -c "$spec_check" benchmarks/h2h/fixtures/hard hard)"
 check "hard: every task is a pinned multi-file spec with a permissive license, its license file, the issue and both commits" test "${nhard% *}" = True
 check "hard: at least 8 candidate tasks (${nhard#* })" test "${nhard#* }" -ge 8
 
-if [ "${H2H_SELFCHECK_FETCH:-0}" = 1 ]; then
+if [ "${H2H_SELFCHECK_FETCH:-0}" = 1 ] && ! _min_offline; then
     for suite in replay hard hc2 hc3; do
         J="$T/$suite.json"
         case "$suite" in replay) n="${nrep#* }" ;; hc2) n="${nhc2#* }" ;; hc3) n="${nhc3#* }" ;; *) n="${nhard#* }" ;; esac
@@ -989,7 +989,7 @@ if [ "${H2H_SELFCHECK_FETCH:-0}" = 1 ]; then
         [ -z "$failed_oracle" ] || echo "  $suite oracle failed on: $failed_oracle"
     done
 else
-    echo "  SKIP: replay and hard oracle/noop self-checks fetch upstream snapshots (set H2H_SELFCHECK_FETCH=1)"
+    echo "  SKIP: upstream-oracle-noop: replay and hard oracle/noop self-checks fetch upstream snapshots (set H2H_SELFCHECK_FETCH=1)"
 fi
 
 # Selection rule: a hard task qualifies only if its fix touches 2+ files and raw-haiku-verify passed under half
@@ -1165,6 +1165,7 @@ SCOREBAD
 # (the 15% leg fails); validate_pool() drops the differential-run test (the planted-fault leg fails); cmd_run() leaves the work directory
 # behind (the clean-up leg fails).
 CU="$T/custody"; CK="$T/custody-key"; mkdir -p "$CU/benchmarks/sets" "$CU/half" "$CU/pool/p" "$CK"
+chmod 700 "$CK"  # the runs' HOME: custody refuses one its group can write, which a umask of 002 would make
 cp benchmarks/sets/custody.py "$CU/benchmarks/sets/custody.py"
 printf '{"sets": {}}\n' > "$CU/benchmarks/sets/MANIFEST.json"
 printf 'set\tdecision\tdate\ttag\tmanifest_sha256\n' > "$CU/benchmarks/sets/SPENT.tsv"
@@ -1277,6 +1278,7 @@ PASSPY
 check "custody candidate: explicit approval, exact inputs, one use and independent scoring" python3 -IB - "$ROOT" "$T" <<'CANDIDATE'
 import hashlib, io, json, os, pathlib, runpy, shutil, subprocess, sys, tarfile
 root, t = map(pathlib.Path, sys.argv[1:])
+os.umask(0o077)  # custody requires private owner folders whatever the caller's umask
 repo = t / "cu-candidate"
 sets = repo / "benchmarks/sets"
 sets.mkdir(parents=True)

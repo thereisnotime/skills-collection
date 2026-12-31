@@ -6,6 +6,7 @@ import { processStartTime } from "../util/run_pid.ts"; import { safeGit } from "
 import { RED, NC } from "../util/colors.ts";
 import { lokiDir } from "../util/paths.ts";
 import { otherLiveRuns } from "../util/repo_record.ts";
+import { UNSAFE_TERMINAL_CHARS_RE } from "../util/redact.ts";
 
 /** The one checkpoint line for the run shown (runner/ckpt/save.ts checkpointLine); null when the run has no checkpoints.jsonl. Read only, never throws. */
 export async function checkpointStatusLine(runDir: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
@@ -33,12 +34,14 @@ export interface ProgramPartRow { id: string; wave: number; title: string; state
 export interface ProgramRepoRow { name: string; path: string; branch: string | null; tip: string | null; parts_done: number; parts: number; label_on: string | null; pull_request: string | null; draft: boolean | null }
 export interface ProgramQuestion { part: string; run_id: string; question: string; answer_with: string }
 export interface ProgramStatus {
-  program_id: string; goal: string; record: string; wave: number; state: "running" | "waiting" | "stopped" | "finished" | "unknown";
+  program_id: string; goal_sha256: string; goal: string; record: string; wave: number; state: "running" | "waiting" | "stopped" | "finished" | "unknown";
   waiting_for: { reason: string; resets_at: string | null } | null;
   counts: Record<ProgramPartRow["state"], number>; parts: ProgramPartRow[];
   /** lines: every goal line in the record's order, whole, with the part and receipt that proved it or the reason it was dropped. */
   acceptance: { proven: number; total: number; open: number; dropped: { id: string; text: string; reason: string | null }[]; lines: Pick<import("../plan/record.ts").AcceptanceLine, "id" | "text" | "state" | "proven_by" | "reason">[]; /** Checks the parts added for themselves, counted apart from the goal's own lines. Absent when there are none. */ part_checks?: { proven: number; total: number } };
   /** The Hub whose queue the parts go to, when the goal runs them on runners. */ remote_hub?: string;
+  /** The agreement the goal was started under, and where it stands. Absent when the record holds none. */
+  agreement?: { terms: import("../plan/record.ts").Agreement; standing: import("../plan/agreement_standing.ts").Standing };
   questions: ProgramQuestion[]; answers: number; usd_so_far: number | null; cost_measured: number; cost_runs: number;
   elapsed_s: number | null; opened_by: { host: string; pid: number; this_host: boolean; alive: boolean | null }; next: string;
   /** The record's own words: what the program should be doing (stopped: only `loki start --program` with its goal goes on with it) and why it stopped or is held. `state`
@@ -52,6 +55,41 @@ export interface ProgramStatus {
   /** #966: the goal ledger: every line shown, open or dropped with a person's agreement, the orders behind it, both plans, asks, days and dollars. */
   ledger: import("../plan/ledger.ts").GoalLedger;
 }
+const measuredDollars = (value: number | null | undefined): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+export function completedOutcomeNext(program: string, outcome: import("../plan/record.ts").ProgramOutcome | null, expected: boolean): string {
+  if (!outcome) return expected ? "The program finished, but its outcome agreement is unconfirmed. Ask the goal owner to check the exact agreement and signed goal record."
+    : "Nothing to do: the program finished. Each part's receipt is listed above.";
+  const { observer, measurement: m, replacement } = outcome;
+  if (!observer) return `The program finished. ${outcome.owner} can check ${outcome.metric} against the agreed target. No signed observer is configured.`;
+  const target = `${observer.target}/${observer.environment}`;
+  const unknown = `The installation evidence for ${target} is unconfirmed. Ask ${outcome.owner} to check the current move and composite digest with loki deploy outcome before requesting a fresh report.`;
+  if (outcome.observation === "unavailable") return unknown;
+  const current = m ?? replacement;
+  if (!current) return outcome.observation === "pending"
+    ? `No observation is recorded for ${target}. Confirm the current move and composite digest with loki deploy outcome before asking the observer for a signed window.`
+    : unknown;
+  const command = `loki deploy outcome ${program} --move ${current.move} --target ${current.target} --environment ${current.environment} --sha256 ${current.composite_sha256}`;
+  const afterRepair = `Repair reported. Ask the independent observer for a fresh window starting after the repair report on this ${current.scope}. Submit it with ${command} --report FILE`;
+  // Only the first window can recover a predecessor. A later miss always belongs to this move.
+  if (!m) {
+    if (outcome.observation !== "pending") return unknown;
+    if (replacement?.state === "awaiting_reference")
+      return `Review the earlier rehearsal miss with ${outcome.owner}. After correction, record the repair with ${command} --repair-ref REF --miss ${replacement.source.miss} --by NAME --from-move ${replacement.source.move}`;
+    return replacement?.state === "awaiting_observation" ? afterRepair : unknown;
+  }
+  if (m.incident?.state === "awaiting_observation") return afterRepair;
+  if (m.incident?.state === "open" || outcome.observation === "missed")
+    return `The ${m.scope} target was missed. Review it with ${outcome.owner}. After correction, record the repair with ${command} --repair-ref REF --miss ${m.incident?.miss ?? m.record} --by NAME`;
+  if (outcome.observation === "met" && Date.parse(m.expires_at) > Date.now())
+    return m.scope === "rehearsal" ? `Review the passing rehearsal window for ${target}. Production measurement requires its own observation.`
+      : `Review the passing deployment window for ${target} and its receipt before using the result in a release decision.`;
+  if (outcome.observation === "stale" || outcome.observation === "met")
+    return `The last ${m.scope} observation for ${target} is stale. Ask the configured observer for a fresh window and submit it with ${command} --report FILE`;
+  return unknown;
+}
+
 /** A part's label: the verdict its receipt holds, only when that receipt verifies (verifyReceipt, the check the program's driver counts a remote part by): signed by this
  *  machine's own key, or by one loki.yaml receipts.trusted_keys of this checkout lists. Anything else gives null: no receipt, unreadable, edited, its signature
  *  removed or by an unknown key (its verdict could have been typed in), or another run's (a part started again still names its earlier receipt). Never throws. */
@@ -95,15 +133,35 @@ export async function programStatus(repoDir: string, env: NodeJS.ProcessEnv = pr
       return hit && first && Date.parse(first) >= Date.parse(x.started_at) - 60_000 ? { run: hit.id, root, events: hit.events } : null;
     };
     const rows: ProgramPartRow[] = [], questions: ProgramQuestion[] = [], waits: { reason: string; resets_at: string | null }[] = [];
-    let usd = 0, measured = 0, costRuns = 0, firstStart = Infinity, lastStart = -Infinity, authAt = -Infinity;
+    const lg = await import("../plan/ledger.ts");
+    let usd = 0, priced = false, measured = 0, costRuns = 0, firstStart = Infinity, lastStart = -Infinity, authAt = -Infinity;
     for (const w of rec.waves) for (const x of Object.values(w.parts)) {
       const newest = rg.findPart(rec, x.id) === x, sup = x.superseded_by || (x.withdrawn ? "withdrawn" : null); // a part planned again in a later round, re-scoped by the planner, or taken back because the person changed the goal
       const state: ProgramPartRow["state"] = !newest || (typeof sup === "string" && sup) ? "superseded" : x.state === "done" ? "done" : x.state === "started" ? "running" : x.state === "held" ? "held" : x.state === "lost" ? "lost" : "not started";
       const startMs = x.started_at ? Date.parse(x.started_at) : NaN;
       if (Number.isFinite(startMs)) { firstStart = Math.min(firstStart, startMs); lastStart = Math.max(lastStart, startMs); }
       const got = eventsOf(x), evs = got?.events ?? [];
-      if (evs.length || x.result) costRuns++;
-      if (evs.length) { const c = ev.runCostUsd(evs, false, dirname(got!.root)); if (c !== null) { usd += c; measured++; } }
+      if (!x.closing) {
+        const history = lg.recordedPartSpend(x);
+        const liveAttempt = x.state === "started";
+        const legacyUnknown = (!Array.isArray(x.spent) || x.spent.length === 0) && history.every(row => row.usd === null);
+        if (liveAttempt || legacyUnknown) {
+          const cost = got && evs.length ? ev.summaryCost(evs, false, dirname(got.root)) : null;
+          if (cost) {
+            const full = !liveAttempt && measuredDollars(cost.usd) ? cost.usd : null;
+            const partial = cost.pc.measured > 0 && measuredDollars(cost.pc.usd) ? cost.pc.usd : null;
+            const entry = { usd: full ?? partial, complete: full !== null };
+            if (!liveAttempt && history.length) history[0] = entry; else history.push(entry);
+          } else if (liveAttempt || (!history.length && (x.run_id || x.state === "lost"))) {
+            history.push({ usd: null, complete: false });
+          }
+        }
+        if (history.length) {
+          costRuns++;
+          if (history.every(r => r.complete)) measured++;
+          for (const row of history) if (measuredDollars(row.usd)) { usd += row.usd; priced = true; }
+        }
+      }
       const done = evs.findLast((e) => e.type === "run.completed"), verdict = typeof done?.data["verdict"] === "string" ? done.data["verdict"] as string : x.result?.verdict ?? null;
       if (state === "running" && !done) { const last = evs[evs.length - 1]; if (last?.type === "session.waiting") waits.push({ reason: String(last.data["reason"] ?? "a provider wait"), resets_at: typeof last.data["resets_at"] === "string" ? last.data["resets_at"] as string : typeof last.data["resets"] === "string" ? last.data["resets"] as string : null }); }
       if (newest && state !== "done" && evs.findLast((e) => e.type === "escalated")?.data["stop"] === "fatal:auth") authAt = Math.max(authAt, Number.isFinite(startMs) ? startMs : -Infinity);
@@ -129,7 +187,12 @@ export async function programStatus(repoDir: string, env: NodeJS.ProcessEnv = pr
     const state: ProgramStatus["state"] = rec.complete ? "finished" : halted || alive === false ? "stopped" : waiting_for ? "waiting" : alive === true ? "running" : "unknown"; // a dead driver waits for nothing
     const ended = rec.complete || (halted && alive !== true); // nothing works on it any more: its time stops when the record was last written
     const elapsed = Number.isFinite(firstStart) ? Math.max(0, ((ended ? statSync(p.path).mtimeMs : nowMs) - firstStart) / 1000) : null;
-    const next = rec.complete ? "Nothing to do: the program finished. Each part's receipt is listed above."
+    const agreed = await rg.programOutcome(p);
+    const outcome = agreed?.observer
+      ? await (await import("../ship/program_deploy.ts")).measuredProgramOutcome(repoDir, agreed, env)
+      : agreed;
+    const next = rec.complete ? completedOutcomeNext(id, outcome, typeof rec.outcome_boundary === "string" || rg.programOutcomePresent(p) ||
+      answers.some(a => typeof a.outcome_id === "string"))
       : halted ? `To go on with it: loki start --program ${shq(rec.goal)}${questions.length ? `. Then answer the open question: ${questions[0]!.answer_with}` : ""}`
       : questions.length ? `Answer the open question: ${questions[0]!.answer_with}. ${state === "stopped" ? "Then run loki start here: it continues the program." : "Parts that do not depend on it go on."}`
       : waiting_for?.reason === "usage_limit" ? "Nothing to do: it goes on by itself once the provider's usage limit resets."
@@ -138,9 +201,9 @@ export async function programStatus(repoDir: string, env: NodeJS.ProcessEnv = pr
       : state === "running" ? "Nothing to do. To steer it: loki answer --text \"<your direction>\" (the next round's planner reads it)."
       : state === "unknown" ? `It was opened on host ${ob.host}; check it there, or run loki start here to continue it on this machine.`
       : "Run loki start here: it continues the program.";
-    const lg = await import("../plan/ledger.ts"), ledger = lg.goalLedger(repoDir, rec, lg.judgedCosts(p.path), nowMs);
-    const status: ProgramStatus = { program_id: id, goal: rec.goal, record: relative(repoDir, p.path), wave: rec.waves.length, state, waiting_for, counts, parts: rows, acceptance: { proven, total: acc.length, open, dropped, lines: goalLines, ...(acc !== all && checks.length ? { part_checks: { proven: checks.filter((l) => l.state === "proven").length, total: checks.length } } : {}) }, questions, answers: answers.length, ...(rec.remote?.hub ? { remote_hub: rec.remote.hub } : {}),
-      usd_so_far: measured ? usd : null, cost_measured: measured, cost_runs: costRuns, elapsed_s: elapsed, opened_by: { host: ob.host, pid: ob.pid, this_host: here, alive }, ledger, next, wanted: rec.wanted ?? null, stop_reason: rec.stop_reason ?? null,
+    const ledger = lg.goalLedger(repoDir, rec, lg.judgedCosts(p.path), nowMs, outcome);
+    const status: ProgramStatus = { program_id: id, goal_sha256: rec.spec_sha256, goal: rec.goal, record: relative(repoDir, p.path), wave: rec.waves.length, state, waiting_for, counts, parts: rows, acceptance: { proven, total: acc.length, open, dropped, lines: goalLines, ...(acc !== all && checks.length ? { part_checks: { proven: checks.filter((l) => l.state === "proven").length, total: checks.length } } : {}) }, questions, answers: answers.length, ...(rec.remote?.hub ? { remote_hub: rec.remote.hub } : {}),
+      usd_so_far: priced && Number.isFinite(usd) ? usd : null, cost_measured: measured, cost_runs: costRuns, elapsed_s: elapsed, opened_by: { host: ob.host, pid: ob.pid, this_host: here, alive }, ledger, next, wanted: rec.wanted ?? null, stop_reason: rec.stop_reason ?? null,
       pull_request: rec.publish?.url ? { url: rec.publish.url, draft: rec.publish.draft !== false } : null }; // not recorded as ready: a draft, as programPublish reads it
     if (rec.repos && Object.keys(rec.repos).length) { // fleet lane 10: each repository's own state
       const tipOf = (dir: string, b: string | null | undefined): string | null => { if (!b) return null; try { return safeGit(dir, ["rev-parse", "--verify", "-q", `refs/heads/${b}`]).trim() || null; } catch { return null; } };
@@ -151,16 +214,34 @@ export async function programStatus(repoDir: string, env: NodeJS.ProcessEnv = pr
       status.merge_order = co.mergeOrder(status.repos.map((r) => r.name), rec.waves.flatMap((w) => Object.values(w.parts)).filter((x) => !x.closing), rec.calls ?? []);
     }
     if (rec.wanted === "held" && !rec.complete && rec.stop_reason?.startsWith("held: ") && / names the repository /.test(rec.stop_reason)) status.held = rec.stop_reason.slice(6); // fleet lane 10: the repository question; other holds print as before
+    const said: string[] = [];
+    if (rec.agreement) { // what a person approved; no condition reading is stored here, so an unread condition stays unknown
+      let standing: import("../plan/agreement_standing.ts").Standing;
+      try {
+        standing = (await import("../plan/agreement_standing.ts")).standingOf(rec.agreement, nowMs);
+        said.push(...rg.agreementLines(rec.agreement), `Standing: ${standing.state.replace("_", " ")}. ${standing.reason}`);
+      } catch {
+        standing = { state: "unknown", reason: "The agreement in the record cannot be read." };
+        said.push(standing.reason);
+      }
+      status.agreement = { terms: rec.agreement, standing };
+    }
     const fmt = (await import("../engine10/output.ts")).formatDuration;
     const doing = state === "finished" ? "is finished" : state === "running" ? "is running now" : halted ? (alive ? "was stopped, and the step it is on is ending" : "was stopped") : state === "stopped" ? "is stopped (nothing is working on it)"
       : state === "unknown" ? `was opened on another machine (${ob.host}), so this one cannot tell whether it is running`
       : waiting_for!.reason === "usage_limit" ? `is waiting for the provider's usage limit to reset${waiting_for!.resets_at ? ` (at ${waiting_for!.resets_at})` : ""}`
       : waiting_for!.reason === "login" ? "is waiting for you to sign in to the provider again" : waiting_for!.reason === "an answer" ? "is waiting for your answer" : `is waiting (${waiting_for!.reason})`;
-    const cost = !costRuns ? "no part has run yet" : measured === 0 ? `cost not recorded (${costRuns} part run${costRuns === 1 ? "" : "s"})` : measured < costRuns ? `partial: $${usd.toFixed(2)} for ${measured} of ${costRuns} part runs` : `$${usd.toFixed(2)} for ${costRuns} part run${costRuns === 1 ? "" : "s"}`;
+    const dollars = status.usd_so_far;
+    const amount = dollars === null ? null : dollars > 0 && dollars < 0.005 ? "less than $0.01" : `$${dollars.toFixed(2)}`;
+    const cost = !costRuns ? "no part has run yet" : amount === null ? `cost not recorded (${costRuns} part run${costRuns === 1 ? "" : "s"})`
+      : measured < costRuns ? `partial: ${amount} known, ${measured} of ${costRuns} part runs fully priced` : `${amount} for ${costRuns} part run${costRuns === 1 ? "" : "s"}`;
     const lines = [
       `This folder has a long goal${halted || rec.complete ? "" : " running as a program"}; it ${doing}. It is on round ${rec.waves.length} of parts, ${counts.done} of ${rows.length - counts.superseded} parts are done, and ${proven} of ${acc.length} goal lines are proven.`,
       ...(state === "stopped" && rec.stop_reason && !status.held ? [`  Why it stopped: ${rec.stop_reason.replace(/\s+/g, " ")}`] : []),
       `  Goal: ${rec.goal.replace(/\s+/g, " ").slice(0, 300)}`,
+      ...(said.length ? ["  Agreement:", ...said.map((l) => `    ${l.replace(/\s+/g, " ").replace(UNSAFE_TERMINAL_CHARS_RE, "?")}`)] : []),
+      ...(outcome ? [`  Business outcome ${outcome.request_ref} (${outcome.owner}): ${outcome.direction} ${outcome.metric} from ${outcome.baseline} to ${outcome.target} within a ${outcome.window_seconds}s observation window. Observation ${outcome.observation}.`,
+        ...(outcome.measurement ? [`  ${outcome.observation === "stale" || outcome.observation === "unavailable" ? "Last recorded " : ""}${outcome.measurement.scope === "rehearsal" ? "Rehearsal" : "Deployment"} ${outcome.measurement.move} on ${outcome.measurement.target}/${outcome.measurement.environment}. Observed ${outcome.measurement.value} in ${outcome.measurement.samples} samples through ${outcome.measurement.ended_at}. Previous missed windows ${outcome.measurement.prior_misses}. Record ${outcome.measurement.record}.`] : [])] : []),
       `  Round: ${rec.waves.length} (a round is a set of parts planned together; the planner plans the next round when this one settles)`,
       `  Parts: ${counts.done} done, ${counts.running} running, ${counts.held} held, ${counts.lost} lost, ${counts.superseded} superseded, ${counts["not started"]} not started`,
       ...rows.flatMap((r) => [`    ${r.state.padEnd(11)} ${r.id} (round ${r.wave})${r.repo ? ` in ${r.repo}` : ""} ${r.title}: receipt ${r.receipt ?? "none yet"}${r.note ? ` (${r.note})` : ""}`, ...(r.sealed_higher ? [`      ${r.sealed_higher}`] : [])]),

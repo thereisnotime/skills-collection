@@ -20,6 +20,14 @@ bash tests/min/workspace.sh --cancellation --broker
 
 The worker commits a refund to SQLite and exits before acknowledging the cancellation. The fixture checks the pending message, kills its own Redis process and starts a new one from the same append-only log. It uses a temporary Unix socket with TCP disabled. The next worker must reclaim the original message without republishing it. The check requires one refund, no shipment for the cancelled order, one shipment for the ordinary order and an empty pending list.
 
+With Docker, run the rehearsal of checkout, billing and shipping against a real Postgres and a Redis Streams broker.
+
+```bash
+bash tests/min/workspace.sh --cancellation --containers
+```
+
+It starts its own two containers, bound to this machine only, and removes them when it ends. The three services are small stand-ins written by the example, not a real shop. Messages are duplicated, delayed and delivered out of order, workers are killed and restarted, and two requests are made to contend for one order. It ends with a table: refunds and shipments per order with all changes present, with none, with each required change left out, and with the cancel or the claim written as a read followed by a write. `REHEARSAL_RUNS` sets the runs per row (10). The orders are synthetic and no outside system is written to.
+
 For a rehearsal that includes merging two pull requests, staging and recovery, use the [local cart exercise](DEPLOYMENT.md#try-the-whole-flow-locally). It uses real Git repositories with a scripted coding session and a simulated host. This tests the handoff between services. It does not turn on multi-repository delivery for a real host.
 
 ## Choose the projects
@@ -145,6 +153,8 @@ loki status
 - Restart with the same goal and settings to continue. A disagreement with saved repository identity, request constraints or the spending record stops work. A completed workspace can retry a previously authorized missing pull request using its signed result. A changed branch requires a new review.
 - In a local `--no-pr` workspace the home worker may start on a newer commit when the plan has a single home order and it has never started. This requires a direct successor adding non-executable Markdown or reStructuredText notes in the root or `docs/`, outside the planned files. Known guide and review files are excluded. A document can still affect a project. Loki checks the updated branch again when integrating the worker. The worker must verify the new tree. Earlier receipts never transfer. Other edits go through the usual closing merge and checks. If that changes the verified tree, phased delivery needs fresh evidence for the exact build.
 - A worker can stop before its final price arrives. If that happens on a capped workspace, reconcile prior usage before starting another budget. An incomplete price cannot be counted as zero.
+- Stopping a program cancels its parts on the Hub. A worker on another machine goes on until its next heartbeat or the end of its lease. A restart first
+  ends what the stop left running. When a part may still be running, the program says which and is not restarted; run it again once that part has ended.
 - `--fresh` sets the earlier program aside, including its spending and proof records. It starts a new budget period. If interrupted while setting work aside, rerun with `--fresh` to recover. Inspect the prior branches before discarding any work.
 - `after` orders dependent repositories. Separate pull requests can merge at different times. Check the stated order, compatibility during the transition and recovery in reverse order.
 - `loki workspace infer <name>` suggests `after:` entries from root package.json, go.mod and pyproject.toml dependencies and client generator configurations. Suggestions cite a manifest dependency or a file and line. The command checks for cycles and leaves loki.yaml unchanged.
@@ -164,6 +174,16 @@ This preview reads local checkouts only. It never clones a repository, starts a 
 While a goal is waiting for a plan decision, the local owner can open **Review workspace impact** and choose **Find local workspaces**. Select a configured workspace and the repository where the change starts. **Preview impact** shows affected repositories, known owners, dependency clues and missing checkouts. **Recheck revisions** compares the configuration and all member revisions with the preview. Preview again if a revision moves.
 
 This read-only view supports up to 20 local members and has a 30-second limit. It neither fetches repositories nor queues work. Inspect links the scan cannot confirm and test the customer outcome across services before delivery.
+
+### Approve a local owner workspace goal
+
+A direct local goal prepared by the machine owner can use a configured workspace when the Hub can confirm its roster. Review the plan in the local Hub. Each member must resolve to a distinct local checkout with the declared repository identity on the configured code host. The review shows the roster revision and, per member, the repository, base ref, base commit and starting commit. For a contract step, also review its member, branch relationship and retained starting revision when present. Approve the displayed plan revision and its success agreement with **Go**.
+
+Hub checks the saved roster, exact refs and current base commits before using consent. It also checks the recorded history of program branch advances as work proceeds. A moved base requires renewed review of the updated workspace revisions. A changed roster, origin, checkout or unconfirmed transition holds work until the original scope can be reconciled. A newly introduced order can require another plan decision before dispatch. Preserve the original program records and local refs when inspecting a hold.
+
+A [private local worker assignment](DEPLOYMENT.md#run-a-private-local-goal-assignment) keeps its original grant. A read-only dependency cannot become a writer on resume. For changes to more than one repository, open a [declared writer workspace](DEPLOYMENT.md#opt-into-a-declared-writer-workspace) and review the complete ordered set of writable repositories and base commits before approval. A partial or changed set requires a new decision.
+
+After the work finishes, compare the worker result with the approved list. Review the protected heads and archives again before preview and staging. A signed build, a delivery receipt and [an observed outcome](DEPLOYMENT.md#import-a-signed-report-and-read-back-a-repair) answer different questions. A missed outcome stays unresolved until an independent observation confirms recovery.
 
 ### Check callers before retiring an interface
 
@@ -196,6 +216,14 @@ The home repository keeps the program and its account in `.loki/milestones`. Kee
 Check the business outcome as well as integrity. A signed statement can describe a failed or incomplete run. A positive workspace decision needs the whole goal, the individual proofs and the checks between services. The selected target and the version running there need separate evidence.
 
 The older configuration keys `concurrency`, `plan`, `affected`, `setup`, `integration_files`, `integration.timeout_s` and `integration.per_stage` have no effect. The older `LOKI_WORKSPACE_` settings `CONCURRENCY`, `AFFECTED`, `PLAN`, `COMMENT`, `LAUNCHER` and `VERIFY` are also retired.
+
+## Delegate a declared workspace in the Hub
+
+Use the workspace declaration in the primary Hub checkout. Each named writer needs its own clean local Git checkout, canonical origin, branch and starting commit. The Hub holds the full roster in one tenant, project and worker region. The original operator needs permission and available budget for every writer. A missing, differently scoped or replaced checkout blocks the workspace. Keep a tracked `integration.proof` that tests the work together at the base and final commits and fails again when an essential member is removed. This Hub path supports one approved write scope per member and no expand or contract steps inside a delegated writer plan.
+
+An authorized Hub must have both `LOKI_HUB_GOALS=1` and `LOKI_HUB_GOAL_WRITERS=1` for the operator to opt into the declared workspace in **New work**. A request without that choice stays in the selected repository. The machine owner reviews exact repositories, base branches, starting commits and the outcome agreement before Go. Only that owner can accept and continue the plan on the loopback Hub. The worker reconnects to the exact queue item and checkout. Its terminal output binds the ordered writer heads and the signed composite. It cannot approve its own plan or move.
+
+In the original goal, open **Local delivery rehearsal**. Check the base and final head of every writer and the archive for each service. **Merge locally and preview** advances all approved refs together in a private copy. **Review staging** reopens the same preview and requires a separate approval. If the move finished but its receipt is missing, **Record existing move** can save the exact signed result without repeating the action. Local rehearsal does not open or merge pull requests and cannot promote to production. To measure an outcome, configure the [independent public observer policy](DEPLOYMENT.md#configure-independent-observation-for-a-writer-workspace) before intake. After the configured rehearsal, import the signed window in Goals. A recorded repair reference is followed by a new independent report on the current installation. See [private assignment and rehearsal steps](DEPLOYMENT.md#run-a-private-local-goal-assignment).
 
 ## Deploy the change
 

@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Fixture for the stop lane of 13.4.0 "One stop for every runner": the stops table, stopNow, the three routes under /v1/stop, and the lease clause.
 // Prints "ok <leg>" or "bad <leg>: <why>"; exit 1 on any bad. Written for the MERGED tree: it needs the stops table (store lane, migration 0031), the
 // lease clause (hub lane), the scopes (hub lane) and box/sweep.ts (box lane), none of which exist in the stop lane's own worktree.
@@ -24,6 +25,9 @@ const { app, db, close } = createApp({ dbPath: join(T, "hub.db"), token: OWNER, 
 const sqlite = db.$client;
 ten.createOrg(db, { id: "acme" });
 ten.createOrg(db, { id: "beta" });
+// Each organisation holds its own repository: the queue hands an item only to the organisation its repository belongs to.
+ten.addProjectRepos(db, { orgId: "acme", repos: ["acme/api"] });
+ten.addProjectRepos(db, { orgId: "beta", repos: ["beta/api"] });
 const svcAcme = ten.createToken(db, { orgId: "acme", name: "svc", role: "admin" }).token;
 const svcBeta = ten.createToken(db, { orgId: "beta", name: "svc", role: "admin" }).token;
 
@@ -228,4 +232,5 @@ try {
   close();
   rmSync(T, { recursive: true, force: true });
 }
+if (process.env.LOKI_TEST_PG) console.log("PG_FIXTURE_COMPLETE");
 process.exit(bad ? 1 : 0);

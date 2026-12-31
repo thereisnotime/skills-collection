@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { canShareImage, getCard, pngOf, saveCardPdf, saveImage, shareImage, svgSrc, type CardAnswer, type CardShape, type CardShow } from "../lib/card";
 import { todoOf } from "../lib/detail";
 import { canCopyImage, copyImage, copyText } from "../lib/touch";
-import { Button, Segmented, Switch, toast } from "./Controls";
+import { Button, MenuButton, Segmented, Switch, toast, type MenuItem } from "./Controls";
 import { FactList, Loading, Note } from "./Status";
 
 const PARTS: [key: keyof CardShow, label: string][] = [["repo", "Repository name"], ["ask", "What was asked"], ["cost", "Cost"]];
@@ -12,23 +12,28 @@ const SHAPES = [{ value: "wide", label: "Wide, 1200 by 630" }, { value: "tall", 
 export function ReceiptCard({ source, run, merged, signerSay }: { source: string; run: string; merged: boolean; /** whose key sealed the receipt, the server's sentence */ signerSay?: string | undefined }) {
   const [show, setShow] = useState<CardShow>({ repo: true, ask: true, cost: true });
   const [shape, setShape] = useState<CardShape>("wide");
-  const [answer, setAnswer] = useState<CardAnswer | null>(null);
-  const [png, setPng] = useState<Blob | "none" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [made, setAnswer] = useState<{ key: string; card: CardAnswer } | null>(null);
+  const [rendered, setPng] = useState<{ svg: string; picture: Blob | "none" } | null>(null);
+  const [failure, setError] = useState<{ key: string; text: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const key = JSON.stringify([source, run, show, attempt]);
+  const answer = made?.key === key ? made.card : null;
+  const error = failure?.key === key ? failure.text : null;
   // A changed switch clears the old card first: a button never shares a part that was just switched off.
   useEffect(() => {
     let on = true;
     setAnswer(null);
     setError(null);
-    getCard(source, run, show).then((a) => { if (on) setAnswer(a); }, (e: Error) => { if (on) setError(e.message); });
+    getCard(source, run, show).then((a) => { if (on) setAnswer({ key, card: a }); }, (e: Error) => { if (on) setError({ key, text: e.message }); });
     return () => { on = false; };
-  }, [source, run, show]);
+  }, [key, source, run, show]);
   const svg = answer?.svg[shape] ?? null;
+  const png = rendered && rendered.svg === svg ? rendered.picture : null;
   // The picture is made before a press, because a browser lets a page copy or share only right after one.
   useEffect(() => {
     let on = true;
     setPng(null);
-    if (svg) pngOf(svg).then((b) => { if (on) setPng(b); }, () => { if (on) setPng("none"); });
+    if (svg) pngOf(svg).then((b) => { if (on) setPng({ svg, picture: b }); }, () => { if (on) setPng({ svg, picture: "none" }); });
     return () => { on = false; };
   }, [svg]);
 
@@ -41,25 +46,27 @@ export function ReceiptCard({ source, run, merged, signerSay }: { source: string
     }
   };
   const picture = png instanceof Blob ? png : null, card = answer?.card ?? null;
+  // One button: the best way this browser has to pass the card on. The other ways are in the menu beside it.
+  const ways: { label: string; go: () => void }[] = !answer ? [] : [
+    ...(picture && canShareImage(picture, run) ? [{ label: "Share", go: () => void act(() => shareImage(picture, run), null, "Could not share the picture. Download it instead.") }] : []),
+    ...(picture && canCopyImage() ? [{ label: "Copy image", go: () => void act(() => copyImage(picture), "Picture copied.", "Could not copy the picture. Download it instead.") }] : []),
+    ...(picture ? [{ label: "Download image", go: () => saveImage(picture, run) }] : []),
+    { label: "Download PDF", go: () => void act(() => saveCardPdf(source, run, show), null, "Could not download the PDF.") },
+    { label: "Copy text for a pull request", go: () => void copyText(answer.text) },
+  ];
+  const [best, ...others] = ways;
   return (
     <>
-      {error ? <Note tone="bad">{error}</Note> : null}
+      {error ? <div className="lk-field"><Note tone="bad">{error}</Note><Button onClick={() => setAttempt(n => n + 1)}>Try again</Button></div> : null}
       {svg && card ? <img src={svgSrc(svg)} alt={`Receipt card: ${card.label}. ${card.under}`} style={{ display: "block", width: "100%", maxWidth: shape === "wide" ? 600 : 360, height: "auto" }} /> : error ? null : <Loading what="Drawing the card" />}
-      {error && !card ? null : (
-        <>
-          <p className="lk-f2">This picture is everything that is shared. Nothing leaves this page until you press a button.</p>
-          <Segmented label="Shape of the picture" value={shape} options={SHAPES} onChange={(v) => setShape(v === "tall" ? "tall" : "wide")} />
-          {PARTS.map(([key, label]) => <p key={key} className="lk-line"><Switch label={label} checked={show[key]} onChange={(v) => setShow({ ...show, [key]: v })} /><span>{label}</span></p>)}
-        </>
-      )}
+      <p className="lk-f2">The preview shows what will be shared. Use the receipt to verify the signature and inspect the evidence for this run.</p>
+      <Segmented label="Shape of the picture" value={shape} options={SHAPES} onChange={(v) => setShape(v === "tall" ? "tall" : "wide")} />
+      {PARTS.map(([part, label]) => <p key={part} className="lk-line"><Switch label={label} checked={show[part]} onChange={(v) => setShow({ ...show, [part]: v })} /><span>{label}</span></p>)}
       {answer && card ? (
         <>
           <div className="lk-line">
-            {png !== "none" && canCopyImage() ? <Button busy={!picture} onClick={() => { if (picture) void act(() => copyImage(picture), "Picture copied.", "Could not copy the picture. Download it instead."); }}>Copy image</Button> : null}
-            {png !== "none" ? <Button busy={!picture} onClick={() => { if (picture) saveImage(picture, run); }}>Download image</Button> : null}
-            <Button onClick={() => void act(() => saveCardPdf(source, run, show), null, "Could not download the PDF.")}>Download PDF</Button>
-            <Button onClick={() => void copyText(answer.text)}>Copy text for a pull request</Button>
-            {picture && canShareImage(picture, run) ? <Button onClick={() => void act(() => shareImage(picture, run), null, "Could not share the picture. Download it instead.")}>Share</Button> : null}
+            {png === null ? <Button busy>Making the picture</Button> : best ? <Button onClick={best.go}>{best.label}</Button> : null}
+            <MenuButton align="end" ariaLabel="More ways to share the receipt card" items={(png === null ? ways : others).map((w): MenuItem => ({ label: w.label, onSelect: w.go }))} />
           </div>
           {png === "none" ? <Note>This browser cannot make the picture. Download the PDF instead.</Note> : canCopyImage() ? null : <p className="lk-f2">This browser cannot copy a picture from this page. Download it instead.</p>}
           <p><b>{card.label}</b>. {answer.lowered ? answer.lowered.sentence : card.under}{card.shown_as ? ` Shown on the Hub as ${card.shown_as}.` : ""}</p>
@@ -70,7 +77,7 @@ export function ReceiptCard({ source, run, merged, signerSay }: { source: string
               <p>What to do: {todoOf(answer.lowered, merged)}</p>
             </>
           ) : null}
-          <FactList items={[["What was asked", card.ask], ["Repository", card.repo], ...card.rows, ["Date", card.date], ["Receipt", card.id]]} />
+          <FactList items={[["What was asked", card.ask], ["Repository", card.repo], ...card.rows, ["Date", card.date], ["Receipt", card.id], ["Source", source], ["Run", run]]} />
           <p className="lk-f2">{card.check}</p>
         </>
       ) : null}

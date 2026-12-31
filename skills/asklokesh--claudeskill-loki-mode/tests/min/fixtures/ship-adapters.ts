@@ -1,9 +1,10 @@
+import "./home-guard.ts";
 // Legs for the deploy and database adapters (loki-ts/src/ship/adapters), run by tests/min/delivery.sh. Hermetic: a throwaway HOME, the rehearsal pair as the
-// stand-in with its faults, a stand-in kubectl script on PATH, and Postgres only when LOKI_TEST_POSTGRES_URL is set. Every pass here is a stand-in pass and
-// says so. Prints "PASS <leg>", "SKIP <leg>: <why>" or "FAIL <leg>: <why>".
+// stand-in with its faults, a stand-in kubectl script on PATH, and a private PostgreSQL cluster for the real adapter. Prints "PASS <leg>", "SKIP <leg>: <why>" or "FAIL <leg>: <why>".
 // Usage: HOME=<tmp>/home bun ship-adapters.ts <repo root> <tmp dir>
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { missingPostgres, withPostgres } from "./pg-cluster.ts";
 
 const [ROOT, T] = process.argv.slice(2) as [string, string];
 const src = (p: string): string => join(ROOT, "loki-ts/src", p);
@@ -11,10 +12,10 @@ const adapters = await import(src("ship/adapters/index.ts"));
 const prov = await import(src("ship/providers.ts"));
 
 const lines: string[] = [];
-const leg = async (name: string, f: () => void | Promise<void>): Promise<void> => {
+const leg = async (name: string, f: () => void | Promise<void>, evidence = "stand-in"): Promise<void> => {
   try {
     await f();
-    lines.push(`PASS ${name} (stand-in)`);
+    lines.push(`PASS ${name} (${evidence})`);
   } catch (e) {
     lines.push(`FAIL ${name}: ${(e as Error).message.split("\n").slice(0, 3).join(" / ").slice(0, 600)}`);
   }
@@ -140,12 +141,19 @@ if (verb === "get" && item === "deployment" && rest.join(" ") === "web -o json")
   chmodSync(join(bin, "kubectl"), 0o755);
   const env = { ...process.env, PATH: `${bin}:${process.env["PATH"]}` };
   const k = { ...target, provider: "kubernetes", kubernetes: { namespace: "shop", deployment: "web", image: "registry.example.test/web:{commit}" } };
+  const { refusedBeforePatch } = await import(src("ship/adapters/kubernetes.ts"));
   const provider = adapters.DEPLOY_ADAPTERS.kubernetes, req = request(fresh(), { target: k, env });
   save(workload());
   const plan = await provider.plan(req);
   yes(plan.ok && plan.changes[0].includes(image(req.commit)) && calls().length === 1 && calls()[0]![2] === "get", "planning is read only");
-  const r = await provider.deploy(req);
+  const forward: string[] = [];
+  const r = await provider.deploy({ ...req, kubernetesForward: {
+    authorize: () => { forward.push("consume:" + calls().length); return true; },
+    refresh: async () => { forward.push("queue:" + calls().length); return true; },
+    current: () => { forward.push("current:" + calls().length); return true; },
+  } });
   yes(r.ok && r.ref === req.id, r.note);
+  eq(forward, ["queue:2", "consume:2", "current:2"], "refresh the queue after get, then confirm policy and local authority before the patch");
   const live = current(), template = live.spec.template;
   eq(template.spec.containers.map(c => c.image), ["other:1", image(req.commit)], "only the named container changes");
   eq(template.metadata.annotations, { keep: "existing", other: "private-annotation", [marker]: req.id, [uidTag]: live.metadata.uid }, "existing annotations stay");
@@ -153,50 +161,126 @@ if (verb === "get" && item === "deployment" && rest.join(" ") === "web -o json")
   const tests = () => JSON.parse(calls().filter(a => a[2] === "patch").at(-1)!.at(-1)!).filter((p: any) => p.op === "test").map((p: any) => p.path);
   eq(tests(), ["/metadata/uid", "/metadata/resourceVersion", "/spec/template/spec/containers/1/name", "/spec/template/spec/containers/1/image"], "guard before mutation");
   yes(provider.guardedRollback(k) && await provider.owns(req) && !(await provider.owns({ ...req, id: "other" })), "only this installation owns the active deployment");
-  yes((await provider.plan(req)).changes.length === 0 && (await provider.plan({ ...req, id: "next" })).changes.length === 1, "a second installation of one image rolls the template");
   yes(/^[a-f0-9]{64}$/.test(r.template_sha256), "an admitted template has a portable fingerprint");
   const expectedDeployment = { commit: req.commit, deploy: req.id, template_sha256: r.template_sha256 };
   const back = { ...req, commit: "b".repeat(40), id: "dep-2", expectedDeployment };
+  for (const guard of [{}, { kubernetesForward: { authorize: () => true, current: () => { throw new Error("unreadable approval"); } } }]) {
+    const start = calls().length;
+    const refused = await provider.deploy({ ...back, ...guard, kubernetesAdmitted: () => true });
+    yes(!refused.ok && refused.note.includes("before the Kubernetes write"), "a journalled deployment requires its forward guard");
+    eq(calls().slice(start).map(a => a[2]), ["get"], "missing or unreadable authority refuses a guarded replacement");
+  }
+  const stagesInOrder = ["queue", "consume", "current"];
+  for (const loss of stagesInOrder) {
+    const start = calls().length, stages: string[] = [];
+    const mark = (stage: string) => { stages.push(stage); return stage !== loss; };
+    const refused = await provider.deploy({ ...back, kubernetesForward: {
+      authorize: () => mark("consume"), refresh: async () => mark("queue"), current: () => mark("current"),
+    } });
+    yes(!refused.ok && refusedBeforePatch(provider, refused) && !refusedBeforePatch(provider, { ...refused }),
+      "only the original adapter refusal proves that no patch was submitted");
+    eq(stages, stagesInOrder.slice(0, stagesInOrder.indexOf(loss) + 1), "stop on the first refusal without consuming approval again");
+    eq(calls().slice(start).map(a => a[2]), ["get"], "refusal never submits a patch");
+  }
+  const { deployPolicyInputs } = await import(src("ship/targets.ts"));
+  const policyRepo = fresh(), policyData = fresh();
+  mkdirSync(join(policyRepo, ".loki"));
+  const projectPolicy = join(policyRepo, ".loki", "policies.json");
+  const globalPolicy = join(policyData, "policies.yaml");
+  writeFileSync(projectPolicy, '{"actions":{"deploy":"allow"}}');
+  for (const edit of [
+    () => writeFileSync(projectPolicy, '{"actions":{"deploy":"deny"}}'),
+    () => writeFileSync(globalPolicy, "actions:\n  deploy: deny\n"),
+  ]) {
+    const start = calls().length;
+    const policyCurrent = deployPolicyInputs(policyRepo, { ...env, LOKI_DATA_DIR: policyData });
+    const stopped = await provider.deploy({ ...back, kubernetesForward: {
+      authorize: () => policyCurrent(),
+      refresh: async () => { edit(); return true; },
+      current: () => policyCurrent(),
+    } });
+    yes(refusedBeforePatch(provider, stopped), "a rules-only policy change during the remote refresh blocks deployment");
+    eq(calls().slice(start).map(a => a[2]), ["get"], "policy drift submits no patch");
+  }
   const pinned = { ...req, template_sha256: r.template_sha256 };
+  const unchanged = await provider.plan({ ...req, expectedDeployment });
+  const next = await provider.plan({ ...req, id: "next", expectedDeployment });
+  yes(unchanged.ok && unchanged.changes.length === 0 && next.ok && next.changes.length === 1,
+    "a second authorized installation of one image rolls the template");
+  const unpinned = { ...back, expectedDeployment: { commit: req.commit, deploy: req.id } };
+  const markerCheck = calls().length;
+  yes(!(await provider.plan(req)).ok && !(await provider.plan({ ...req, id: "next" })).ok && !(await provider.plan(unpinned)).ok &&
+    !(await provider.deploy(unpinned)).ok && !(await provider.rollback(unpinned)).ok,
+    "markers alone cannot authorize a rollout or its reversal");
+  yes(calls().slice(markerCheck).every(a => a[2] === "get"), "no writes without the original admitted template");
   const changed = structuredClone(live);
   changed.spec.template.spec.containers[0]!.image = "other:2";
   changed.status.observedGeneration = ++changed.metadata.generation;
   save(changed);
   const checkpoint = calls().length;
-  yes(!await provider.owns(pinned) && !(await provider.rollback(back)).ok && !(await provider.deploy(back)).ok,
+  yes(!await provider.owns(pinned) && !(await provider.plan({ ...req, expectedDeployment })).ok &&
+    !(await provider.plan(back)).ok && !(await provider.rollback(back)).ok && !(await provider.deploy(back)).ok,
     "a later sidecar replacement invalidates ownership even when the image, UID and installation markers survive");
   yes(calls().slice(checkpoint).every(a => a[2] === "get"), "no patch against changed template");
   const scaled = structuredClone(live);
   scaled.status.observedGeneration = ++scaled.metadata.generation;
   scaled.spec.replicas = scaled.status.replicas = scaled.status.updatedReplicas = scaled.status.readyReplicas = scaled.status.availableReplicas = 3;
   save(scaled);
-  yes(await provider.owns(pinned), "a healthy replica-only scale preserves admitted ownership");
+  yes(await provider.owns(pinned) && (await provider.plan({ ...req, expectedDeployment })).ok && (await provider.plan(back)).ok,
+    "a healthy replica-only scale preserves admitted ownership and allows planning");
+  const pendingScale = structuredClone(scaled);
+  pendingScale.status.observedGeneration--;
+  save(pendingScale);
+  yes(!(await provider.plan({ ...req, expectedDeployment })).ok && !(await provider.owns(pinned)),
+    "an unobserved generation cannot confirm the installation");
+  save(scaled);
+  const scaledRollback = await provider.rollback(back);
+  yes(scaledRollback.ok && current().spec.replicas === 3 && await provider.owns({ ...back, template_sha256: scaledRollback.template_sha256 }),
+    "an authorized rollback leaves the other controller's replica count intact");
+  if (process.env.LOKI_ENTERPRISE_SIMULATION === "1") lines.push("T6_OWNERSHIP replica_scale_preserved");
+  save(scaled);
   // Start a new monitor process with only the signed on-disk installation,
   // then exercise the automatic rollback boundary against the same stand-in.
-  const { placeOf, yesTo } = await import(src("ship/environments.ts"));
-  const { appendShip } = await import(src("ship/ledger.ts"));
+  const { placeOf, yesTo, moveTo } = await import(src("ship/environments.ts"));
+  const { appendShip, shipFile, standings } = await import(src("ship/ledger.ts"));
   const { OWNER_CHANGED, NONE_CONFIRMED } = await import(src("ship/journeys.ts"));
-  const recorded = (fingerprint?: string) => {
+  const recorded = (fingerprint?: string, production = false) => {
+    const environment = production ? "production" : "staging";
     const dir = fresh();
     mkdirSync(join(dir, ".loki"), { recursive: true });
-    writeFileSync(join(dir, ".loki/policies.json"), JSON.stringify({ production: { targets: [{ ...k, environments: ["staging"] }] } }));
+    const spec = { ...k, environments: [environment], url: { [environment]: k.url.staging },
+      ...(production ? { errors: { url: "https://monitor.example.test/count", field: "count", window_s: 60, max_new: 1 } } : {}) };
+    writeFileSync(join(dir, ".loki/policies.json"), JSON.stringify({ production: { targets: [spec] } }));
     const p = placeOf(dir, env), setup = yesTo(p.policy.targets[0]).setup;
     for (const [id, commit] of [["prior", back.commit], [req.id, req.commit]]) {
-      appendShip(p.recordDir, { id, kind: "deploy", at: new Date().toISOString(), target: k.name, environment: "staging", commit, by: "Dana",
+      appendShip(p.recordDir, { id, kind: "deploy", at: new Date().toISOString(), target: k.name, environment, commit, by: "Dana",
         data: { end: "accepted", provider: k.provider, rehearsal: false, target_sha256: setup, verified: true,
           now: { commit, state: "live", healthy: true, url: k.url.staging, ...(id === req.id && fingerprint ? { template_sha256: fingerprint } : {}) } } });
     }
     return dir;
   };
-  const restart = (dir: string, reverse: boolean) => {
+  const restart = (dir: string, reverse: boolean, withdrawBeforePatch = false, interrupt = false) => {
     const child = Bun.spawnSync([process.execPath, "--no-install", "--no-env-file", "-e", `
       globalThis.fetch = async () => { throw new Error("unexpected request"); };
       const { placeOf, rollBack } = await import(${JSON.stringify(src("ship/environments.ts"))});
       const { targetJourneys } = await import(${JSON.stringify(src("ship/deliver_local.ts"))});
       const p = placeOf(process.cwd());
       const observed = await targetJourneys(p, p.policy.targets[0], "staging");
-      const back = ${reverse} ? await rollBack(p, { target: "web", environment: "staging", by: "Dana", reason: "monitor", deliveryOn: () => true }) : null;
-      console.log(JSON.stringify({ reasons: observed.reasons, rollback: back && [back.ok, ...back.refused, ...back.say] }));
+      if (${interrupt}) {
+        const { DEPLOY_ADAPTERS } = await import(${JSON.stringify(src("ship/adapters/index.ts"))});
+        const real = DEPLOY_ADAPTERS.kubernetes;
+        DEPLOY_ADAPTERS.kubernetes = { ...real, rollback: r => real.rollback({ ...r, kubernetesAdmitted: evidence => {
+          if (!r.kubernetesAdmitted(evidence)) throw new Error("missing rollback admission");
+          throw new Error("interrupted after admission");
+        } }) };
+      }
+      let checks = 0;
+      const back = ${reverse} ? await rollBack(p, { target: "web", environment: "staging", by: "Dana", reason: "monitor",
+        deliveryOn: () => ++checks < 3 || !${withdrawBeforePatch} }).catch(e => {
+          if (!${interrupt} || e.message !== "interrupted after admission") throw e;
+          return null;
+        }) : null;
+      console.log(JSON.stringify({ reasons: observed?.reasons, rollback: back && [back.ok, ...back.refused, ...back.say] }));
     `], { cwd: dir, env, timeout: 30_000 });
     yes(child.exitCode === 0, "monitor did not restart: " + child.stderr.toString().slice(-400));
     return JSON.parse(child.stdout.toString());
@@ -212,11 +296,115 @@ if (verb === "get" && item === "deployment" && rest.join(" ") === "web -o json")
   eq(lost.rollback, [false, OWNER_CHANGED], "the rollback independently checks ownership before reservation");
   yes(calls().length >= driftStart + 2 && !placeOf(monitored, env).lines.some((l: any) => l.kind === "rollback"),
     "both readers observed drift and no rollback was reserved");
+  yes(calls().slice(driftStart).every(a => a[2] === "get"), "the restarted monitor sent no patch after sidecar drift");
+  if (process.env.LOKI_ENTERPRISE_SIMULATION === "1") lines.push("T6_OWNERSHIP restarted_sidecar_no_patch");
+  // The stand-in records get before it replies. Withdraw one source of approval at that boundary.
+  const { safeGit } = await import(src("util/safe_git.ts"));
+  for (const loss of ["delivery", "queue", "window"]) {
+    const dir = fresh();
+    safeGit(dir, ["init", "-q"]);
+    safeGit(dir, ["-c", "user.name=T6", "-c", "user.email=t6@example.test", "commit", "--allow-empty", "-qm", "candidate " + loss]);
+    const commit = safeGit(dir, ["rev-parse", "HEAD"]).trim();
+    mkdirSync(join(dir, ".loki"), { recursive: true });
+    const spec = { name: k.name, provider: k.provider, kubernetes: k.kubernetes, environments: ["preview"] };
+    const config = join(dir, ".loki/policies.json");
+    writeFileSync(config, JSON.stringify({ production: { targets: [spec] } }));
+    save(workload());
+    const start = calls().length;
+    const result = await moveTo(placeOf(dir, env), { target: k.name, environment: "preview", commit,
+      deliveryOn: () => loss !== "delivery" || calls().length === start,
+      queueApprovalCurrent: async () => {
+        if (calls().length === start) return true;
+        if (loss === "window") writeFileSync(config, JSON.stringify({ production: { targets: [{
+          ...spec, change_windows: [{ start: "2000-01-01T00:00:00Z", end: "2000-01-02T00:00:00Z" }],
+        }] } }));
+        return loss !== "queue";
+      },
+    });
+    const reason = loss === "queue" ? "original GitHub queue result" : loss === "window" ? "policy or approval changed" : "Delivery stopped";
+    yes(!result.ok && result.refused.join(" ").includes(reason), loss + " withdrawal is reported before activation");
+    eq(calls().slice(start).map(a => a[2]), ["get"], loss + " withdrawal sends no patch or rollback");
+    eq(current(), workload(), "the prior workload did not change");
+    const rows = placeOf(dir, env).lines.filter((row: any) => row.kind === "deploy");
+    eq(rows.map((row: any) => [row.trusted, row.id === rows[0].id, row.data.end, row.data.provider_write ?? null]),
+      [[true, true, "started", null], [true, true, "withdrawn", "blocked"]], "only the signed pending reservation is closed");
+  }
   save(live);
+  const withdrawn = restart(recorded(r.template_sha256), true, true);
+  yes(withdrawn.rollback[0] === false && withdrawn.rollback.join(" ").includes("before the Kubernetes write"),
+    "a stopped authorization after reservation and final provider read sends no patch");
   const legacy = restart(recorded(), true);
   yes(legacy.rollback[0] === false && legacy.rollback.join(" ").includes("template fingerprint"), "markers alone never authorize automatic rollback");
+  const torn = recorded(r.template_sha256), file = shipFile(placeOf(torn, env).recordDir);
+  writeFileSync(file, readFileSync(file, "utf8") + '{"id":"later"');
+  eq(restart(torn, true).rollback, [false, OWNER_CHANGED], "a torn newer record cannot authorize recovery from the previous snapshot");
+  yes(!placeOf(torn, env).lines.some((l: any) => l.kind === "rollback"), "no reservation on incomplete evidence");
+  const production = recorded(r.template_sha256, true);
+  const delayed = Bun.spawnSync([process.execPath, "--no-install", "--no-env-file", "-e", `
+    const { placeOf, yesTo } = await import(${JSON.stringify(src("ship/environments.ts"))});
+    const { appendShip, newShipId } = await import(${JSON.stringify(src("ship/ledger.ts"))});
+    const { newRecord, step } = await import(${JSON.stringify(src("ship/deliver.ts"))});
+    const { repoId } = await import(${JSON.stringify(src("util/repo_record.ts"))});
+    const { liveNowAndThen, localDeps } = await import(${JSON.stringify(src("ship/deliver_local.ts"))});
+    const dir = process.cwd(), p = placeOf(dir);
+    const RealDate = Date;
+    let clock = Date.now(), count = 10, reads = 0;
+    globalThis.Date = new Proxy(RealDate, {
+      construct: (C, args) => Reflect.construct(C, args.length ? args : [clock]),
+      get: (C, k) => k === "now" ? () => clock : Reflect.get(C, k),
+    });
+    globalThis.fetch = async url => {
+      if (String(url) !== "https://monitor.example.test/count") throw new Error("unexpected address");
+      reads++;
+      return Response.json({ count });
+    };
+    const switchTo = act => appendShip(p.recordDir, { id: newShipId(new Date()), kind: "deliver", at: new Date().toISOString(),
+      target: null, environment: null, commit: null, by: "Dana",
+      data: { act, targets: ["web"], target_sha256: [yesTo(p.policy.targets[0]).setup] } });
+    switchTo("on");
+    const deps = localDeps(dir);
+    const ask = liveNowAndThen(dir, process.env, p.recordDir, deps.journeys);
+    const build = ${JSON.stringify(req.commit)};
+    const change = newRecord({ repo: repoId(dir).key, change: "1", pr_url: "https://forge.example.test/web/pull/1",
+      branch: "loki/web", base: "main", title: "Web change", head: build, run_id: null,
+      ids: { goal: null, work: null, run: null, session: null }, trace_id: null, targets: ["web"], now: new Date() });
+    Object.assign(change, { state: "watching", merge_commit: build, done: ["deploy_production:web:" + build] });
+    const baseline = await ask("live");
+    count = 14;
+    await ask("live");
+    const early = reads;
+    clock += 60_000;
+    const held = await step(change, { ...deps, journeys: ask, save: () => {}, tell: async () => {} });
+    const repeat = await ask("live");
+    clock += 180_000;
+    const stale = await ask("live");
+    switchTo("off");
+    await ask("live");
+    console.log(JSON.stringify([baseline.reason?.includes("No journey counts"), early,
+      held.state === "watching" && held.waits?.includes("exceeded the configured allowance"), repeat.reason === held.waits,
+      !stale.ok && stale.reason.includes("could not be compared"), reads]));
+  `], { cwd: production, env: { ...env, LOKI_JOURNEYS_EVERY: "1" }, timeout: 30_000 });
+  yes(delayed.exitCode === 0, "delayed production watch failed: " + delayed.stderr.toString().slice(-400));
+  eq(JSON.parse(delayed.stdout.toString()), [true, 1, true, true, true, 3],
+    "the periodic watch holds for a delayed spike, ignores stale baselines, and stops reading when off");
   const monitorCalls = calls().slice(monitorStart);
   yes(monitorCalls.every(a => a[2] === "get"), "monitor restarts and blocked rollbacks send zero patches");
+  const interrupted = recorded(r.template_sha256), start = calls().length;
+  eq(restart(interrupted, true, false, true).rollback, null, "interrupted before rollout health");
+  const pending = standings(placeOf(interrupted, env).lines)[0];
+  eq([pending.commit, pending.state, pending.healthy], [back.commit, "unknown", false], "retain the admitted staging rollback without recovery credit");
+  const late = current();
+  late.status.observedGeneration = late.metadata.generation;
+  save(late);
+  const admitted = { ...back, id: pending.deploy, template_sha256: pending.template_sha256 };
+  yes(admitted.template_sha256 && await provider.owns(admitted), "a new process can identify the pending installation");
+  late.spec.template.spec.containers[0]!.image = "other:3";
+  late.status.observedGeneration = ++late.metadata.generation;
+  save(late);
+  yes(!await provider.owns(admitted), "the interrupted installation cannot inherit an external sidecar change");
+  yes(!restart(interrupted, true).rollback[0], "no automatic reversal of an interrupted rollout");
+  eq(calls().slice(start).filter(a => a[2] !== "get").map(a => a[2]), ["patch"], "one admitted change, no second write or rollout");
+  save(live);
   const unexpected: string[] = [];
   for (const missing of ["", marker, uidTag]) {
     const marked = structuredClone(live), start = calls().length;
@@ -296,7 +484,9 @@ if (verb === "get" && item === "deployment" && rest.join(" ") === "web -o json")
   const mismatch = await provider.deploy(firstSigned);
   yes(!mismatch.ok && mismatch.unsure, "an admission response with a different image cannot confirm deployment");
   save(live, "unreadable");
-  yes(!(await provider.deploy(req)).ok && !(await provider.owns(req)) && !(await provider.plan(req)).note.includes("private-server-message"), "unreadable workloads never confirm an installation or print server output");
+  const unreadable = await provider.plan(req);
+  yes(!(await provider.deploy(req)).ok && !(await provider.owns(req)) && !unreadable.ok && !unreadable.changes.length &&
+    !unreadable.note.includes("private-server-message"), "unreadable workloads never confirm an installation or print server output");
   yes(!readFileSync(log, "utf8").includes("private-annotation"), "unrelated annotation values stay off the command line");
   const each = { ...k, environments: ["preview", "production"], kubernetes: { ...k.kubernetes, namespace: "shop-{environment}" } };
   const empty = workload();
@@ -304,7 +494,7 @@ if (verb === "get" && item === "deployment" && rest.join(" ") === "web -o json")
   Reflect.deleteProperty(empty.spec.template.metadata, "annotations");
   save(empty);
   const first = await provider.deploy({ ...req, target: each });
-  yes(first.ok && first.note.includes("shop-staging") && current().spec.template.metadata.annotations[marker] === req.id, "{environment} is filled in and annotations can be created");
+  yes(first.ok && first.note.includes("which bytes the pods run is not confirmed") && first.note.includes("shop-staging") && current().spec.template.metadata.annotations[marker] === req.id, "{environment} is filled in and annotations can be created");
   const absent = await adapters.DEPLOY_ADAPTERS.kubernetes.plan(request(fresh(), { target: k, env: { ...process.env, PATH: join(T, "no-programs") } }));
   yes(!absent.ok && /kubectl/.test(absent.note), `a plan with no kubectl on this machine is not a plan: ${JSON.stringify(absent)}`);
   // the policy refuses a target whose environments would all roll the same deployment, and one whose builds share an image
@@ -332,14 +522,16 @@ await leg("T7 no core file holds a vendor name", async () => {
   }
 });
 
-const url = process.env["LOKI_TEST_POSTGRES_URL"];
-if (url) {
-  await leg("T8 the postgres adapter conforms against the server named by LOKI_TEST_POSTGRES_URL", async () => {
+const missing = missingPostgres();
+if (missing.length && process.env.LOKI_ENTERPRISE_SIMULATION !== "1") {
+  lines.push("SKIP T8 the postgres adapter conformance: missing local " + missing.join(", "));
+} else await leg("T8 the postgres adapter conforms on a private loopback cluster", async () => {
+  yes(missing.length === 0, "missing required local PostgreSQL tools: " + missing.join(", "));
+  await withPostgres(T, async (url, password) => {
     const p = place(fresh(), { target: { ...target, database: { provider: "postgres" } }, secrets: { POSTGRES_ADMIN_URL: url } });
-    eq(await adapters.databaseConformance(adapters.DATABASE_ADAPTERS.postgres, p), [], "conformance");
+    const findings = await adapters.databaseConformance(adapters.DATABASE_ADAPTERS.postgres, p);
+    eq(findings.map((finding: string) => finding.split(password).join("[redacted]")), [], "conformance");
   });
-} else {
-  lines.push("SKIP T8 the postgres adapter conformance: LOKI_TEST_POSTGRES_URL is not set");
-}
+}, "local PostgreSQL");
 console.log(lines.join("\n"));
 process.exit(lines.some((l) => l.startsWith("FAIL")) ? 1 : 0);

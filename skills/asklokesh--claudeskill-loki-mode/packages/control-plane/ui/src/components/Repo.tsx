@@ -13,15 +13,18 @@ import { Button, FoldLine, MenuButton, PageHead, Tabs, type MenuItem } from "./C
 import { HolesLine } from "./Holes";
 import { Icon } from "./Icon";
 import { KnowledgeLine } from "./Knowledge";
+import { OrgReady } from "./OrgReady";
+import { RepoLevel } from "./RepoLevel";
+import { VerifySetupView } from "./VerifySetup";
 import { LabelWord, StateWord } from "./LabelWord";
-import { Delivery } from "./Learning";
+import { Delivery, hasLocalRehearsalLearning } from "./Learning";
 import { Mark } from "./Mark";
 import { MoveTab, useHasMove } from "./Moves";
 import { Practice } from "./Practice";
 import { IssuesCard } from "./RepoIssues";
 import { DAY30, getRepoCounts, isProven, needLine, RepoSeal } from "./Repos";
-import { useFrame } from "./Shell";
-import { AsOf, Empty, ErrorNote, Loading, metWords, STATE_WORD, Time, proofWord } from "./Status";
+import { NEW_WORK, useFrame } from "./Shell";
+import { AsOf, Empty, ErrorNote, Loading, metWords, STATE_WORD, Time, Unread, proofWord } from "./Status";
 import { ListRow, ListRows } from "./Table";
 import { WideForRepo } from "./Wide";
 
@@ -31,7 +34,7 @@ const NO_COPY = "This Hub has no copy of this repository. Connect its folder to 
 
 /** The whole repository's counts, from the server: the rows below are only the pages read so far. */
 export interface RepoTotals { waiting: number; ready: number; running: number; all: number; proven?: number; merged30?: number }
-export interface RepoData { totals?: RepoTotals; work: WorkItem[] | null; workErr: string | null; know: RepoKnowledge | null; knowErr: string | null; imported?: ImportedRun[] }
+export interface RepoData { totals?: RepoTotals; work: WorkItem[] | null; workErr: string | null; know: RepoKnowledge | null; knowErr: string | null; imported?: ImportedRun[]; /** side reads that failed, each in words */ unread?: string[] }
 
 /** The Open issues of one repository, keyed by it: going to another repository's page mounts a new list (fresh list, selection and result),
  *  so a start still in flight on the old one can never fill the new page with the old repository's issues or answer. */
@@ -119,6 +122,7 @@ interface RepoViewProps {
   issues?: ReactNode;
   /** wide changes that include this repository (WideForRepo) */
   wide?: ReactNode;
+  readiness?: ReactNode;
   hasMove?: boolean;
   /** when the work shown is a kept copy, the time it was read */
   asOf?: number | null;
@@ -141,13 +145,19 @@ function More({ onMore }: { onMore: () => void }) {
 }
 
 /** The repository page, pure in its props, so a test can draw it from fixed data. */
-export function RepoView({ name, d, tab = "work", part = null, folder = false, onShowWork, onHandIn, issues, wide, hasMove = false, asOf = null, onRetry, onMore }: RepoViewProps) {
-  useFrame({ title: name, repo: name, ownMain: !!onHandIn });
+const readinessRepo = /^(?:([a-z0-9.-]+(?::[0-9]{1,5})?)\/)?([a-z0-9_.-]+\/[a-z0-9_.-]+)$/i;
+
+export function RepoView({ name, d, tab = "work", part = null, folder = false, onShowWork, onHandIn, issues, wide, readiness, hasMove = false, asOf = null, onRetry, onMore }: RepoViewProps) {
   const work = d.work, now = Date.now();
   const count = (s: WorkItem["state"]): number => work?.filter((w) => w.state === s).length ?? 0;
   const t: RepoTotals | null = d.totals ?? (work ? { waiting: count("waiting"), ready: count("ready"), running: count("running"), proven: work.filter(isProven).length, all: work.length, merged30: work.filter((w) => w.state === "merged" && inLast30(w, now)).length } : null);
   const code = name.includes("/") && !folder;
-  const start = onHandIn ? <Button kind="main" icon="plus" onClick={() => onHandIn(name)}>Start work here</Button> : null;
+  const qualified = readinessRepo.exec(name), checksRepo = qualified?.[1]?.toLowerCase() === "github.com" ? qualified[2]! : name;
+  // what waits for a person comes before starting more
+  const owed = t ? t.waiting + t.ready : 0;
+  const start = onHandIn ? <Button kind={owed ? "quiet" : "main"} icon="plus" onClick={() => onHandIn(name)}>{NEW_WORK}</Button> : null;
+  const review = owed ? <Button kind="main" href={href.state("needs", { repo: name })}>Review {owed} that {owed === 1 ? "needs" : "need"} you</Button> : null;
+  useFrame({ title: name, repo: name, ownMain: !!onHandIn || !!review });
   const more: MenuItem[] = [
     ...(/^[\w.-]+\/[\w.-]+$/.test(name) ? [{ label: "Open on GitHub", icon: "ext" as const, onSelect: () => { window.open(`https://github.com/${name}`, "_blank", "noopener,noreferrer"); } }] : []),
     { label: "Copy name", icon: "copy", onSelect: () => { void copyText(name); } },
@@ -161,20 +171,23 @@ export function RepoView({ name, d, tab = "work", part = null, folder = false, o
     <>
       <div className="lk-pad lk-nobot lk-long">
         <PageHead title={name} seal={t ? <RepoSeal size="page" c={t} /> : undefined}
-          facts={t ? <span>{needLine({ needs: t.waiting + t.ready, running: t.running, merged30: t.merged30, all: t.all })}</span> : undefined} actions={<>{start}<MenuButton ariaLabel="More" items={more} /></>} />
+          facts={t ? <span>{needLine({ needs: t.waiting + t.ready, running: t.running, merged30: t.merged30, all: t.all })}</span> : undefined} actions={<>{review}{start}<MenuButton ariaLabel={`More actions for ${name}`} items={more} /></>} />
       </div>
-      <Tabs label="Repository" current={tab} tabs={tabs} />
+      <Tabs label={`Repository sections for ${name}`} current={tab} tabs={tabs} />
       {tab === "issues" ? <div className="lk-scroll">{issues ?? null}</div>
         : tab === "about" ? (
           <div className="lk-scroll lk-pad" tabIndex={0} aria-label="About this repository">
             {name ? (
               <>
                 <GuideIntro repo={name} />
+                {readiness}
                 <GuideLine {...line("guide")} />
-                <ChecksLine {...line("checks")} />
+                {!folder && checksRepo.split("/").length > 2 ? <FoldLine label="Checks" state="Code host setup" open={part === "checks"} onToggle={line("checks").onToggle}>
+                  <VerifySetupView repo={name} st={{ data: null, err: null, loading: false }} noAction={false} onNoAction={() => {}} onRefresh={() => {}} />
+                </FoldLine> : <ChecksLine {...line("checks")} repo={checksRepo} />}
                 <HolesLine {...line("holes")} />
                 <KnowledgeLine {...line("knowledge")} noCopy={d.knowErr === NO_COPY} />
-                {part === "knowledge" && d.knowErr !== NO_COPY ? knowledgeCard(d) : null}
+                {part === "knowledge" && !hasLocalRehearsalLearning() && d.knowErr !== NO_COPY ? knowledgeCard(d) : null}
                 <FoldLine label="Live" state={code ? "Where it runs and the last release" : null} quiet={code ? undefined : "Loki recorded no code host for this folder, so there is nothing to take live."} open={part === "live"} onToggle={line("live").onToggle}>
                   {code ? <Delivery key={name} repo={name} /> : null}
                 </FoldLine>
@@ -194,13 +207,13 @@ export function RepoView({ name, d, tab = "work", part = null, folder = false, o
               {d.workErr ? <ErrorNote title="The work could not be read" what={d.workErr} action={onRetry ? <Button onClick={onRetry}>Try again</Button> : undefined} /> : null}
               {!work ? (d.workErr ? null : <Loading what="Reading the work" />)
                 : work.length ? <><ListRows label="Work">{work.map(workRow)}</ListRows>{onMore ? <More key={work.length} onMore={onMore} /> : null}</>
-                : <Empty icon="work" title="Nothing has been done here yet." action={start ?? undefined}>{null}</Empty>}
+                : d.workErr ? null : <Empty icon="work" title="No work in this repository" action={code ? <Button href={href.repo(name, "issues")}>Review open issues</Button> : undefined}>{start ? `Press ${NEW_WORK} above to start the first.` : null}</Empty>}
+              {d.unread?.length ? <div className="lk-pad"><Unread what={`Not read: ${d.unread.join(" and ")}.`} retry={onRetry} /></div> : null}
               {importedPart(d.imported)}
               {name ? (
                 <div className="lk-pad">
-                  <div className="lk-list-head"><h2>About this repository</h2><a className="lk-link" href={href.repo(name, "about")}>Open About</a></div>
+                  <div className="lk-list-head"><h2>About this repository</h2></div>
                   <GuideIntro repo={name} />
-                  <p className="lk-f2">Its guide, its safety checks, its known holes, what Loki knows about it and where it runs.</p>
                 </div>
               ) : null}
             </div>
@@ -219,13 +232,14 @@ export function Repo({ name, tab = "work", part = null, folder = false, onShowWo
   const list = useWorkIndex({ repo: name, state: "all", limit: 50 }, `${tick}.${again}`);
   // what the pages of the list cannot say: how many are proven, and how many were merged lately
   const [extra, setExtra] = useState<{ proven?: number; merged30?: number }>({});
+  const [lost, setLost] = useState({ extra: false, imported: false });
   useEffect(() => {
     if (!name) return;
     let alive = true;
     const since = new Date(Date.now() - DAY30).toISOString();
     Promise.all([getRepoCounts(), getWorkIndex({ repo: name, state: "merged", since, limit: 1 })])
-      .then(([c, m]) => { if (alive) setExtra({ proven: c.repos.find((r) => r.repo.toLowerCase() === name.toLowerCase())?.proven, merged30: m.total }); })
-      .catch(() => undefined); // the list says what could not be read
+      .then(([c, m]) => { if (alive) setExtra({ proven: c.repos.find((r) => r.repo.toLowerCase() === name.toLowerCase())?.proven, merged30: m.total }); setLost((o) => ({ ...o, extra: false })); })
+      .catch(() => { if (alive) setLost((o) => ({ ...o, extra: true })); });
     return () => { alive = false; };
   }, [name, tick, again]);
   const s = list.data?.states;
@@ -236,10 +250,11 @@ export function Repo({ name, tab = "work", part = null, folder = false, onShowWo
   useEffect(() => {
     if (!name) return;
     let alive = true;
-    ownsHub().then((owner) => (owner ? getImported(name) : null)).then((r) => { if (alive && r) setD((o) => ({ ...o, imported: r.runs })); }).catch(() => undefined); // the route is this machine's owner's only; an older Hub has no such answer
+    ownsHub().then((owner) => (owner ? getImported(name) : null)).then((r) => { if (alive && r) setD((o) => ({ ...o, imported: r.runs })); if (alive) setLost((o) => ({ ...o, imported: false })); })
+      .catch((e: unknown) => { if (alive) setLost((o) => ({ ...o, imported: !(e instanceof HttpError && (e.status === 403 || e.status === 404)) })); }); // the route is this machine's owner's only; an older Hub has no such answer
     return () => { alive = false; };
-  }, [name, tick]);
-  const wantKnow = part === "knowledge";
+  }, [name, tick, again]);
+  const wantKnow = part === "knowledge" && !hasLocalRehearsalLearning();
   useEffect(() => {
     if (!name || !wantKnow) return;
     let alive = true;
@@ -249,7 +264,9 @@ export function Repo({ name, tab = "work", part = null, folder = false, onShowWo
       .catch((e: unknown) => put({ know: null, knowErr: e instanceof HttpError && e.code === "repo_unknown" ? NO_COPY : (e as Error).message }));
     return () => { alive = false; };
   }, [name, wantKnow]);
-  return <RepoView name={name} d={{ ...d, work: seen?.rows ?? null, totals: seen?.totals, workErr: list.error }} tab={tab} part={part} folder={folder} onShowWork={onShowWork} onHandIn={onHandIn} hasMove={hasMove} asOf={live ? null : asOf} onMore={list.hasMore && !list.loading ? list.more : undefined} onRetry={() => { setAgain((n) => n + 1); list.retry(); }}
+  const scanRepo = !folder && tab === "about" ? readinessRepo.exec(name) : null;
+  return <RepoView name={name} d={{ ...d, work: seen?.rows ?? null, totals: seen?.totals, workErr: list.error, unread: [...(lost.extra ? ["how many pieces are proven and merged lately"] : []), ...(lost.imported ? ["runs imported from another machine"] : [])] }} tab={tab} part={part} folder={folder} onShowWork={onShowWork} onHandIn={onHandIn} hasMove={hasMove} asOf={live ? null : asOf} onMore={list.hasMore && !list.loading ? list.more : undefined} onRetry={() => { setAgain((n) => n + 1); list.retry(); }}
     wide={tab === "work" && !folder ? <WideForRepo repo={name} /> : null}
+    readiness={scanRepo ? <><RepoLevel repo={scanRepo[2]!} /><OrgReady repo={scanRepo[2]} host={scanRepo[1]?.toLowerCase()} /></> : null}
     issues={folder ? <Empty icon="list" title="No issues to list">Loki recorded no GitHub repository for this folder, so it has no issues to list.</Empty> : issuesCard(name)} />;
 }

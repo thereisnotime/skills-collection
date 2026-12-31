@@ -24,6 +24,7 @@ export const events = sqliteTable("events", {
 }, (t) => [
   primaryKey({ columns: [t.sourceId, t.runId, t.seq] }),
   index("events_run_seq").on(t.runId, t.seq),
+  index("events_run_type").on(t.runId, t.type, t.seq), // SQLite holds no statistics here and walked every event of a type for each chunk of runs
   index("events_type_ts").on(t.type, t.ts),
   index("events_received").on(t.receivedAt),
 ]);
@@ -33,6 +34,7 @@ export const runs = sqliteTable("runs", {
   sourceId: text("source_id").notNull(),
   runId: text("run_id").notNull(),
   originRepo: text("origin_repo"),
+  originHost: text("origin_host"), // Original Git authority at run start. Older runs have no recorded host.
   issueRef: text("issue_ref"),
   taskSource: text("task_source"),
   provider: text("provider"),
@@ -214,10 +216,11 @@ export const prState = sqliteTable("pr_state", {
 });
 
 // A person's "I have seen this" on a piece of work, kept on the server so every browser agrees. The row holds only for the attempt it was given on:
-// a later attempt (a different run id) takes the work back to Needs you without anyone removing the row.
+// a later source or run takes the work back to Needs you without anyone removing the row.
 export const workAcks = sqliteTable("work_acks", {
   workId: text("work_id").primaryKey(), // the id GET /v1/work gives the piece of work
   runId: text("run_id").notNull(),
+  sourceId: text("source_id"), // null for pre-upgrade marks whose original source cannot be proven
   actor: text("actor").notNull(),
   at: text("at").notNull(),
 });
@@ -405,6 +408,21 @@ export const spendCaps = sqliteTable("spend_caps", {
   setAt: text("set_at").notNull(),
 }, (t) => [primaryKey({ columns: [t.orgId, t.scope, t.subject] })]);
 
+// What a run was told it may spend under a cap or a pool, held until the run's own cost is known (db/caps.ts). month: the cap month it counts in.
+export const budgetReservations = sqliteTable("budget_reservations", {
+  orgId: text("org_id").notNull(),
+  runId: text("run_id").notNull(),
+  grp: text("grp").notNull(), // the goal whose parts share this hold, else the run id
+  caller: text("caller").notNull(), // "owner", or "run:<item>" for a queue worker's run token
+  person: text("person"),
+  repo: text("repo"),
+  usdMicros: integer("usd_micros").notNull(),
+  seenMicros: integer("seen_micros").notNull(), // what the run had reported when this was granted
+  endedSeen: text("ended_seen"), // the end it had reported then (a resume)
+  month: text("month").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (t) => [primaryKey({ columns: [t.orgId, t.runId] })]);
+
 // Where an organisation lets its code be sent (#997, db/endpoints.ts): the hosts of the model endpoints an admin listed. No row: no list, every endpoint.
 export const modelEndpoints = sqliteTable("model_endpoints", {
   orgId: text("org_id").notNull(),
@@ -504,6 +522,7 @@ export const apiTokens = sqliteTable("api_tokens", {
 // item's key can be queued again, as the file queue lets a processed ref be added again). The lease token is stored only as its sha256.
 export const queueOperationKeys = sqliteTable("queue_operation_keys", {
   digest: text("digest").primaryKey(),
+  startReceipt: text("start_receipt"),
 });
 
 export const queueItems = sqliteTable("queue_items", {
@@ -556,8 +575,8 @@ export const queueItems = sqliteTable("queue_items", {
 export const campaigns = sqliteTable("campaigns", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
-  kind: text("kind").notNull().default("issues"), // issues: each item is an issue | instruction: one instruction applied to each item's repository checkout
-  instruction: text("instruction"), // kind instruction: the text, stored once here and never copied into an item
+  kind: text("kind").notNull().default("issues"), // issues: each item is an issue. instruction is only found on stored rows: a create with it is refused (loki wide)
+  instruction: text("instruction"), // only on stored rows of kind instruction: its text
   specSha256: text("spec_sha256").notNull(),
   state: text("state").notNull(),
   sealed: integer("sealed").notNull().default(0),
@@ -586,7 +605,7 @@ export const campaignItems = sqliteTable("campaign_items", {
   seq: integer("seq").notNull(),
   ref: text("ref").notNull(),
   repo: text("repo").notNull(),
-  path: text("path"), // kind instruction: the local checkout the worker runs in (its working directory only)
+  path: text("path"), // only on stored rows of kind instruction: the local checkout the worker ran in
   state: text("state").notNull(),
   queueItemId: text("queue_item_id"),
   changeId: text("change_id"),
@@ -1136,6 +1155,11 @@ export const toolServers = sqliteTable("tool_servers", {
   removedAt: text("removed_at"),
   lastTest: text("last_test"),
   realAt: text("real_at"),
+  catalog: text("catalog"),
+  fields: text("fields"),
+  writes: integer("writes").notNull().default(0),
+  state: text("state"),
+  uses: text("uses"),
 }, (t) => [uniqueIndex("tool_servers_name").on(t.orgId, t.name)]);
 export const toolRules = sqliteTable("tool_rules", {
   serverId: text("server_id").notNull(),
@@ -1143,7 +1167,35 @@ export const toolRules = sqliteTable("tool_rules", {
   rule: text("rule").notNull(),
   by: text("by").notNull(),
   at: text("at").notNull(),
+  seen: text("seen"),
 }, (t) => [primaryKey({ columns: [t.serverId, t.tool] })]);
+/** The sealed token of one connection (db/tool_tokens.ts). version: a write that names the one it read loses to a newer one. */
+export const toolTokens = sqliteTable("tool_tokens", {
+  orgId: text("org_id").notNull(),
+  serverId: text("server_id").notNull(),
+  sealed: text("sealed").notNull(),
+  expiresAt: text("expires_at"),
+  version: integer("version").notNull().default(0),
+  updatedAt: text("updated_at").notNull(),
+}, (t) => [primaryKey({ columns: [t.orgId, t.serverId] })]);
+/** A sign-in to an outside tool that has not come back yet: the state is kept as its sha256, what it needs on return is sealed. */
+export const toolSignIns = sqliteTable("tool_sign_ins", {
+  stateHash: text("state_hash").primaryKey(),
+  orgId: text("org_id").notNull(),
+  serverId: text("server_id").notNull(),
+  by: text("by").notNull(),
+  sealed: text("sealed").notNull(),
+  at: text("at").notNull(),
+});
+export const toolItems = sqliteTable("tool_items", {
+  orgId: text("org_id").notNull(),
+  sourceId: text("source_id").notNull(),
+  runId: text("run_id").notNull(),
+  serverId: text("server_id").notNull(),
+  link: text("link").notNull(),
+  at: text("at").notNull(),
+  notedAt: text("noted_at"),
+}, (t) => [primaryKey({ columns: [t.orgId, t.sourceId, t.runId, t.serverId, t.link] })]);
 export const toolCalls = sqliteTable("tool_calls", {
   id: text("id").primaryKey(),
   orgId: text("org_id").notNull(),
@@ -1159,6 +1211,19 @@ export const toolCalls = sqliteTable("tool_calls", {
   traceId: text("trace_id").notNull(),
   at: text("at").notNull(),
 }, (t) => [index("tool_calls_run").on(t.runId)]);
+export const toolResults = sqliteTable("tool_results", {
+  callId: text("call_id").primaryKey(),
+  orgId: text("org_id").notNull(),
+  text: text("text").notNull(),
+  at: text("at").notNull(),
+});
+export const toolStatusReads = sqliteTable("tool_status_reads", {
+  serverId: text("server_id").notNull(),
+  tool: text("tool").notNull(),
+  statusTool: text("status_tool").notNull(),
+  by: text("by").notNull(),
+  at: text("at").notNull(),
+}, (t) => [primaryKey({ columns: [t.serverId, t.tool] })]);
 export const signals = sqliteTable("signals", {
   id: text("id").primaryKey(),
   orgId: text("org_id").notNull(),
@@ -1648,3 +1713,10 @@ export const targets = sqliteTable("targets", {
   by: text("by").notNull(),
   at: text("at").notNull(),
 });
+// The packages of a repository's scans, for version drift (server/drift_facts.ts).
+export const holePackages = sqliteTable("hole_packages", {
+  orgId: text("org_id").notNull(), repo: text("repo").notNull(), ecosystem: text("ecosystem").notNull(), name: text("name").notNull(),
+  version: text("version").notNull(), file: text("file").notNull(), firstSeen: text("first_seen").notNull(), scanId: text("scan_id").notNull(),
+}, (t) => [primaryKey({ columns: [t.orgId, t.repo, t.file, t.ecosystem, t.name, t.version] })]);
+// A limit a person set on the cost of one accepted change. No row: no limit.
+export const costLimits = sqliteTable("cost_limits", { orgId: text("org_id").primaryKey(), usd: real("usd").notNull(), by: text("by").notNull(), at: text("at").notNull() });

@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Recurring jobs in the Hub (routes/lines.ts, lines_keeper.ts, db/lines.ts; the code calls a job a line) through the real Hub app, a throwaway store and a spawn
 // stub. New file: no fixture owns a job that repeats. Run with a throwaway HOME: bun lines-hub.ts <repo root> <scratch dir>
 // What each leg holds to (a leg turns red only on its own plant):
@@ -47,7 +48,7 @@ const { createApp } = await import(`${cp}/server/app.ts`);
 const { openDb } = await import(`${cp}/db/migrate.ts`);
 const wk = await import(`${cp}/server/lines_keeper.ts`), { startKeeper } = wk;
 const tn = await import(`${cp}/db/tenancy.ts`);
-const { lineId } = await import(`${cp}/db/lines.ts`);
+const { lineId, startValuesOf } = await import(`${cp}/db/lines.ts`);
 const { cardDir } = await import(`${cp}/../../../loki-ts/src/e10ext/repomemory.ts`);
 const { writeLineNew } = await import(`${root}/loki-ts/src/lines/line_file.ts`);
 
@@ -231,6 +232,11 @@ const traceOf = (id: string, cause: string) => (sqlite.query("select trace_id t 
 ins("r3", traceOf(hourly, "once"), null, "VERIFIED", { started_by: "job:hourly", actor: "me" });
 const f3 = await shown("hourly");
 say("L10 only runs with a price are counted in the cost, and refused starts are no runs", f3.usd_total === 6 && f3.usd_runs === 2 && f3.runs_total === count(hourly) && f3.runs.find((r: any) => r.run?.run_id === "r3").usd === null && (await shown("old-nightly")).runs_total === 0, [f3.usd_total, f3.usd_runs, f3.runs_total]);
+// a second firing that joined the same queued work shares its trace: the run and its cost still count once
+sqlite.query("insert into line_firings (id, line_id, org_id, due_at, cause, state, trace_id) values ('joined', ?, 'main', '2000-01-01T00:00:00.000Z', 'schedule', 'fired', ?)").run(hourly, tr[1]!);
+const f3j = await shown("hourly");
+say("L10 two starts of one run count its cost once", f3j.usd_total === 6 && f3j.usd_runs === 2 && startValuesOf(sqlite, hourly, "main").filter((r: any) => r.cost_usd === 4).length === 1, [f3j.usd_total, f3j.usd_runs]);
+sqlite.query("delete from line_firings where id = 'joined'").run();
 ins("r4", traceOf(hook, "webhook"), null, "FAILED", { started_by: "job:hook", actor: "me" });
 const f4 = await shown("hook");
 say("L5 a failed last run turns the job red, with a link to that run", f4.lamp === "red" && f4.lamp_word === "Needs a look" && f4.actions[0].path === "#run/s/r4" && !(await cards()).some((n) => n.id === `job:${hook}`), [f4.lamp, f4.lamp_why, f4.actions]);
@@ -385,6 +391,10 @@ say("L22 a second organisation cannot read the first one's problems", problemsOf
 setClosing(sqlite, alertPr0[0].id, { state: "stopped" }, null);
 const alertAgain = await sendAlert(amBody("HighErrors", "firing", alertStartsAt), "tok_alert_123");
 say("L19 a problem that had stopped starts again, with times 1", alertAgain.body.fired === true && alertStarts().length === alertN1 + 1 && problemsOf(sqlite, alerts, null)[0].times === 1, [alertAgain, problemsOf(sqlite, alerts, null)[0]]);
+// no card was opened and no error count exists: the arrival itself sees that the earlier fix has been live past its window
+sqlite.query("update app_problems set live_at = ? where id = ?").run(new Date(Date.now() - 25 * 3_600_000).toISOString(), alertPr0[0].id);
+const alertLate = await sendAlert(amBody("HighErrors", "firing", alertStartsAt), "tok_alert_123");
+say("L22 the same alert after its fix was live past the window starts one new piece of work", alertLate.status === 200 && alertLate.body.fired === true && getProblem(sqlite, alertPr0[0].id, "main")!.times === 1, alertLate);
 const alertOffed = await call("POST", `/v1/jobs/${alerts}/off`, "owner-token", "{}"), alertN2 = alertStarts().length;
 const alertOffCall = await sendAlert(amBody("NewTrouble", "firing", alertStartsAt), "tok_alert_123");
 say("L23 switch off stops new work", alertOffed.status === 200 && alertOffCall.body.fired === false && alertStarts().length === alertN2 && problemsOf(sqlite, alerts, null).length === 1, [alertOffed.status, alertOffCall.body]);
@@ -422,7 +432,7 @@ const lookLine = lineId(key, "look-after-web"), lookFix = sqlite.query("select p
   rr.appendRun(rec, { ev: "start", run_id: "e10-lookfix", host_id: "h", source_id: "s", issue: null, kind: "user", branch: "loki/e10-lookfix", path: repo, started_at: "2026-12-22T08:00:00Z" });
   ins("e10-lookfix", lookFix.t, 0.5, "VERIFIED", { pr_url: "https://github.com/acme/web/pull/3" });
   const notYet = await look("GET", "web");
-  ledger.appendShip(rec, { id: ledger.newShipId(new Date()), kind: "deploy", at: new Date().toISOString(), target: "web", environment: "production", commit: tip, by: "ann", data: { end: "accepted", rehearsal: false, now: { commit: tip, state: "live", healthy: true, url: null } } });
+  ledger.appendShip(rec, { id: ledger.newShipId(new Date()), kind: "deploy", at: new Date().toISOString(), target: "web", environment: "production", commit: tip, by: "ann", data: { ids: { run: "e10-lookfix" }, trace_id: lookFix.t, end: "accepted", rehearsal: false, now: { commit: tip, state: "live", healthy: true, url: null } } });
   const live = await look("GET", "web"), at = (x: any) => x.body.problems?.find((p: any) => p.id === lookFix.id);
   say("L23 a fix whose build is live reads as live from its own receipt, with no stored outcome of its pull request", at(notYet)?.state === "fix_proposed" && at(live)?.state === "live" && /The fix is live/.test(at(live)?.say ?? "") && !/T\d\d:/.test(at(live)?.say ?? ""), [at(notYet), at(live)]);
 }
@@ -490,6 +500,19 @@ say("L0 what a person reads says job, never line", !/\blines?\b/i.test(words.rep
   const seen = [row?.label, row?.runs?.[0]?.label, row?.proof?.label, row?.lines?.label, page.effective_verdict, page.display_label, listed?.effective_verdict];
   say("S1 stopped by a person never shows FAILED", !seen.some((w) => /FAILED|failed/.test(String(w))) && page.effective_verdict === "CANCELLED" && row?.label === "CANCELLED", seen);
   s.close?.();
+}
+// a job owner who lost the role and was given it back starts nothing until the job is turned on again
+{
+  tn.setMembership(a.db, { orgId: "main", userId: "ann", role: "admin" });
+  await yes("hourly", 0);
+  tn.removeMembership(a.db, { orgId: "main", userId: "ann" });
+  tn.setMembership(a.db, { orgId: "main", userId: "ann", role: "admin" });
+  const fire = (ms: number) => wk.fireNow(ctxOf(a.db), hourly, { due_at: iso(ms), cause: "once", by: null });
+  const before = await fire(100 * H);
+  say("a restored owner's old job waits for a new yes", before.state === "refused" && /withdrawn/.test(before.note ?? ""), before);
+  await yes("hourly", 0);
+  const after = await fire(101 * H);
+  say("turned on again, the permission reads as given", !/withdrawn/.test(after.note ?? ""), after);
 }
 q.close?.();
 here.close?.();

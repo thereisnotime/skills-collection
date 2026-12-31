@@ -1,7 +1,9 @@
+import "./home-guard.ts";
 // Driver for tests/min/verify-pr.sh: the verify-pr rules (loki-ts/src/commands/verify_pr.ts, contrib/verify_pr_f2p.ts) through judgePr with a fake
 // sandbox, plus the pure helpers (image pick, install plan, own test groups, check run text, result file reading). No docker, no network, no gh.
 // Prints "PASS: <leg>" or "FAIL: <leg>: <why>", then "VPR-DONE". Usage: bun verify-pr.ts <repo root> <tmp dir>
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
@@ -89,6 +91,17 @@ const headChange = { "src/calc.ts": "export function double(x: number) { return 
   expect("T1h review access, an open finding and same-author tests need different follow-ups",
     [unread, held, clear].map(r => vp.prDecision(r.res).follow_up).join() === "restore_review_access,resolve_review_findings,seek_independent_check", "review routing");
 }
+// HIST8b: the pages `gh api --paginate` prints are joined without touching review text. The count alone cannot show that, so the parsed rows are read.
+{
+  const h = await import(join(ROOT!, "loki-ts/src/commands/verify_pr_history.ts")), bin = join(TMP!, "gh-pages"), said = "see a][b";
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf '%s' '[{"user":{"login":"a"},"body":"${said}"}][{"user":{"login":"b"},"body":""}]'\n`); chmodSync(join(bin, "gh"), 0o755);
+  const parse = JSON.parse, bodies: string[] = [];
+  JSON.parse = ((t: string, r?: any) => { const v = parse(t, r); if (Array.isArray(v)) bodies.push(...v.map((x) => x?.body)); return v; }) as typeof JSON.parse;
+  let n: number | null = null;
+  try { n = h.reviewsByOthers("o/r", 1, { author: { login: "dev" }, reviews: [{ author: { login: "a" }, body: said }] }, { PATH: `${bin}:${process.env["PATH"]}`, HOME: TMP! }, "github.com"); } finally { JSON.parse = parse; }
+  expect("HIST8b two pages of reviews are both counted and `][` inside a review stays as written", n === 2 && bodies.includes(said), JSON.stringify([n, bodies]));
+}
 // HIST1-HIST6 (#917): the replay of merged pull requests. Three made-up ones go through the real rules: #11 its test proves it (TESTED), #12 a person merged and a
 // test of the package that passes on base fails on it (FAILED, a wrong hold), #13 has no test (NOT PROVEN, nothing to run).
 {
@@ -103,7 +116,7 @@ const headChange = { "src/calc.ts": "export function double(x: number) { return 
   };
   const ten = Array.from({ length: 10 }, (_, i) => ({ number: 50 - i, title: "t", body: "", mergedAt: `2026-04-${10 + i}T00:00:00Z`, others: i < 3 ? 1 : i < 6 ? 0 : null }));
   const seven = h.pickMerged(ten, 10, "o/r"), counted = h.summaryLines(h.summarize("o/r", 10, [], [11, 12, 13].map((number) => ({ number, label: "TESTED" })), seven.not_judged), false);
-  expect("HIST7 of ten merges only the three somebody else reviewed are judged, and the seven others are counted", seven.prs.length === 3 && seven.not_judged.length === 7 && counted.includes("  3 judged, 7 merged without review, not judged."), JSON.stringify([seven, counted])); // plant: judge a merge with no review
+  expect("HIST7 of ten merges only the three somebody else reviewed are judged, and the seven others are counted", seven.prs.length === 3 && seven.not_judged.length === 7 && counted.includes("  3 judged, 7 with no review by somebody else that could be read, not judged."), JSON.stringify([seven, counted])); // plant: judge a merge with no review
   let calls = 0, clock = 0;
   const job = { schema: "loki.verify-pr-history/1", repo: "o/r", pid: 1, started_at: "t", ended_at: null, prs: picked.prs, reverted: picked.reverted, not_judged: [], expected_s: 1 };
   const sum = await h.replay(dir, job, (ref: { number: number }) => { calls++; return prs[ref.number]!(); }, () => {}, () => (clock += 30_000));
@@ -111,7 +124,7 @@ const headChange = { "src/calc.ts": "export function double(x: number) { return 
   expect("HIST2 one result file per pull request, with its label", files.join() === "TESTED,FAILED,NOT PROVEN", files.join());
   expect("HIST3 the summary counts the wrong hold among the merged ones and the NOT PROVEN one, with counts", JSON.stringify([sum.wrong_holds, sum.not_proven]) === JSON.stringify([{ count: 1, of: 3, prs: [12] }, { count: 1, of: 3, nothing_to_run: 1 }]), JSON.stringify(sum));
   const text = h.summaryLines(sum, false).join("\n");
-  const breakdown = h.summarize("o/r", 5, [], [
+  const byRunner = h.summarize("o/r", 5, [], [
     { number: 1, label: "TESTED", result: { runner: "node", verdict: "TESTED" } },
     { number: 2, label: "BLOCKED", result: { runner: "python", blocked: true, obstacle: "dependencies" } },
     { number: 3, label: "NOT PROVEN", no_proof: true, result: { runner: "private-path", noProof: true } },
@@ -119,11 +132,11 @@ const headChange = { "src/calc.ts": "export function double(x: number) { return 
   const empty = h.summaryLines(h.summarize("o/r", 1, [], [], [1]), false).join("\n");
   expect("HIST3b runner, setup and proof gaps reconcile without guessing a stack or treating unjudged work as a pass",
     sum.by_runner.some((g: any) => g.runner === "node" && g.by_basis.author_tests_only === 1) &&
-    breakdown.by_runner[0].by_basis.author_tests_only === 1 && breakdown.by_runner[1].by_basis.dependencies === 1 &&
-    breakdown.by_runner[2].runner === "unknown" && breakdown.by_runner[2].no_proof === 1 &&
-    breakdown.judged + breakdown.blocked + breakdown.pending + breakdown.not_judged.count === breakdown.asked &&
-    breakdown.pending === 1 && !JSON.stringify(breakdown).includes("private-path") && empty.includes("unknown") && !empty.includes("%"),
-    JSON.stringify([breakdown, empty]));
+    byRunner.by_runner[0].by_basis.author_tests_only === 1 && byRunner.by_runner[1].by_basis.dependencies === 1 &&
+    byRunner.by_runner[2].runner === "unknown" && byRunner.by_runner[2].no_proof === 1 &&
+    byRunner.judged + byRunner.blocked + byRunner.pending + byRunner.not_judged.count === byRunner.asked &&
+    byRunner.pending === 1 && !JSON.stringify(byRunner).includes("private-path") && empty.includes("unknown") && !empty.includes("%"),
+    JSON.stringify([byRunner, empty]));
   const unavailable = { verdict: "NOT PROVEN", blocked: false, merge: { state: "unknown" } };
   const gaps = h.summarize("o/r", 4, [], [
     { number: 1, label: "NOT PROVEN", result: unavailable },
@@ -136,7 +149,7 @@ const headChange = { "src/calc.ts": "export function double(x: number) { return 
     gaps.by_runner[0].blocked === 3 && gaps.by_runner[0].by_basis.merge_unavailable === 1 &&
     gaps.judged === 1 && gaps.wrong_holds.of === 1 && gaps.not_proven.of === 1 && gaps.not_proven.count === 0,
     JSON.stringify(gaps));
-  expect("HIST4 the summary prints both rates and no rate for a wrong VERIFIED", /Wrong holds: 1 of 3 \(33%\): #12\./.test(text) && /NOT PROVEN: 1 of 3 \(33%\), 1 of them/.test(text) && !/false.verified/i.test(text) && !/wrong change[^.]*\d/.test(text) && /no number is given/.test(text), text);
+  expect("HIST4 historical proxy is distinguished from ground truth and has no wrong approval rate", /Historical wrong-hold proxy: 1 of 3 \(33%\): #12\./.test(text) && /do not establish correctness/.test(text) && /NOT PROVEN: 1 of 3 \(33%\), 1 of them/.test(text) && !/false.verified/i.test(text) && !/wrong change[^.]*\d/.test(text) && /no number is given/.test(text), text);
   await h.replay(dir, job, () => { calls++; return prs[11]!(); }, () => {});
   expect("HIST5 a second run keeps what is done", calls === 3 && h.secondsPerPr(dir).seconds === 30 && h.defaultN(30) === 120, `${calls} ${JSON.stringify(h.secondsPerPr(dir))}`);
   const skew = join(TMP!, "history-skew");
@@ -163,8 +176,8 @@ const headChange = { "src/calc.ts": "export function double(x: number) { return 
     ],
   };
   const offline = () => { throw new Error("scoring must never request a replay"); };
-  const score = (input: unknown) => {
-    writeFileSync(join(dir, "synthetic.json"), JSON.stringify(input));
+  const score = (input: unknown, raw = JSON.stringify(input)) => {
+    writeFileSync(join(dir, "synthetic.json"), raw);
     let json = "", error = "";
     const code = h.runHistory(["--history", "score", "synthetic.json"], dir, "github.com", { list: offline, start: offline },
       (x: string) => { json += x; }, (x: string) => { error += x; });
@@ -177,7 +190,9 @@ const headChange = { "src/calc.ts": "export function double(x: number) { return 
     all.undecided === 4 && all.unlabeled === 2 && all.labeled_decided === 4 && all.labeled_undecided === 4 &&
     all.wrong_approvals.count === 1 && all.wrong_approvals.of === 2 && all.wrong_holds.count === 1 && all.wrong_holds.of === 2 &&
     all.expected_approvals.of === 2 && all.expected_approvals.not_approved === 1 && all.expected_approvals.undecided === 0 &&
+    all.expected_holds.of === 6 && all.expected_holds.undecided === 4 &&
     high.risk === "high" && high.wrong_approvals.of === 2 && high.wrong_holds.of === 1 && low.wrong_holds.count === 0 &&
+    high.expected_holds.of === 6 && high.expected_holds.undecided === 4 && low.expected_holds.of === 0 &&
     medium.labeled_decided === 0 && medium.wrong_approvals.of === 0 && medium.wrong_holds.of === 0, scored.json);
   expect("HIST9 runtime and measured cost include every attempt per risk, unknown price differs from zero",
     high.seconds === 10 && high.cost_usd.measured === 0.75 && high.cost_usd.missing === 1 && high.cost_usd.total === null &&
@@ -195,6 +210,146 @@ const headChange = { "src/calc.ts": "export function double(x: number) { return 
       .map((change) => ({ ...scoreInput, cases: [{ ...scoreInput.cases[0], ...change }] }))];
   expect("HIST10 reject historical, duplicate, incompatible and malformed observations without a partial report",
     bad.every((input) => { const result = score(input); return result.code === 2 && !result.json && result.error.includes("loki.verify-pr-cases/1"); }), "");
+  const ambiguous = score(null, JSON.stringify(scoreInput).replace('"expected":"hold"', '"expected":"approve","expected":"hold"'));
+  expect("HIST10b ambiguous truth labels cannot enter either denominator", ambiguous.code === 2 && !ambiguous.json, ambiguous.error);
+  const revision = "a".repeat(40), scorer = "fixture-reviewer";
+  const metricNames = ["wrong_approvals", "wrong_holds", "good_fixes_not_approved"];
+  const byMetric = <T>(value: T) => Object.fromEntries(metricNames.map(name => [name, value]));
+  const byRisk = <T>(value: T) => Object.fromEntries(["low", "medium", "high"].map(risk => [risk, value]));
+  const calibration = { schema: "loki.verify-pr-calibration/1", source: "rehearsal", revision, scorer,
+    label_definition_version: scoreInput.label_definition_version,
+    limits: byRisk(byMetric({ minimum_cases: 50, maximum_upper_95: 0.1 })),
+    aggregates: byRisk(byMetric({ count: 0, of: 50 })) };
+  const assess = (input: unknown, pin = revision, evidence?: string | true, protocolPin?: string) => {
+    const bytes = JSON.stringify(input);
+    writeFileSync(join(dir, "calibration.json"), bytes);
+    let json = "", error = "";
+    const code = h.runHistory(["--history", "assess", "calibration.json", pin, ...(evidence
+      ? ["--evidence-sha256", evidence === true ? createHash("sha256").update(bytes).digest("hex") : evidence] : []),
+      ...(protocolPin ? ["--protocol", "protocol.json", "--protocol-sha256", protocolPin] : [])],
+      dir, "github.com", { list: offline, start: offline },
+      (x: string) => { json += x; }, (x: string) => { error += x; });
+    return { code, json, error };
+  };
+  const assessed = assess(calibration), measured = JSON.parse(assessed.json);
+  expect("CAL1 a pinned aggregate reports all confidence bounds without authorizing actions",
+    assessed.code === 0 && measured.revision === revision && measured.scorer === scorer && measured.meets_all_limits &&
+    measured.automatic_actions_authorized === false && measured.by_risk.length === 3 &&
+    measured.by_risk.every(g => g.metrics.length === 3 && g.metrics.every(m => Math.abs(m.upper_95 - 0.05133) < 0.001)), assessed.json);
+  const insufficient = assess({ ...calibration, aggregates: byRisk(byMetric({ count: 0, of: 0 })) });
+  const missedGoodFix = assess({ ...calibration, aggregates: {
+    ...calibration.aggregates, high: { labeled_incorrect: 53, wrong_approvals: { count: 0, of: 50 }, wrong_holds: { count: 0, of: 50 },
+      good_fixes_not_approved: { count: 10, of: 60 } },
+  } });
+  expect("CAL2 insufficient decisions and undecided good fixes leave limits unmet",
+    insufficient.code === 1 && JSON.parse(insufficient.json).by_risk[0].metrics[0].upper_95 === null &&
+    missedGoodFix.code === 1 && JSON.parse(missedGoodFix.json).by_risk[2].metrics[2].meets_limit === false,
+    insufficient.json + missedGoodFix.json);
+  expect("CAL2b undecided cases are counted by truth class without changing either error denominator",
+    measured.by_risk[2].labeled_undecided.incorrect === null &&
+    JSON.stringify(JSON.parse(missedGoodFix.json).by_risk[2].labeled_undecided) === '{"correct":10,"incorrect":3}' &&
+    JSON.parse(missedGoodFix.json).by_risk[2].metrics.slice(0, 2).every(m => m.of === 50) &&
+    assess({ ...calibration, aggregates: { ...calibration.aggregates,
+      high: { ...calibration.aggregates.high, labeled_incorrect: 49 } } }).code === 2, missedGoodFix.json);
+  expect("CAL3 an aggregate from another candidate is rejected", assess(calibration, "b".repeat(40)).code === 2, "");
+  const cohort = { screened: 132, excluded: 5, eligibility_unresolved: 2, unlabeled: 12 };
+  const aggregates = { cohort, labeled_incorrect: 53, wrong_approvals: { count: 1, of: 50 },
+    wrong_holds: { count: 2, of: 50 }, good_fixes_not_approved: { count: 12, of: 60 } };
+  const pilot = { ...calibration, source: "independent_pilot", protocol_sha256: "c".repeat(64), aggregates: byRisk(aggregates) };
+  const pinned = assess(pilot, revision, true);
+  const bound = JSON.parse(pinned.json), boundHigh = bound.by_risk[2];
+  expect("CAL4 a digest-bound supplied cohort accounts for both truth classes and exclusions without qualifying release",
+    pinned.code === 1 && bound.evidence.binding === "matched_supplied_digest" &&
+    bound.evidence.independence === "requires_external_attestation" && bound.evidence.protocol_sha256 === pilot.protocol_sha256 &&
+    bound.scorer === undefined && bound.automatic_actions_authorized === false && boundHigh.cohort.screened === 132 &&
+    boundHigh.cohort.eligible === 125 && boundHigh.cohort.labeled === 113 && boundHigh.cohort.labeled_decided === 100 &&
+    boundHigh.cohort.labeled_undecided === 13 && boundHigh.cohort.undecided_approve === 10 && boundHigh.cohort.undecided_hold === 3 &&
+    boundHigh.metrics[0].count === 1 && boundHigh.metrics[0].of === 50 && boundHigh.metrics[1].count === 2 && boundHigh.metrics[1].of === 50, pinned.json);
+  const unbound = JSON.parse(assess(pilot).json);
+  expect("CAL5 an unpinned claim cannot supply cohort evidence and inconsistent pinned cohorts are refused",
+    unbound.evidence.binding === "unbound" && unbound.by_risk.every(g => !g.cohort) &&
+    assess(pilot, revision, "d".repeat(64)).code === 2 &&
+    assess({ ...pilot, source: "rehearsal" }, revision, true).code === 2 &&
+    assess({ ...pilot, protocol_sha256: undefined }, revision, true).code === 2 &&
+    assess({ ...pilot, aggregates: { ...pilot.aggregates, unknown_risk: aggregates } }, revision, true).code === 2 &&
+    assess({ ...pilot, aggregates: byRisk({ ...aggregates, cohort: { ...cohort, unlabeled: 11 } }) }, revision, true).code === 2 &&
+    assess({ ...pilot, aggregates: byRisk({ ...aggregates, labeled_incorrect: undefined }) }, revision, true).code === 2, "");
+  const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+  const cases = { approve: 60, hold: 53, unlabeled: 12, excluded: 5, eligibility_unresolved: 2 };
+  const protocol = { schema: "loki.verify-pr-protocol/1", revision, label_definition_version: pilot.label_definition_version,
+    limits: pilot.limits, development_case_sha256s: [digest("development fixture")],
+    screened_cases: ["low", "medium", "high"].flatMap(risk => Object.entries(cases).flatMap(([classification, count]) =>
+      Array.from({ length: count }, (_, i) => ({ case_sha256: digest(JSON.stringify([risk,classification,i])), risk, classification })))) };
+  const breakdown = { approve: { blocked: 1, stalled: 2, stale: 1, unproven: 2, unavailable: 4 },
+    hold: { blocked: 1, stalled: 0, stale: 0, unproven: 1, unavailable: 1 } };
+  const paired = (protocolInput: typeof protocol, changes: Record<string, unknown> = {}, supplied?: string) => {
+    const bytes = JSON.stringify(protocolInput), pin = digest(bytes);
+    writeFileSync(join(dir, "protocol.json"), bytes);
+    return assess({ ...pilot, protocol_sha256: pin,
+      aggregates: byRisk({ ...aggregates, undecided_breakdown: breakdown }), ...changes }, revision, true, supplied ?? pin);
+  };
+  const reconciled = paired(protocol), reconciledOutput = JSON.parse(reconciled.json);
+  expect("CAL6 separately pinned declared cohorts reconcile both truth populations, expose unavailable and confer no qualification",
+    reconciled.code === 1 && reconciledOutput.evidence.protocol_check === "declared_roster_and_limits_matched" &&
+    reconciledOutput.evidence.qualification === "not_established" && reconciledOutput.evidence.independence === "requires_external_attestation" &&
+    reconciledOutput.by_risk[2].undecided_breakdown.approve.unavailable === 4 &&
+    reconciledOutput.by_risk[2].undecided_breakdown.hold.unavailable === 1 &&
+    !reconciled.json.includes(protocol.screened_cases[0]!.case_sha256), reconciled.json);
+  const swappedTruth = [...protocol.screened_cases];
+  swappedTruth[0] = { ...swappedTruth[0]!, classification: "hold" };
+  expect("CAL7 matching supplied hashes cannot hide repeated, overlapping, reclassified, unavailable or retuned population",
+    [
+      paired({ ...protocol, revision: "c".repeat(40) }),
+      paired({ ...protocol, screened_cases: [...protocol.screened_cases, protocol.screened_cases[0]!] }),
+      paired({ ...protocol, development_case_sha256s: [protocol.screened_cases[0]!.case_sha256] }),
+      paired({ ...protocol, screened_cases: swappedTruth }),
+      paired(protocol, { limits: byRisk(byMetric({ minimum_cases: 1, maximum_upper_95: 1 })) }),
+      paired(protocol, { aggregates: byRisk({ ...aggregates, undecided_breakdown: { ...breakdown, hold: { ...breakdown.hold, unavailable: 0 } } }) }),
+      paired(protocol, {}, "e".repeat(64)),
+    ].every(result => result.code === 2 && !result.json), "");
+  const authorProtocol = { ...protocol, schema: "loki.verify-pr-protocol/2",
+    screened_cases: protocol.screened_cases.map(c => {
+      const split = { approve: 30, hold: 27, unlabeled: 6, excluded: 2, eligibility_unresolved: 1 };
+      return { ...c, authorship: Object.entries(split).some(([classification, n]) =>
+        c.classification === classification && Array.from({ length: n }, (_, i) => digest(JSON.stringify([c.risk, classification, i])))
+          .includes(c.case_sha256)) ? "human" :
+        c.case_sha256 === digest(JSON.stringify([c.risk, "hold", 52])) ? "unknown" : "agent" };
+    }) };
+  const emptyBreakdown = { blocked: 0, stalled: 0, stale: 0, unproven: 0, unavailable: 0 };
+  const authorCounts = {
+    human: { cohort: { screened: 66, excluded: 2, eligibility_unresolved: 1, unlabeled: 6 },
+      labeled_incorrect: 27, wrong_approvals: { count: 1, of: 25 }, wrong_holds: { count: 2, of: 25 },
+      good_fixes_not_approved: { count: 7, of: 30 },
+      undecided_breakdown: { approve: { ...breakdown.approve, unproven: 1, unavailable: 0 }, hold: { ...breakdown.hold, unavailable: 0 } } },
+    agent: { cohort: { screened: 65, excluded: 3, eligibility_unresolved: 1, unlabeled: 6 },
+      labeled_incorrect: 25, wrong_approvals: { count: 0, of: 25 }, wrong_holds: { count: 0, of: 25 },
+      good_fixes_not_approved: { count: 5, of: 30 },
+      undecided_breakdown: { approve: { ...emptyBreakdown, unproven: 1, unavailable: 4 }, hold: emptyBreakdown } },
+    unknown: { cohort: { screened: 1, excluded: 0, eligibility_unresolved: 0, unlabeled: 0 },
+      labeled_incorrect: 1, ...byMetric({ count: 0, of: 0 }),
+      undecided_breakdown: { approve: emptyBreakdown, hold: { ...emptyBreakdown, unavailable: 1 } } },
+  };
+  const authorAggregate = { schema: "loki.verify-pr-calibration/2", authorship_aggregates: byRisk(authorCounts) };
+  const compared = paired(authorProtocol, authorAggregate), comparedValue = JSON.parse(compared.json);
+  const [human, agent, unknown] = comparedValue.by_risk[0].by_authorship;
+  expect("CAL8 the same candidate and risk class retain distinct human, agent and unknown authored cases",
+    compared.code === 1 && comparedValue.schema.endsWith("/2") && comparedValue.automatic_actions_authorized === false &&
+    comparedValue.evidence.authorship === "predeclared_by_evaluator" && comparedValue.evidence.qualification === "not_established" &&
+    human.authorship === "human" && human.metrics[0].count === 1 && human.metrics[0].of === 25 && human.cohort.undecided_hold === 2 &&
+    agent.authorship === "agent" && agent.metrics[1].of === 25 && agent.undecided_breakdown.approve.unavailable === 4 &&
+    unknown.authorship === "unknown" && unknown.cohort.labeled_undecided === 1 && unknown.metrics.every(m => m.upper_95 === null) &&
+    !compared.json.includes(protocol.screened_cases[0]!.case_sha256), compared.json);
+  const mislabeledAuthor = [...authorProtocol.screened_cases];
+  mislabeledAuthor[0] = { ...mislabeledAuthor[0]!, authorship: "agent" };
+  expect("CAL9 incomplete or changed authored cohort evidence cannot supply a comparison",
+    [assess({ ...pilot, ...authorAggregate }, revision, true),
+      paired(protocol, authorAggregate),
+      paired(authorProtocol, { ...authorAggregate, authorship_aggregates: byRisk({ human: authorCounts.human, agent: authorCounts.agent }) }),
+      paired({ ...authorProtocol, screened_cases: mislabeledAuthor }, authorAggregate),
+      paired({ ...authorProtocol, screened_cases: [...authorProtocol.screened_cases, { ...authorProtocol.screened_cases[0]!, authorship: "agent" }] }, authorAggregate),
+      paired(authorProtocol, { ...authorAggregate, authorship_aggregates: byRisk({ ...authorCounts,
+        human: { ...authorCounts.human, wrong_approvals: { count: 0, of: 25 } } }) }),
+    ].every(result => result.code === 2 && !result.json), "");
 }
 // T2: a base failure that only says a function the PR adds is missing does not count (same idea as #840).
 {
@@ -246,6 +401,16 @@ const headChange = { "src/calc.ts": "export function double(x: number) { return 
   const forIssue = await run(trees(BASE, { "src/calc.ts": headChange["src/calc.ts"] }), (s, cmd) => (isSuite(cmd) ? done(1) : own(s === "base" ? "overlay" : s)), { issueRefs: ["o/r#2"], issueBody: "Check: `npx vitest run tests/calc.test.ts`" });
   const noLoad = junit([{ name: "tests/a.test.ts", cls: "tests/a.test.ts", fail: "Cannot find module 'x'" }]), allDown = await run(trees(BASE, { "src/calc.ts": headChange["src/calc.ts"] }), (s, cmd) => (isSuite(cmd) ? done(1, noLoad) : own(s === "base" ? "overlay" : s)), { issueRefs: ["o/r#2"], issueBody: "Check: `npx vitest run tests/calc.test.ts`" }), allDownOwn = await suite(done(1, noLoad), done(1, noLoad)), trivial = await run(trees(BASE, { "src/calc.ts": headChange["src/calc.ts"] }), (s, cmd) => (isSuite(cmd) ? done(1, s === "head" ? junit([{ name: "tests/a.test.ts", cls: "tests/a.test.ts", fail: "Cannot find module 'x'" }, { name: "new and empty" }]) : noLoad) : own(s === "base" ? "overlay" : s)), { issueRefs: ["o/r#2"], issueBody: "Check: `npx vitest run tests/calc.test.ts`" }), onlyHead = await suite(done(1, noLoad), done(1, junit([{ name: "tests/a.test.ts", cls: "tests/a.test.ts", fail: "x" }, { name: "ok" }])));
   expect("T6f VERIFIED is refused when the suite could not be judged, also when no test of it passes on both commits (one new passing test changes nothing); TESTED says so, and a suite that still passed tests on base is never called silent", [forIssue, allDown, onlyHead, trivial].every((x) => x.res.verdict === "NOT PROVEN" && x.res.suiteUnjudged === undefined) && allDownOwn.res.verdict === "TESTED" && allDownOwn.res.suiteUnjudged === true, JSON.stringify([forIssue.res.verdict, allDown.res, allDownOwn.res.verdict, onlyHead.res.verdict]));
+  const two = { packageSuites: () => ({ suites: ["npm test", "cd web && npm test"], removed: [], reported: { "cd web && npm test": "cd web && npm test -- --reporter=junit --outputFile=__LOKI_REPORT__" } }) };
+  const behindQuiet = await run(trees(BASE, { "src/calc.ts": headChange["src/calc.ts"] }), (s, cmd) => (!isSuite(cmd) ? own(s === "base" ? "overlay" : s) : !cmd.startsWith("cd web") ? done(0) : done(s === "head" ? 1 : 0, junit([s === "head" ? { name: "web", fail: "x" } : { name: "web" }]))), { ...two, issueRefs: ["o/r#2"], issueBody: "Check: `npx vitest run tests/calc.test.ts`" });
+  expect("T6t a red package suite listed after one that leaves no report still fails the issue check", behindQuiet.res.failed === true && /did not pass on the pull request/.test(behindQuiet.res.reasons.join(" ")), JSON.stringify(behindQuiet.res));
+  const quiet: (typeof r3)[] = [];
+  for (const test of ["mocha", "node --test", "vitest run && eslint ."]) {
+    const base = { ...BASE, "package.json": JSON.stringify({ name: "calc", scripts: { test }, devDependencies: { vitest: "^2" } }) };
+    quiet.push(await run(trees(base, headChange), (s, cmd) => (isSuite(cmd) ? done(0) : own(s))));
+    quiet.push(await run(trees(base, { "src/calc.ts": headChange["src/calc.ts"] }), (s, cmd) => (isSuite(cmd) ? done(0) : own(s === "base" ? "overlay" : s)), { issueRefs: ["o/r#2"], issueBody: "Check: `npx vitest run tests/calc.test.ts`" }));
+  }
+  expect("T6s a green suite run by mocha, node --test or a compound script leaves no report: NOT PROVEN for an issue check, TESTED with other tests not checked for the pull request's own tests", quiet.every((x, i) => x.res.verdict === (i % 2 ? "NOT PROVEN" : "TESTED") && x.res.suiteUnjudged === (i % 2 ? undefined : true) && /other tests were not checked, so Loki does not know whether the change breaks one: the package suite passes and leaves no test report/.test(x.res.reasons.join(" "))), JSON.stringify(quiet.map((x) => [x.res.verdict, x.res.reasons])));
   const newCode = await run(trees(BASE, { "src/mul.ts": "export const mul = 1\n", "tests/calc.test.ts": "new test\n" }), (s, cmd) => (isSuite(cmd) ? suitePass() : s === "overlay" ? done(1, junit([{ name: "tests/calc.test.ts", fail: "Error: Cannot find module '../src/mul'" }])) : done(0, junit([{ name: "mul" }]))));
   expect("T6g tests that only miss the pull request's new code on base: NOT PROVEN, neutral, with a title that says there was nothing to compare with", newCode.res.verdict === "NOT PROVEN" && newCode.res.onlyNew === true && title(newCode) === "Not proven: the tests pass with the new code, and there was nothing on the base commit to compare with" && vp.checkRunFor(newCode.res).conclusion === "neutral", JSON.stringify(newCode.res));
 }
@@ -360,7 +525,7 @@ const srcOnly = { "src/calc.ts": "export function double(x: number) { return x +
   const r3 = await run(trees(BASE, { "src/calc.ts": "x\n" }), () => done(0));
   expect("T8c no test file changed and no issue check: no proof, exit 3, nothing ran", r3.code === 3 && r3.res.noProof === true && r3.calls.length === 0, JSON.stringify(r3.res));
   const r4 = await run(trees(BASE, headChange), () => done(0), { install: () => ({ blocked: "no lockfile for package.json" }) });
-  expect("T8d an install that fails is BLOCKED (exit 2), never a verdict about the PR", r4.code === 2 && r4.res.blocked === true && /sandbox blocked: no lockfile/.test(r4.res.reasons.join(" ")) && r4.calls.length === 0, JSON.stringify(r4.res));
+  expect("T8d an install that fails is BLOCKED (exit 2), never a verdict about the PR", r4.code === 2 && r4.res.blocked === true && /sandbox blocked: could not prepare dependencies on base: no lockfile/.test(r4.res.reasons.join(" ")) && r4.calls.length === 0, JSON.stringify(r4.res));
   const r5 = await run(trees(BASE, headChange), () => done(0), { image: () => ({ blocked: "docker not found (docker)" }) });
   expect("T8e no image is BLOCKED (exit 2)", r5.code === 2 && /docker not found/.test(r5.res.reasons.join(" ")), JSON.stringify(r5.res));
   expect("T8g missing proof, dependency and image problems are distinct",
@@ -927,6 +1092,12 @@ const fenced = (fences: string, f = "tests/issue.test.ts") => ({ issueRefs: ["o/
   const bl = trees({ "package.json": JSON.stringify({ scripts: { test: "bun test" }, devDependencies: { "@types/jest": "1" } }), "bun.lock": "{}", "src/a.ts": "x" }, { "src/a.test.ts": "x" }), blp = vp.installPlan(bl.headDir, bl.changed, "node"), blg = vp.ownTestGroups(bl.baseDir, bl.headDir, bl.changed).groups[0];
   expect("P17 a bun lockfile installs with a bun from npm, scripts off; bun test is the runner, and @types/jest does not make it jest", blp && "cmd" in blp && /bun@1\.3\.13 /.test(blp.cmd) && /bun install --frozen-lockfile --ignore-scripts/.test(blp.cmd) && blg?.runner === "bun" && blg.cmd === "bun test './src/a.test.ts'", JSON.stringify([blp, blg]));
   mkdirSync(join(bl.headDir, "fixtures/package.json"), { recursive: true });
+  const builtinBun = trees({ "package.json": '{"scripts":{"test":"bun test"}}', "bun.lock": "{}",
+    "src/native.ts": "export const value = 1" }, { "src/native.ts": "export const value = 2" });
+  const builtinPlan = vp.installPlan(builtinBun.baseDir, builtinBun.changed, "node");
+  expect("P18a dependency-free Bun still stages the locked sandbox runner",
+    !!builtinPlan && "cmd" in builtinPlan && builtinPlan.files.includes("bun.lock") &&
+    builtinPlan.cmd.includes("/deps/.corepack/bin/bun") && builtinPlan.cmd.includes("--frozen-lockfile"), JSON.stringify(builtinPlan));
   expect("P18 a folder named package.json is not staged as a manifest", !(vp.installPlan(bl.headDir, bl.changed, "node") as { files: string[] }).files.some((f) => f.startsWith("fixtures/")));
   const g = vp.ownTestGroups(py.baseDir, py.headDir, py.changed);
   expect("P8 a Python test groups under pytest at the project folder", g.groups.length === 1 && g.groups[0].runner === "pytest" && g.groups[0].cmd === "python -m pytest 'tests/test_a.py'", JSON.stringify(g));
@@ -1027,6 +1198,18 @@ const fenced = (fences: string, f = "tests/issue.test.ts") => ({ issueRefs: ["o/
       shadow.check === actual.check && shadow.receipt === actual.receipt && shadow.summary === actual.summary &&
       !actual.stdout.includes("Policy preview") && shadow.stdout.includes(line);
   };
+  {
+    const why = "o/web calls o/r through .github/workflows/x.yml@main, which would fail: the workflow is gone or can no longer be called";
+    const stuck = { ...base, verdict: "NOT PROVEN" as const, obstacle: "callers_would_break" as const, reasons: [why] };
+    const record = { ...stuck, decision: vp.prDecision(stuck) }, back = vp.readResultFile(JSON.stringify(record)), dir = join(TMP!, `callers-${n++}`), file = join(dir, "result.json");
+    mkdirSync(dir);
+    writeFileSync(file, JSON.stringify(record));
+    const code = await vp.runVerifyPr(["reseal", "--from", file, "--out", dir], { env: {}, out: () => {}, err: () => {} });
+    const check = code === 0 ? JSON.parse(readFileSync(join(dir, "loki-verify-check.json"), "utf8")) : null;
+    expect("C3b a saved result held for callers that would break reads back with its obstacle and reseals to a neutral check",
+      back?.obstacle === "callers_would_break" && record.decision.follow_up === "update_callers_first" && JSON.stringify(vp.prDecision(back)) === JSON.stringify(record.decision) &&
+      check?.conclusion === "neutral" && check.output.summary.includes("would fail"), JSON.stringify([back?.obstacle, code, check?.conclusion]));
+  }
   const tested = { ...base, verdict: "TESTED", source: "pr-tests" };
   expect("C6 preview reports a would-hold for TESTED and leaves the neutral check and receipt intact",
     await preview(tested, [], "would-hold", "neutral"), "TESTED");
@@ -1202,30 +1385,56 @@ const fenced = (fences: string, f = "tests/issue.test.ts") => ({ issueRefs: ["o/
   expect("BR6 the base commit's own test that enters no added branch is not VERIFIED by version 2, and one that enters it is", (await v2(""))?.label !== "VERIFIED" && /src\/calc\.ts:2/.test((await v2(""))?.reasons.join(" ") ?? "") && (await v2("1\n2\n"))?.label === "VERIFIED", JSON.stringify([await v2(""), await v2("1\n2\n")]));
 }
 // Synthetic sandbox responses exercise the full verdict path for each registered runner.
-for (const { runner, flags, runtime, setup } of vp.runnerCapabilities) {
+expect("runner matrix includes all released PR compatibility entries",
+  vp.runnerCapabilities.map(({ runner }) => runner).sort().join(",") === ["bun", "jest", "pytest", "vitest"].join(","),
+  JSON.stringify(vp.runnerCapabilities));
+for (const { runner, runtime, setup } of vp.runnerCapabilities) {
   const py = runtime === "python";
   const file = py ? "tests/test_calc.py" : "tests/calc.test.ts";
   const source = py ? "calc.py" : "src/calc.ts";
   const command = py ? "python -m pytest" : runner === "bun" ? "bun test" : `npx ${runner}${runner === "vitest" ? " run" : ""}`;
+  const invoke = {
+    bun: "bun test --reporter=junit --reporter-outfile=__LOKI_REPORT__",
+    jest: "npx jest --json --outputFile=__LOKI_REPORT__",
+    pytest: "python -m pytest --junitxml=__LOKI_REPORT__",
+    vitest: "npx vitest --reporter=junit --outputFile=__LOKI_REPORT__ run",
+  }[runner as "bun" | "jest" | "pytest" | "vitest"];
+  const exactInvocation = (cmd: string): boolean => !!invoke && cmd.trimEnd().split("\n").at(-1) === `${invoke} ${file}` &&
+    (!py || cmd.startsWith(": __LOKI_HITS__\n"));
   const base = { [file]: py ? "from calc import double\n" : 'import { double } from "../src/calc";\n',
     [source]: py ? "def double(x): return x\n" : "export function double(x: number) { return x }\n" };
-  const cases = ["correct", "wrong", "missing", "missing head report", "runner unavailable", "blocked install"];
+  const cases = ["correct", "wrong", "missing", "base exit zero without a report", "unreadable base report with edited test", "missing head report",
+    "runner unavailable", "head runner unavailable", "unavailable base with a red report", "interrupted base with a red report", "blocked install", "no tests collected"];
   if (py) cases.push("changed module loaded before collection", "missing load record");
   if (runner === "jest") cases.push("missing counters");
   for (const scenario of cases) {
+    const installs: string[] = [];
     const term = scenario === "wrong" ? "1" : "x";
     const change = py ? `def double(x): return x + ${term}\n` : `export function double(x: number) { return x + ${term} }\n`;
-    const result = await run(trees(base, { [source]: change }), (side) => {
-      if (scenario === "runner unavailable") return { ...done(127), output: `sh: ${runner}: command not found` };
-      if (side === "base" && scenario === "missing") return { ...done(1), output: py ? "ModuleNotFoundError: No module named 'helper'" : "Cannot find module 'helper'" };
+    const edited = scenario === "unreadable base report with edited test";
+    const result = await run(trees(base, { [source]: change, ...(edited ? { [file]: base[file] + (py ? "# edited\n" : "// edited\n") } : {}) }), (side, _cmd, dir) => {
+      if (scenario === "runner unavailable" || (side === "head" && scenario === "head runner unavailable"))
+        return { ...done(127), output: `sh: ${runner}: command not found` };
+      if (side === "base" && (scenario === "missing" || edited))
+        return { ...done(1, edited ? "{ unfinished report" : undefined), output: py ? "ModuleNotFoundError: No module named 'helper'" : "Cannot find module 'helper'" };
+      if (side === "base" && scenario === "base exit zero without a report") return done(0);
       if (side === "head" && scenario === "missing head report") return done(0);
-      const failed = side === "base" || scenario === "wrong";
+      // A runner that exits zero after collecting nothing has shown nothing.
+      if (side === "head" && scenario === "no tests collected") {
+        const empty = done(0, runner === "jest"
+          ? JSON.stringify({ success: true, numPassedTests: 0, numFailedTests: 0, testResults: [] }) : junit([]));
+        if (py) empty.hits = 'H {"start":1}\nH {"end":1,"err":0}\nE\n';
+        return empty;
+      }
+      const program = readFileSync(join(dir, source), "utf8");
+      const failed = !/\breturn x \+ x\b/.test(program);
       const report = runner === "jest" ? JSON.stringify({
         ...(scenario === "missing counters" ? {} : { success: !failed, numPassedTests: failed ? 0 : 1, numFailedTests: failed ? 1 : 0 }),
         testResults: [{ name: file, assertionResults: [{
           fullName: "doubles", status: failed ? "failed" : "passed", failureMessages: failed ? ["Expected: 4 Received: 2"] : [],
         }] }] }) : junit([{ cls: file, name: "doubles", fail: failed ? "expected 2 to be 4" : undefined }]);
-      const response = done(failed ? 1 : 0, report);
+      const response = done(side === "base" && scenario === "unavailable base with a red report" ? 127
+        : side === "base" && scenario === "interrupted base with a red report" ? 2 : failed ? 1 : 0, report);
       if (py && scenario !== "missing load record") {
         // Importing calc in the test is distinct from loading it during pytest startup.
         const startup = scenario === "changed module loaded before collection" ? 'H {"p":"calc.py"}\n' : "";
@@ -1234,26 +1443,200 @@ for (const { runner, flags, runtime, setup } of vp.runnerCapabilities) {
       return response;
     }, { issueRefs: ["o/r#2"], issueBody: `Check: \`${command} ${file}\``,
       image: () => ({ image: "img", kind: py ? "python" : "node" }),
-      install: (_, side) => scenario === "blocked install" && side === "base"
-        ? { blocked: "base dependencies unavailable" } : { deps: "/fixture" } });
+      install: (_, side) => {
+        installs.push(side);
+        return scenario === "blocked install" && side === "base"
+          ? { blocked: "base dependencies unavailable" } : { deps: `/fixture-${side}` };
+      } });
     if (scenario === "blocked install") {
       expect(`${runner} missing base installation blocks before testing`, result.res.blocked &&
-        result.res.verdict === "NOT PROVEN" && result.calls.length === 0, JSON.stringify(result.res));
+        result.res.obstacle === "dependencies" && result.code === vp.PR_EXIT.blocked &&
+        result.res.verdict === "NOT PROVEN" && installs.join() === "base" &&
+        result.calls.length === 0, JSON.stringify(result.res));
       continue;
     }
-    expect(`${runner} ${scenario}`, result.calls.some(c => c.side === "base" && c.cmd.includes(flags.split("<report>")[0])) &&
+    expect(`${runner} ${scenario}`, result.calls[0]?.side === "base" && exactInvocation(result.calls[0].cmd) &&
       result.res.verdict === (scenario === "correct" ? "VERIFIED" : "NOT PROVEN"), JSON.stringify(result.res));
-    if (scenario === "missing" || scenario === "missing head report" || scenario === "runner unavailable")
-      expect(`${runner} gives runner-specific setup guidance for ${scenario}`,
-        result.res.reasons.join(" ").includes(setup), JSON.stringify(result.res.reasons));
+    if (["correct", "wrong", "missing"].includes(scenario)) {
+      const compared = result.calls.slice(0, 2);
+      expect(`${runner} compares base and head with the same base dependency snapshot for ${scenario}`,
+        installs.join() === "base,head" && compared.map(c => c.side).join() === "base,head" &&
+        compared.every(c => exactInvocation(c.cmd) && c.deps === "/fixture-base"), JSON.stringify({ installs, compared }));
+      const reasons = result.res.reasons.join(" ");
+      expect(`${runner} distinguishes proof, a wrong fix, and missing baseline evidence for ${scenario}`,
+        scenario === "correct" ? result.code === vp.PR_EXIT.VERIFIED
+          : result.code === vp.PR_EXIT.not_proven && (scenario === "wrong"
+            ? reasons.includes("check still fails on head") && !reasons.includes("Setup:")
+            : reasons.includes("without a readable runner report") && reasons.includes(setup)),
+        JSON.stringify(result.res));
+    }
+    if (scenario === "no tests collected") {
+      expect(`${runner} cannot count zero collected tests as a pass`, result.code !== vp.PR_EXIT.VERIFIED &&
+        result.code !== vp.PR_EXIT.TESTED && /passing test on head|readable runner report/.test(result.res.reasons.join(" ")),
+        JSON.stringify(result.res));
+    }
+    if (scenario === "interrupted base with a red report") {
+      const receipt = vp.checkRunFor(result.res);
+      expect(`${runner} holds an abnormal base exit even with a readable matching failure`,
+        result.code === vp.PR_EXIT.not_proven && receipt.conclusion === "neutral" &&
+        result.res.reasons.join(" ").includes("exited with status 2 on base") &&
+        !result.res.reasons.join(" ").includes("still fails on head"), JSON.stringify(result.res));
+    }
+    if (edited || ["missing", "base exit zero without a report", "missing head report", "runner unavailable", "head runner unavailable",
+      "unavailable base with a red report"].includes(scenario)) {
+      const receipt = vp.checkRunFor(result.res);
+      const basis = scenario === "runner unavailable" || scenario === "unavailable base with a red report" ? "runner_missing_base"
+        : scenario === "head runner unavailable" ? "runner_missing_head"
+        : scenario === "missing head report" ? "report_missing_head" : "report_missing_base";
+      const read = vp.readResultFile(JSON.stringify({ ...result.res, decision: vp.prDecision(result.res) }));
+      expect(`${runner} explains unavailable evidence for ${scenario}`, result.res.reasons.join(" ").includes(setup) &&
+        receipt.output.summary.includes(setup) && !receipt.output.title.includes("still fails") && receipt.conclusion === "neutral" &&
+        receipt.output.summary.includes("**Next step**") && !receipt.output.summary.includes("**How to make it provable**") &&
+        JSON.parse(receipt.output.text!).basis === basis && !!read && vp.prRoute(read).basis === basis &&
+        vp.prRoute(read).follow_up === "check_runner" && result.code === vp.PR_EXIT.not_proven &&
+        (!edited || (!result.calls.some(c => c.deps === "/fixture-head") && result.res.notInstalled === "helper" &&
+          vp.checkRunFor(vp.readResultFile(JSON.stringify(result.res))!).output.summary.includes("text from the base commit's run"))),
+        JSON.stringify([result.res, receipt.output.title]));
+    }
   }
+  for (const scenario of ["merge passes", "only merge dependencies mask a failure", "merge report missing", "merge runner missing",
+    ...(py ? ["pytest startup record missing", "pytest changed module loaded"] : [])]) {
+    const fix = py ? "def double(x): return x + x\n" : "export function double(x: number) { return x + x }\n";
+    const t = trees(base, { [source]: fix }), combined = trees(base, { [source]: fix }).headDir;
+    const result = await run(t, (side, cmd, dir, dep) => {
+      if (isSuite(cmd)) return suitePass();
+      const merging = dir === combined;
+      if (merging && scenario === "merge report missing") return done(0);
+      if (merging && scenario === "merge runner missing") return done(127);
+      const failed = side === "base" || (merging && scenario === "only merge dependencies mask a failure" && dep === "/fixture-base");
+      const report = runner === "jest" ? JSON.stringify({
+        success: !failed, numPassedTests: failed ? 0 : 1, numFailedTests: failed ? 1 : 0,
+        testResults: [{ name: file, assertionResults: [{
+          fullName: "doubles", status: failed ? "failed" : "passed", failureMessages: failed ? ["Expected: 4 Received: 2"] : [],
+        }] }] }) : junit([{ cls: file, name: "doubles", fail: failed ? "expected 2 to be 4" : undefined }]);
+      const hit = merging && scenario === "pytest changed module loaded" ? 'H {"p":"calc.py"}\n' : "";
+      return { ...done(failed ? 1 : 0, report), ...(py && !(merging && scenario === "pytest startup record missing")
+        ? { hits: 'H {"start":1}\n' + hit + 'H {"end":1,"err":0}\nE\n' } : {}) };
+    }, {
+      issueRefs: ["o/r#2"], issueBody: `Check: \`${command} ${file}\``,
+      checkout: () => ({ ...t, merge: { state: "clean", dir: combined, tree: "c".repeat(40) } }),
+      image: () => ({ image: "img", kind: py ? "python" : "node" }),
+      install: (_, side) => ({ deps: `/fixture-${side}` }),
+    });
+    const compared = result.calls.find(c => c.side === basename(combined) && !isSuite(c.cmd));
+    const reason = result.res.reasons.join(" ");
+    expect(`${runner} uses the original runner and base dependencies on clean merge: ${scenario}`,
+      compared?.deps === "/fixture-base" && exactInvocation(compared.cmd) &&
+      (scenario === "merge passes" ? result.res.verdict === "VERIFIED"
+        : result.res.verdict === "NOT PROVEN" && reason.includes("merge result") &&
+          (scenario === "merge report missing" ? reason.includes("readable test report") && reason.includes(setup) &&
+            vp.prRoute(result.res).basis === "report_missing_merge" && vp.checkRunFor(result.res).output.summary.includes("**Next step**")
+            : scenario === "merge runner missing" ? reason.includes("command is unavailable") && reason.includes(setup) &&
+              vp.prRoute(result.res).basis === "runner_missing_merge" && vp.checkRunFor(result.res).output.summary.includes("**Next step**")
+            : scenario.startsWith("pytest") ? reason.includes("startup evidence") : reason.includes("fails on the merge"))),
+      JSON.stringify({ result: result.res, compared }));
+  }
+
+}
+for (const command of ["go test ./...", "mvn -B test", "./gradlew test", "dotnet test"]) {
+  const unsupported = await run(trees(BASE, srcOnly), () => done(0), {
+    issueRefs: ["o/r#2"], issueBody: "Check: \`" + command + "\`",
+  });
+  expect(command + " gives unsupported runner setup guidance without sandbox execution", unsupported.res.verdict === "NOT PROVEN" &&
+    unsupported.code !== 0 && unsupported.calls.length === 0 && vp.prRoute(unsupported.res).outcome === "unproven" &&
+    vp.prRoute(unsupported.res).basis === "unsupported_runner" && vp.prRoute(unsupported.res).follow_up === "check_runner" &&
+    vp.checkRunFor(unsupported.res).output.summary.includes("**Checks considered**") &&
+    vp.runnerCapabilities.every(({ setup }: { setup: string }) => vp.checkRunFor(unsupported.res).output.summary.includes(setup)), JSON.stringify(unsupported.res));
 }
 {
-  const unsupported = await run(trees(BASE, srcOnly), () => done(0), {
-    issueRefs: ["o/r#2"], issueBody: "Check: \`go test ./...\`",
-  });
-  expect("unsupported runner gives setup guidance", unsupported.res.verdict === "NOT PROVEN" &&
-    vp.runnerCapabilities.every(({ setup }: { setup: string }) => unsupported.res.reasons.join(" ").includes(setup)), JSON.stringify(unsupported.res));
+  const t = trees({ ...BASE, "compose.yml": "services:\n  redis:\n    image: redis:7\n" }, srcOnly);
+  expect("unsupported runner control includes a recognized service",
+    vs.servicesOf(t.baseDir, null).specs.some((service: { name: string }) => service.name === "redis"), t.baseDir);
+  for (const commands of [
+    ["go test ./..."],
+    ["npx vitest run tests/calc.test.ts", "python -m pytest test_calc.py", "go test ./..."],
+  ]) {
+    const setup: string[] = [];
+    const answer = await run(t, () => done(0), {
+      issueRefs: ["o/r#2"], issueBody: commands.map(cmd => "Check: `" + cmd + "`").join("\n"),
+      checkout: () => { setup.push("checkout"); return { ...t, merge: { state: "same" } }; },
+      image: () => { setup.push("image"); return { image: "img", kind: "node" }; },
+      install: () => { setup.push("install"); return { deps: "/fixture" }; },
+      services: {
+        start: () => { setup.push("service"); return { network: null, ids: [], started: ["redis"], failed: [] }; },
+        stop: () => { setup.push("stop"); },
+      },
+    });
+    const route = vp.prRoute(answer.res);
+    expect("unsupported trusted runner stops all setup even beside supported checks", answer.res.verdict === "NOT PROVEN" &&
+      route.basis === "unsupported_runner" && route.follow_up === "check_runner" &&
+      setup.length === 0 && answer.calls.length === 0 && answer.res.checks.length === commands.length,
+      JSON.stringify({ commands, setup, result: answer.res }));
+  }
+}
+for (const [host, server, queueHost] of [
+  ["github.com", "https://other.example.test", undefined],
+  ["ghe.example.test", "https://github.com", undefined],
+  ["ghe.example.test", undefined, undefined],
+  ["ghe.example.test", "https://ghe.example.test", "other.example.test"],
+] as const) {
+  let error = "", hostReads = 0;
+  const exit = await vp.verifyGroup(host, {
+    env: { GITHUB_SERVER_URL: server, LOKI_VPR_QUEUE_HOST: queueHost },
+    out: () => {}, err: (line: string) => { error += line; },
+  }, () => { hostReads++; });
+  expect("merge group refuses a foreign or unbound workflow server before lookup",
+    exit === 1 && hostReads === 0 && error.includes("queue host does not match the workflow server"),
+    JSON.stringify({ host, server, queueHost, error }));
+}
+{
+  const nodeCheck = "npx vitest run tests/calc.test.ts", pyCheck = "python -m pytest test_calc.py";
+  const baseline = { ...BASE, "test_calc.py": "from calc import double\n", "calc.py": "def double(x): return x\n" };
+  const change = { ...srcOnly, "calc.py": "def double(x): return x + x\n" };
+  for (const scenario of ["both pass", "reverse order", "Python still red", "Python base report missing", "Python base install missing", "Python merge fails", "setup changed", "merge test changed"]) {
+    const diff = scenario === "setup changed" ? { ...change, "package-lock.json": '{"lockfileVersion":3}' } : change;
+    const t = trees(baseline, diff);
+    const mergeFiles: Record<string, string> = scenario === "merge test changed" ? { "test_calc.py": baseline["test_calc.py"] + "# change on target\n" }
+      : { "target.ts": "export const target = 1;\n" };
+    const merge = trees(baseline, { ...change, ...mergeFiles }).headDir;
+    const checks = scenario === "reverse order" ? [pyCheck, nodeCheck] : [nodeCheck, pyCheck];
+    const installed: { kind: string | null; side: string; scratch: string }[] = [];
+    const result = await run(t, (side, cmd, dir, dep) => {
+      if (isSuite(cmd)) return suitePass();
+      const python = cmd.includes("pytest");
+      if (dep !== `/fixture-${python ? "python" : "node"}-base`) return done(1);
+      if (side === "base" && python && scenario === "Python base report missing") return done(1);
+      const fails = side === "base" || (python && (scenario === "Python still red" || (scenario === "Python merge fails" && dir === merge)));
+      const report = junit([{ cls: python ? "test_calc.py" : "tests/calc.test.ts", name: "doubles",
+        fail: fails ? "expected 7 to be 14" : undefined }]);
+      return { ...done(fails ? 1 : 0, report), ...(python ? { hits: 'H {"start":1}\nH {"end":1,"err":0}\nE\n' } : {}) };
+    }, {
+      issueRefs: ["o/r#2"], issueBody: checks.map(cmd => "Check: `" + cmd + "`").join("\n"),
+      checkout: () => ({ ...t, merge: { state: "clean", dir: merge, tree: "c".repeat(40), headDiff: Object.keys(mergeFiles) } }),
+      image: (_, __, i) => {
+        const kind = i?.checks[0]?.includes("pytest") ? "python" : "node";
+        return { image: `fixture-${kind}`, kind };
+      },
+      install: (_, side, __, kind, ___, scratch) => {
+        installed.push({ kind, side, scratch });
+        return kind === "python" && side === "base" && scenario === "Python base install missing"
+          ? { blocked: "base requirements could not be installed" } : { deps: `/fixture-${kind}-${side}` };
+      },
+    });
+    const success = scenario === "both pass" || scenario === "reverse order";
+    const check = vp.checkRunFor(result.res), decision = JSON.parse(check.output.text!);
+    expect("mixed runtime verification: " + scenario, result.code === (success ? vp.PR_EXIT.VERIFIED : scenario === "Python base install missing" ? vp.PR_EXIT.blocked : vp.PR_EXIT.not_proven) &&
+      decision.merge_authorized === false && (scenario === "setup changed" || scenario === "merge test changed"
+        ? installed.length === 0 && result.calls.length === 0 && decision.basis === "mixed_runners"
+        : new Set(installed.map(row => row.scratch)).size === 2 &&
+          (success ? result.res.issue_examples?.rows.length === 2 &&
+            result.res.issue_examples.rows.every(row => row.base === "fail" && row.head === "pass" && row.merge === "pass")
+            : scenario === "Python base report missing" ? decision.basis === "report_missing_base"
+              : scenario === "Python base install missing" ? decision.basis === "dependencies" &&
+                result.calls.length === 0 && check.output.summary.includes("For pytest")
+              : check.conclusion === "neutral")),
+      JSON.stringify({ result: result.res, installed }));
+  }
 }
 for (const command of ["cargo test --test jest", "go test ./... && npx vitest run", "node scripts/pytest.js", "npm test -- jest", "npx jest | tee report"]) {
   const result = await run(trees(BASE, srcOnly), () => done(0), {
@@ -1360,7 +1743,7 @@ for (const command of ["cargo test --test jest", "go test ./... && npx vitest ru
     expect("PIN1 both pins hold, the ordinary JSON and exit code survive without a report folder or worker files",
       good.code === 0 && good.res?.verdict === "VERIFIED" && good.res.label_definition_version === 1 && good.res.head === open.head && good.res.merge.target === open.target && !existsSync(".loki") && !existsSync("phase"), JSON.stringify(good));
     const pins = { pr: args[0]!, head: open.head, base: open.target, host: "github.com" };
-    const checked = vp.pinnedSummary(JSON.stringify(good.res), good.code, pins);
+    const checked = vp.pinnedSummary(JSON.stringify(good.res), good.code, pins, { requireRequest: true });
     const parsed = vp.readResultFile(JSON.stringify(good.res));
     const output = parsed && vp.checkRunFor(parsed, open.head).output;
     expect("PIN1f the report job carries exactly the CLI decision, revision pair and evidence reference",
@@ -1382,7 +1765,14 @@ for (const command of ["cargo test --test jest", "go test ./... && npx vitest ru
     expect("PIN1a the editor and CLI agree on independent proof without granting a merge",
       checked?.verdict === "VERIFIED" && checked.merge_authorized === false && good.res.decision?.outcome === "verified" &&
       good.res.decision.merge_authorized === false && JSON.stringify(checked.decision) === JSON.stringify(good.res.decision) &&
-      vp.pinnedSummary(JSON.stringify({ ...good.res, proof: null }), good.code, pins) === null, JSON.stringify(checked));
+      vp.pinnedSummary(JSON.stringify({ ...good.res, proof: null }), good.code, pins) === null &&
+      vp.pinnedSummary(JSON.stringify(good.res).replace('"verdict":', '"verdict":"NOT PROVEN","verdict":'), good.code, pins) === null,
+      JSON.stringify(checked));
+    const unpinned = JSON.stringify({ ...good.res, requested: undefined });
+    expect("PIN1i an ordinary result remains readable but cannot answer a pinned request",
+      vp.readResultFile(unpinned)?.verdict === "VERIFIED" && vp.pinnedSummary(unpinned, good.code, pins)?.verdict === "VERIFIED" &&
+      vp.pinnedSummary(unpinned, good.code, pins, { requireRequest: true }) === null,
+      JSON.stringify(good.res.decision));
     const changed = await pinned({ prMeta: () => ({ baseSha: open.target, targetSha: "d".repeat(40), headSha: open.head, cloneUrl: "x", issueRefs: [] }) });
     expect("PIN1b checkout metadata cannot override a confirmed pair", changed.code === 2 && changed.res?.blocked && changed.runs === 0, JSON.stringify(changed));
     const unavailable = await pinned({ pinnedCurrent: () => null });
@@ -1434,8 +1824,8 @@ for (const command of ["cargo test --test jest", "go test ./... && npx vitest ru
     const missing = await attempt();
     expect("PIN6c a private directory alone does not authorize a launch", missing.code === 2 && !missing.res && !reads && !existsSync("phase-checkout"), JSON.stringify(missing));
     launch();
-    const unpinned = await pinned({ env }, ["o/r#1", "--json", workerFlag]);
-    expect("PIN6a a worker missing both pins cannot fall back to ordinary verification", unpinned.code === 2 && !unpinned.res && !unpinned.runs, JSON.stringify(unpinned));
+    const noPins = await pinned({ env }, ["o/r#1", "--json", workerFlag]);
+    expect("PIN6a a worker missing both pins cannot fall back to ordinary verification", noPins.code === 2 && !noPins.res && !noPins.runs, JSON.stringify(noPins));
     const names = ["checkout", "setup", "checking", "finalizing"], phases = new Set<string>();
     const step = () => phases.add(names.findLast(name => existsSync("phase-" + name)) ?? "missing");
     const watched = await pinned({ env, pinnedCurrent: () => { step(); return open; }, image: () => { step(); return { image: "img", kind: "node" }; }, packageSuites: (...a) => { step(); return vp.defaultPackageSuites(...a); } }, jobArgs);
@@ -1461,5 +1851,42 @@ for (const command of ["cargo test --test jest", "go test ./... && npx vitest ru
   vs.stopServices(got, env);
   const argv = readFileSync(log, "utf8").trim().split("\n");
   expect("V2o a service that listens on its own loopback only is not started yet, what is made carries the labels, the network is internal, no container gets a mount, a port or privilege, and only the recorded id and network are removed", got.started.join() === "postgres" && argv[0]!.startsWith("network create --internal --label loki.install=") && argv[0]!.endsWith(` ${got.network}`) && argv.filter((l) => l.startsWith("exec ")).length === 2 && argv.filter((l) => l.startsWith("create ")).every((l) => l.includes("--label loki.role=check")) && argv.filter((l) => l.startsWith("create ")).every((l) => !/ (-v|-p|--privileged|--volume|--publish|--mount) /.test(l)) && argv.slice(-2).join("\n") === `rm -f -v ${id}\nnetwork rm ${got.network}`, JSON.stringify([got, argv]));
+}
+// CC1-CC6 (#1025 style contracts): a change to a reusable workflow holds when a connected caller of the branch would fail, and only then (knowledge/workflows.ts, callerCheck).
+{
+  const w = await import(join(ROOT!, "loki-ts/src/knowledge/workflows.ts"));
+  const FILE = ".github/workflows/x.yml", CI = ".github/workflows/ci.yml";
+  const flow = (o: { inputs?: string; secrets?: string; outputs?: string } = {}) => `on:\n  workflow_call:\n    inputs:\n${o.inputs ?? "      a: { type: string }\n"}    secrets:\n${o.secrets ?? "      s: { required: false }\n"}    outputs:\n${o.outputs ?? "      out: { value: x }\n"}jobs:\n  j: { runs-on: u, steps: [] }\n`;
+  const calling = (ref: string, secrets = "secrets: { s: x }", read = "needs.build.outputs.out") => `on: push\njobs:\n  build:\n    uses: o/r/${FILE}@${ref}\n    with: { a: "1" }\n    ${secrets}\n  use:\n    needs: build\n    runs-on: u\n    steps:\n      - run: echo \${{ ${read} }}\n`;
+  const view = (yaml: string) => ({ callers: [{ repo: "o/app", call: w.callsIn(CI, yaml)[0]! }], callees: {}, branches: {}, unread: [], repositories: 1 });
+  const changes: [string, string | null][] = [
+    ["removed input", flow({ inputs: "      b: { type: string }\n" })],
+    ["new required input", flow({ inputs: "      a: { type: string }\n      c: { type: string, required: true }\n" })],
+    ["removed secret", flow({ secrets: "      t: { required: false }\n" })],
+    ["new required secret", flow({ secrets: "      s: { required: false }\n      t: { required: true }\n" })],
+    ["removed output that is read", flow({ outputs: "      other: { value: x }\n" })],
+    ["deleted callee", null],
+  ];
+  const answer = (s: string, cmd: string): SR => (isSuite(cmd) ? suitePass() : s === "overlay" ? done(1, junit([{ name: "doubles", fail: "expected 3 to be 4" }])) : done(0, junit([{ name: "doubles" }])));
+  const judge = async (after: string | null, caller: string, o: { before?: string; target?: string } = {}) =>
+    (await run(trees({ ...BASE, [FILE]: o.before ?? flow() }, { ...headChange, [FILE]: after }), answer, { workflows: async () => view(caller), ...(o.target ? { prMeta: () => ({ baseSha: "a".repeat(40), headSha: "b".repeat(40), cloneUrl: "x", issueRefs: [], files: [FILE, "src/calc.ts", "tests/calc.test.ts"], targetBranch: o.target }) } : {}) })).res;
+  // A changed workflow file already needs a person (protected files), so the hold is read from the reason, not the verdict.
+  const held = (r: any) => r.verdict === "NOT PROVEN" && r.reasons.some((x: string) => x.includes("would fail"));
+  const got = await Promise.all(changes.map(async ([name, after]) => [name, await judge(after, calling("main"))] as const));
+  expect("CC1 each of the six changes holds when a connected caller uses a branch", got.every(([, r]) => held(r)), JSON.stringify(got.filter(([, r]) => !held(r)).map(([n, r]) => [n, r.verdict, r.obstacle])));
+  const bracket = await judge(changes[4]![1], calling("main", "secrets: { s: x }", "needs.build.outputs['out']"));
+  expect("CC2 an output read as outputs['name'] is read too", held(bracket), JSON.stringify([bracket.verdict, bracket.obstacle]));
+  const byId = await judge(changes[4]![1], calling("main", "secrets: { s: x }", "needs['build'].outputs.out"));
+  expect("CC2b an output of a job named as needs['build'] is read too", held(byId), JSON.stringify([byId.verdict, byId.obstacle]));
+  const fixed = await Promise.all(["c".repeat(40), "1.2.3"].flatMap((ref) => changes.map(async ([name, after]) => [name, ref, await judge(after, calling(ref))] as const)));
+  expect("CC3 a full commit id or an exact version gets a note and no hold", fixed.every(([, , r]) => !held(r) && r.notes.some((x: string) => x.includes("on a pinned version would fail if moved"))), JSON.stringify(fixed.filter(([, , r]) => held(r)).map(([n, ref]) => [n, ref])));
+  const tag = await judge(changes[0]![1], calling("v3"), { target: "main" });
+  expect("CC4 a tag the merge does not move is noted and does not hold", !held(tag) && tag.notes.some((x: string) => x.includes("another tag or branch")), JSON.stringify([tag.verdict, tag.notes]));
+  const inherit = await judge(changes[3]![1], calling("main", "secrets: inherit"));
+  const already = await judge(changes[0]![1], calling("main"), { before: changes[0]![1]! + "# was so before\n" });
+  expect("CC5 secrets: inherit raises no secret problem, and a mismatch already at the base does not hold", !held(inherit) && !held(already) && inherit.notes.some((x: string) => x.includes("callers of the changed workflows")), JSON.stringify([inherit.verdict, inherit.obstacle, already.verdict, already.obstacle]));
+  const LIB = ".github/workflows/y.yml", wrong = `on: push\njobs:\n  b:\n    uses: o/lib/${LIB}@main\n    with: { nope: "1" }\n`;
+  const mine = (await run(trees({ ...BASE, [CI]: "on: push\njobs: {}\n" }, { ...headChange, [CI]: wrong }), answer, { workflows: async () => ({ callers: [], callees: { "o/lib": { [LIB]: w.promisedBy(LIB, flow())! } }, branches: { "o/lib": "main" }, unread: [], repositories: 1 }) })).res;
+  expect("CC6 a changed caller here that passes a wrong input to a connected callee holds", mine.verdict === "NOT PROVEN" && mine.reasons.some((x: string) => x.includes("would not work against what that repository declares")), JSON.stringify([mine.verdict, mine.reasons]));
 }
 console.log("VPR-DONE");

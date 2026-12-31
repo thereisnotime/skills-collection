@@ -59,14 +59,6 @@ SANDBOX_MEMORY="${LOKI_SANDBOX_MEMORY:-4g}"
 SANDBOX_PIDS="${LOKI_SANDBOX_PIDS:-256}"
 SANDBOX_READONLY="${LOKI_SANDBOX_READONLY:-false}"
 
-# Host port for the sandbox's dashboard and API: the Control Plane listens on
-# 47821 inside the container and binds 0.0.0.0 there behind a token
-# (loki-ts/src/commands/control.ts containerPublishPlan). 47821 on the host is
-# left to the host's own dashboard.
-CONTROL_PLANE_PORT=47821
-API_PORT="${LOKI_DASHBOARD_PORT:-47822}"
-DASHBOARD_PORT="$API_PORT"
-
 # Security: Prompt injection disabled by default for enterprise security
 PROMPT_INJECTION_ENABLED="${LOKI_PROMPT_INJECTION:-false}"
 
@@ -205,19 +197,6 @@ _sandbox_command_allowed() {
     return 0
 }
 
-# Check if a port is available
-check_port_available() {
-    local port="$1"
-    if command -v lsof &>/dev/null; then
-        ! lsof -i ":$port" &>/dev/null
-    elif command -v nc &>/dev/null; then
-        ! nc -z localhost "$port" 2>/dev/null
-    else
-        # Assume available if we can't check
-        return 0
-    fi
-}
-
 # Validate project directory
 validate_project_dir() {
     if [[ ! -d "$PROJECT_DIR" ]]; then
@@ -268,8 +247,17 @@ check_docker() {
         exit 1
     fi
 
-    if ! docker info &> /dev/null; then
+    local said
+    if ! said="$(docker info 2>&1 >/dev/null)"; then
         log_error "Docker daemon not running. Start Docker Desktop or dockerd."
+        # docker's own last line, with any login in an address left out.
+        [ -n "$said" ] && log_error "  docker said: $(printf '%s\n' "$said" | tail -n 1 | sed -E 's#://[^/@ ]*@#://[REDACTED]@#g')"
+        case "$said" in
+            *"permission denied"*) log_error "  Permission denied on the Docker socket: sudo usermod -aG docker \$USER, then log in again." ;;
+            *) if grep -qi microsoft /proc/version 2>/dev/null; then
+                log_error "  WSL: turn on integration for this distro in Docker Desktop, Settings > Resources > WSL integration."
+            fi ;;
+        esac
         exit 1
     fi
 }
@@ -362,6 +350,11 @@ detect_sandbox_mode() {
             fi
             ;;
     esac
+}
+
+# The worktree sandbox keeps its record as JSON: say so before anything is made, not "jq: command not found" halfway.
+need_jq() {
+    command -v jq >/dev/null 2>&1 || { log_error "The worktree sandbox needs jq. Install jq, then run this again."; return 1; }
 }
 
 # Create a worktree sandbox
@@ -459,6 +452,7 @@ with open(sys.argv[5], 'w') as f:
 
 # Start loki in worktree sandbox
 start_worktree_sandbox() {
+    need_jq || return 1
     local prd_path="${1:-}"
     local provider="${LOKI_PROVIDER:-claude}"
 
@@ -515,6 +509,7 @@ stop_worktree_sandbox() {
         return 0
     fi
 
+    need_jq || return 1
     local sandbox_path
     sandbox_path=$(jq -r '.sandbox_path' "$WORKTREE_STATE_FILE")
     local sandbox_branch
@@ -556,6 +551,7 @@ worktree_sandbox_status() {
         return 0
     fi
 
+    need_jq || return 1
     local sandbox_path
     sandbox_path=$(jq -r '.sandbox_path' "$WORKTREE_STATE_FILE")
     local sandbox_branch
@@ -1610,13 +1606,6 @@ start_sandbox() {
     validate_project_dir || return 1
     ensure_image
 
-    # Check port availability (unified dashboard/API port)
-    if ! check_port_available "$DASHBOARD_PORT"; then
-        log_error "Port $DASHBOARD_PORT is already in use"
-        log_info "Set LOKI_DASHBOARD_PORT to use a different port"
-        return 1
-    fi
-
     # Warn about missing API keys
     warn_missing_api_keys "$provider"
 
@@ -1840,17 +1829,7 @@ start_sandbox() {
         "--env" "LOKI_PROVIDER=$provider"
         "--env" "LOKI_SANDBOX_MODE=true"
         "--env" "LOKI_NOTIFY_DESKTOP=0"
-        "--env" "LOKI_DASHBOARD=true"
-        "--env" "LOKI_CONTROL_PUBLIC_URL=http://localhost:$API_PORT"
-    )
-    # Passed by name: the value never appears in this argv.
-    if [[ -n "${LOKI_CONTROL_TOKEN:-}" ]]; then
-        docker_args+=("--env" "LOKI_CONTROL_TOKEN")
-    fi
-
-    # Expose the dashboard on the host's loopback only
-    docker_args+=(
-        "--publish" "127.0.0.1:$API_PORT:$CONTROL_PLANE_PORT"
+        "--env" "LOKI_DASHBOARD=false"
     )
 
     # Expose additional ports for testing (e.g., LOKI_EXTRA_PORTS="3000:3000,8080:8080")
@@ -1895,13 +1874,7 @@ start_sandbox() {
     log_success "Sandbox started: ${container_id:0:12}"
     log_info ""
     log_info "Access:"
-    log_info "  Dashboard: http://localhost:$DASHBOARD_PORT/ (append #token=<token>)"
-    log_info "  API:       http://localhost:$API_PORT/v1 (Authorization: Bearer <token>)"
-    if [[ -n "${LOKI_CONTROL_TOKEN:-}" ]]; then
-        log_info "  Token:     your LOKI_CONTROL_TOKEN"
-    else
-        log_info "  Token:     docker exec $CONTAINER_NAME cat /workspace/.loki/dashboard/control-token (written when the dashboard starts)"
-    fi
+    log_info "  Dashboard: none. This image holds no dashboard or API; follow the run with 'loki sandbox logs'."
     if [[ -n "${LOKI_EXTRA_PORTS:-}" ]]; then
         log_info "  Extra:     $LOKI_EXTRA_PORTS"
     fi

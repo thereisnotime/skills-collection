@@ -11,19 +11,32 @@ import { diffStatFor, diffStatSoon, mergeFor, readRunJson, runDirFor, runJsonSta
 import { cacheReadShare } from "./routes/stats.ts";
 import { hubKeyKind, pubkeysFromEnv, readResult, sealedPrefix, SUCCESS_VERDICTS, verifyRunIntegrity, type KeyResolver } from "./integrity.ts";
 import { CHANGE_STREAM_PREFIX } from "../../../../loki-ts/src/engine10/types.ts";
-import { hubKeys, namedChangeIds, refoldSafely, runnerKeyRows } from "./changes.ts";
+import { hubKeys, namedChangeIds, rebuildChange, refoldSafely, runnerKeyRows } from "./changes.ts";
 import type { RunnerKey } from "./routes/runners.ts";
-import { tenantOf } from "../db/tenancy.ts";
+import { assignedTenant, tenantOf } from "../db/tenancy.ts";
 import { PUBLISH_ARGV } from "./spawn.ts";
 import { changeAt } from "../../../../loki-ts/src/integrations/host_names.ts";
 import { readOriginUrl } from "../../../../loki-ts/src/util/engine_origin.ts";
+import { cleanHost, linkLocal } from "../../../../loki-ts/src/util/code_host.ts";
 import { keptRun } from "../../../../loki-ts/src/util/repo_record.ts";
+import { computeReceiptHash } from "../../../../loki-ts/src/engine10/verify_cmd.ts";
 import { readingLines, type TaskReading } from "../../../../loki-ts/src/util/intent_card.ts";
 import { realpathSync } from "node:fs";
 import { clipWords, taskTitle, firstSentence } from "../../../../loki-ts/src/util/term_width.ts"; import { redactSecrets } from "../../../../loki-ts/src/util/redact.ts"; import { checksSaid, sessionWords, type CheckSaid } from "../../../../loki-ts/src/util/withheld.ts"; import { currentActor } from "./actor.ts";
 import { within, type View } from "../db/company.ts";
 
 const str = (x: unknown): string | null => (typeof x === "string" ? x : null);
+
+// A resume can run in another checkout. Only the initial line can pair a
+// repository with its original host, independent of this Hub's GH_HOST.
+function recordedOriginHost(start: EventEnvelope | null): string | null {
+  if (start?.seq !== 0 || start.type !== "run.started") return null;
+  const { origin_host: host, origin_repo: repo } = start.data;
+  if (typeof host !== "string" || host.length > 259 || cleanHost(host) !== host || linkLocal(host) ||
+      typeof repo !== "string" || !/^[a-z0-9_][a-z0-9_.-]{0,99}\/[a-z0-9_][a-z0-9_.-]{0,99}$/i.test(repo)) return null;
+  try { return new URL("https://" + host).host === host ? host : null; }
+  catch { return null; }
+}
 
 export function loadEvents(db: Db, sourceId: string, runId: string): EventEnvelope[] {
   return db.select().from(events).where(and(eq(events.sourceId, sourceId), eq(events.runId, runId))).orderBy(asc(events.seq)).all()
@@ -70,15 +83,17 @@ export function projectRun(evs: EventEnvelope[], sourceId: string, runId: string
   // The finished run's dollar total is the one the supervisor wrote on run.completed (runCostUsd with the repo's .loki: the stage sessions plus this
   // run's child sessions, the reviewer among them, from .loki/metrics/child-sessions.jsonl). The events alone hold only the stage sessions, and this
   // server cannot read the repo's ledger, so a finished run reads the recorded total and a live run the events. A tampered log keeps the old reading.
+  // A recorded total of null means a session had no price: the stage sessions' sum is not the run's total.
   const doneUsd = !tampered && typeof done.cost_usd === "number" && Number.isFinite(done.cost_usd) && done.cost_usd >= 0 ? done.cost_usd : null;
   const row = {
     sourceId, runId,
-    originRepo: str(sd.origin_repo), issueRef: str(sd.issue_ref), taskSource: str(sd.task_source),
+    originRepo: str(sd.origin_repo), originHost: tampered ? null : recordedOriginHost(f.run.started),
+    issueRef: str(sd.issue_ref), taskSource: str(sd.task_source),
     provider: str(sd.provider), model: str(sd.model), groupId: str(sd.group_id), unitId: str(sd.unit_id),
     startedAt: f.run.started?.ts ?? evs[0]?.ts ?? null, endedAt: end?.ts ?? null,
     verdict: end ? f.run.verdict : null,
     prUrl: str(done.pr_url) ?? str(pr?.url), prDraft: typeof pr?.draft === "boolean" ? Number(pr.draft) : null,
-    costUsd: doneUsd ?? f.cost.usd, partialUsd: doneUsd !== null ? Math.max(pc.usd, doneUsd) : pc.usd, measuredSessions: pc.measured, totalSessions: pc.total, tokenSessions: tampered ? null : evs.filter((e) => e.type === "cost" && typeof e.data.input_tokens === "number").length,
+    costUsd: doneUsd ?? (!tampered && done.cost_usd === null ? null : f.cost.usd), partialUsd: doneUsd !== null ? Math.max(pc.usd, doneUsd) : pc.usd, measuredSessions: pc.measured, totalSessions: pc.total, tokenSessions: tampered ? null : evs.filter((e) => e.type === "cost" && typeof e.data.input_tokens === "number").length,
     // L002: input_tokens is uncached input only; cache reads and cache writes have their own columns
     inputTokens: f.cost.inputTokens, outputTokens: f.cost.outputTokens, cacheReadTokens: f.cost.cacheReadTokens, cacheCreationTokens: f.cost.cacheCreationTokens,
     fixRounds: sealed.filter((e) => e.type === "fix.round").length, escalations: sealed.filter((e) => ESCALATION_EVENTS.has(e.type)).length, size: sizeOf(sealed),
@@ -137,22 +152,30 @@ export function statementOf(evs: readonly { type: string; data: Record<string, u
 }
 
 /** Upserts one run's projection row from its stored events; false when it has none. Returns the change ids its events touch (A1). */
-function upsertRun(db: Db, sourceId: string, runId: string, evs: EventEnvelope[] = loadEvents(db, sourceId, runId)): string[] | null {
+function upsertRun(db: Db, sourceId: string, runId: string, evs: EventEnvelope[] = loadEvents(db, sourceId, runId), tenancy?: "present" | "absent"): string[] | null {
   if (evs.length === 0) return null;
-  const had = db.select({ c: runs.changeId, reread: runs.reread }).from(runs).where(and(eq(runs.sourceId, sourceId), eq(runs.runId, runId))).get(), prior = had?.c;
+  const had = db.select({ c: runs.changeId, reread: runs.reread, o: runs.orgId }).from(runs).where(and(eq(runs.sourceId, sourceId), eq(runs.runId, runId))).get(), prior = had?.c;
   let projected = projectRun(evs, sourceId, runId, () => receiptHere(db, sourceId, runId), hubKeys(db));
   if (projected.reread === null && had?.reread) projected = underReceipt(projected, had.reread); // the folder is gone since: what was read stays known
-  const row = { ...projected, orgId: tenantOf(db, projected.originRepo) };
+  if (tenancy === "absent") {
+    if (had || projected.changeId !== runId) throw new Error("Owner-only ingest requires a new standalone run.");
+    db.insert(runs).values({ ...projected, orgId: null }).run();
+    return [runId];
+  }
+  const row = { ...projected, orgId: had?.o || (tenancy === "present" ? assignedTenant : tenantOf)(db, projected.originRepo) };
   // conflict is owned by ingest, so it is left out of the update set and survives a rebuild
   db.insert(runs).values(row).onConflictDoUpdate({ target: [runs.sourceId, runs.runId], set: row }).run();
   return [...new Set([row.changeId, ...(prior && prior !== row.changeId ? [prior] : []), ...namedChangeIds(evs)])];
 }
 /** Rebuilds the runs projection row from stored events with the real fold(), and re-folds every Change it touches in the same transaction (A1).
  *  The only writer of `runs`. A change stream (run id starting CHANGE_STREAM_PREFIX) is not a run: it gets no runs row, only its Changes re-folded. */
-export function rebuildRun(db: Db, sourceId: string, runId: string): void {
+export function rebuildRun(db: Db, sourceId: string, runId: string, tenancy?: "present" | "absent"): void {
   const evs = loadEvents(db, sourceId, runId);
   if (evs.length === 0) return;
-  const ids = runId.startsWith(CHANGE_STREAM_PREFIX) ? namedChangeIds(evs) : upsertRun(db, sourceId, runId, evs) ?? [];
+  const ids = runId.startsWith(CHANGE_STREAM_PREFIX) ? namedChangeIds(evs) : upsertRun(db, sourceId, runId, evs, tenancy) ?? [];
+  // With no tenancy mapping there must be exactly one new owner-only Change.
+  // Make its insertion atomic with the event and run, including on PostgreSQL.
+  if (tenancy === "absent") return rebuildChange(db, runId, "new-owner");
   for (const id of ids) refoldSafely(db, id); // a fold failure never fails ingest or rolls back the events (review M1)
 }
 /** syncChanges' fill step: the runs row again from its events, without re-folding Changes (the sync folds them all after). */
@@ -207,6 +230,8 @@ export function runFilterQuery(q: Record<string, string | undefined>): RunFilter
   const since = v("since"), runner = v("runner");
   return { ...(q["full"] === "1" ? { full: true } : {}), ...(runner ? { runner, localId: readRunnerBaseId(process.env) } : {}), ...(v("actor") ? { actor: v("actor") } : {}), ...(v("model") ? { model: v("model") } : {}), ...(since && Number.isFinite(Date.parse(since)) ? { since: new Date(since).toISOString() } : {}) };
 }
+/** A time bound in the form stored times have (UTC, ISO), since they are compared as text. What does not parse stays as it was. */
+export const utcText = (t: string): string => (Number.isFinite(Date.parse(t)) ? new Date(t).toISOString() : t);
 /** HUB FILTERS R2: the runs a filter keeps, as "source\0run" keys, for a route that filters rows in memory (stats, outcomes, causes); null when no
  *  filter is set (keep every row). The same rule as the run and work lists (runFilterSql), so every view filters a runner or a person the same way. */
 export function runKeysMatching(db: Db, f: RunFilter): Set<string> | null {
@@ -374,8 +399,8 @@ export function listRuns(db: Db, q: ListQuery) {
     verdictFilter(q.verdict),
     q.repo ? eq(runs.originRepo, q.repo) : undefined,
     q.group_id ? eq(runs.groupId, q.group_id) : undefined,
-    q.since ? gte(runs.startedAt, q.since) : undefined,
-    q.until ? lt(runs.startedAt, q.until) : undefined,
+    q.since ? gte(runs.startedAt, utcText(q.since)) : undefined,
+    q.until ? lt(runs.startedAt, utcText(q.until)) : undefined,
     q.view ? within(q.view, runs.orgId, runs.originRepo) : undefined,
     runFilterSql({ runner: q.runner, actor: q.actor, model: q.model, localId: q.localId }),
     readableRuns(db.$client, runs.sourceId, runs.runId),
@@ -462,6 +487,59 @@ export function readingView(evs: Parameters<typeof promiseView>[0]): { lines: st
     return lines.length ? { lines } : null;
   } catch { return null; }
 }
+/** What a change reaches, from the newest estate.reach event, or else the counts the plan stage read before the build (data.estate).
+ *  Display only. Outside text is redacted and clipped. A row of another shape is counted in left_out, never shown; a count that is not one stays null.
+ *  Null when the run has neither. */
+export function reachView(evs: Parameters<typeof promiseView>[0]) {
+  const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+  const n = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null);
+  const d = obj(evs.findLast((e) => e.type === "estate.reach")?.data);
+  if (!d) {
+    const p = obj(evs.findLast((e) => (e.type === "stage.completed" || e.type === "stage.skipped" || e.type === "stage.failed") && e.stage === "plan")?.data["estate"]);
+    return p ? { before_build: { systems: n(p["systems"]), touched: n(p["touched"]), dependents: n(p["dependents"]), unread: n(p["unread"]) } } : null;
+  }
+  let left_out = 0;
+  const text = (v: unknown): string | null => (typeof v === "string" ? redactSecrets(v).slice(0, 300) : null);
+  const rows = <T>(v: unknown, row: (x: unknown) => T | null): T[] => {
+    if (!Array.isArray(v)) { left_out++; return []; }
+    return v.flatMap((x) => { const r = row(x); if (r === null) { left_out++; return []; } return [r]; });
+  };
+  /** The named fields as redacted text, with the line number; null when one of them is not text. */
+  const shaped = <K extends string>(x: unknown, keys: readonly K[]): (Record<K, string> & { line: number | null; raw: Record<string, unknown> }) | null => {
+    const r = obj(x);
+    if (!r) return null;
+    const out = {} as Record<K, string>;
+    for (const k of keys) { const t = text(r[k]); if (t === null) return null; out[k] = t; }
+    return { ...out, line: n(r["line"]), raw: r };
+  };
+  const dependent = (x: unknown) => {
+    const r = shaped(x, ["id", "via", "file"]);
+    return r && typeof r.raw["certain"] === "boolean" ? { id: r.id, via: r.via, file: r.file, line: r.line, certain: r.raw["certain"] } : null;
+  };
+  // the producer's words (loki-ts ship/change_reach.ts) as the page says them
+  const CHANGES: Record<string, string> = { added: "added", modified: "changed", deleted: "removed" };
+  const unit = (x: unknown) => {
+    const r = shaped(x, ["system", "id", "kind", "file", "change"]), more = n(r?.raw["more"]);
+    if (!r || more === null || !Object.hasOwn(CHANGES, r.change) || !Array.isArray(r.raw["dependents"])) return null;
+    return { system: r.system, id: r.id, kind: r.kind, file: r.file, line: r.line, change: CHANGES[r.change]!, dependents: rows(r.raw["dependents"], dependent), more };
+  };
+  // no list, or a list with no name left in it, is unknown: only a list the run sent empty says nothing was reached
+  const named = Array.isArray(d["systems"]) ? rows(d["systems"], text) : null;
+  const systems = named && (named.length || !(d["systems"] as unknown[]).length) ? named : null;
+  const c = obj(d["counts"]);
+  const notRead = (v: unknown) => rows(v, (x) => { const r = shaped(x, ["kind", "file", "why"]); return r && { kind: r.kind, file: r.file, line: r.line, why: r.why }; });
+  return {
+    systems,
+    counts: { units: n(c?.["units"]), dependents: n(c?.["dependents"]), unread: n(c?.["unread"]), elsewhere: n(c?.["elsewhere"]) },
+    needs_yes: rows(d["needs_yes"], (x) => { const r = shaped(x, ["why", "what", "detail"]); return r && { why: r.why, what: r.what, detail: r.detail }; }),
+    unread: notRead(d["unread"]),
+    // unchanged files that were not read, so a use in them is not seen; the event carries the first 40 and counts.elsewhere all
+    elsewhere: d["elsewhere"] === undefined ? [] : notRead(d["elsewhere"]),
+    removed: rows(d["removed"], text),
+    units: rows(d["units"], unit),
+    left_out,
+  };
+}
 /** #815: the plan stage's split sentence (engine10/sizing.ts splitSuggestion): the judge read a text task as several pieces of work and the run builds
  *  them as one. Display only; null when the stage recorded none. */
 export function splitNoteView(evs: readonly { type: string; stage?: string | null; data: Record<string, unknown> }[]): string | null {
@@ -516,6 +594,18 @@ function signerOf(db: Db, evs: readonly EventEnvelope[], checked: boolean): { si
   if (hubKeyKind(kid) === "listed" && !keys.some((k) => k.kid === kid && k.state !== "claimed")) return {};
   return { signer_say: signerSay(kid, keys) };
 }
+/** What Loki ran before the label and the one thing that proved the change (the receipt's own verified_by), with the review among what ran. Only from the receipt
+ *  this Hub's computer holds, and only when it hashes to the sealed one; no proof is named for a result that does not read proven. */
+function verifiedBy(db: Db, r: typeof runs.$inferSelect, sealedSha: string | null): { ran: string[]; proved_by: string | null } | null {
+  const receipt = sealedSha ? receiptHere(db, r.sourceId, r.runId) : null;
+  if (!receipt || receipt === "unreadable") return null;
+  try { if (computeReceiptHash(receipt) !== sealedSha) return null; } catch { return null; }
+  const by = receipt["verified_by"] as { ran?: unknown; proved_by?: unknown } | undefined;
+  if (!Array.isArray(by?.ran)) return null;
+  const word = readResult({ verdict: r.verdict, tampered: r.tampered, attested: r.attested, sig_checked: r.sigChecked, reread: r.reread }).word ?? "";
+  return { ran: by.ran.filter((x): x is string => typeof x === "string"), proved_by: /^(VERIFIED|ALREADY_SATISFIED)\b/.test(word) && typeof by.proved_by === "string" ? by.proved_by : null };
+}
+
 export function runDetail(db: Db, sourceId: string, runId: string) {
   const r = db.select().from(runs).where(and(eq(runs.sourceId, sourceId), eq(runs.runId, runId))).get();
   if (!r) return null;
@@ -551,7 +641,8 @@ export function runDetail(db: Db, sourceId: string, runId: string) {
   const acceptance = accRows.map((x) => ({ line: String(x.line ?? ""), status: x.status === "met" ? "met" : x.status === "unmet" ? "unmet" : "waiting", checks: typeof x.checks === "number" ? x.checks : 0, reason: typeof x.reason === "string" ? x.reason : null }));
   const splitNote = splitNoteView(evs); // #815
   const promise = promiseView(evs); // RELEASE B: a run with no acceptance list of its own: what a model promised before the build, never mixed into acceptance
-  const reading = readingView(evs);
+  const read = readingView(evs), reach = reachView(evs);
+  const reading = reach ? { lines: read?.lines ?? [], reach } : read;
   const proof = proofEv ? { round: Number(proofEv.round ?? 1), exit: typeof proofEv.exit === "number" ? proofEv.exit : null, proved: Number(proofEv.proved ?? 0), failed: Number(proofEv.failed ?? 0), seconds: Number(proofEv.seconds ?? 0) } : null;
   return {
     ...withLive(db, r),
@@ -561,7 +652,7 @@ export function runDetail(db: Db, sourceId: string, runId: string) {
     own_rules_block: stop.ownRules,
     stages,
     stages_completed: f.completed,
-    receipt: sealed ? { sha256: str(sealed.receipt_sha256), signed: sealed.signed === true, verdict: str(sealed.verdict), path: str(sealed.path), ...signerOf(db, evs, r.sigChecked === 1) } : null,
+    receipt: sealed ? { sha256: str(sealed.receipt_sha256), signed: sealed.signed === true, verdict: str(sealed.verdict), path: str(sealed.path), ...signerOf(db, evs, r.sigChecked === 1), verified_by: verifiedBy(db, r, str(sealed.receipt_sha256)) } : null,
     not_proven: notProven, not_proven_plain: textOnly ? textOnlyPlain(plainLines) : plainLines, // #746: one plain sentence per line, the raw line kept
     ...saidToPerson(db, sourceId, runId),
     ...(intakeAcc?.["source"] === "text" && typeof intakeAcc["task"] === "string" && intakeAcc["task"].trim() ? { asked: intakeAcc["task"].slice(0, 20_000) } : {}), // CLEAN-TITLE: a free-text run's whole request, shown under its title ("What was asked")

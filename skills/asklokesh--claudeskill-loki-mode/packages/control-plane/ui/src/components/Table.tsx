@@ -14,11 +14,11 @@
 //   Keys: j and k move (also with no row focused, unless a field, menu or dialog is in use: they step into the first table), Enter opens, x selects, Shift x selects a range, o opens in the panel. Arrow keys only scroll.
 // Under 620 px a row that select can choose keeps a box beside it, so choosing in bulk works on a phone.
 // ListRows / ListRow {href?, onClick?, mark?, icon?, title, facts?, right?, current?}: one line (lk-row1); mark is the seal of a piece of work (Mark), icon what kind of thing it is, and a row may have neither; facts is the muted part, right the label and age or one button.
-// FilterBar {lead?, filters, search?, right?, compact?}: in the one-button form (compact, or a phone) lead and right are drawn in its sheet, under the filters; filters: {key, label, options: {value, label}[], value: string[], onChange(values), total?}[] (total above the options says "Showing 200 of 340"); search: {value, onChange, placeholder?}.
-// ViewMenu {label, views: {id, label, href, current?}[], onSave?, onCopy?}: the saved views menu. BulkBar {count, children, onClear, note?}: replaces the toolbar while rows are selected.
-// ColumnsMenu {columns: {key, label, on}[], onToggle(key)}. usePhone(): true under 620 px.
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, isValidElement, type ReactNode } from "react";
-import { Button, Dialog, Fold, MenuButton, Select, vars, type MenuItem, useMedia } from "./Controls";
+// FilterBar {lead?, filters, search?, right?, more?, compact?}: in the one-button form (compact, or a phone) lead and right are drawn in its sheet, under the filters; more is the page's one More menu, last in the bar at every width; filters: {key, label, options: {value, label}[], value: string[], onChange(values), total?}[] (total above the options says "Showing 200 of 340"); search: {value, onChange, placeholder?}.
+// BulkBar {count, children, onClear, note?}: replaces the toolbar while rows are selected.
+// usePhone(): true under 620 px.
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, isValidElement, type ReactNode } from "react";
+import { Button, Dialog, Fold, MenuButton, Select, vars, useMedia } from "./Controls";
 import { MEDIA } from "../lib/touch";
 import { Icon, type IconId, type Tone } from "./Icon";
 import { Count } from "./Status";
@@ -54,13 +54,13 @@ function squeeze<R>(cols: Column<R>[], room: number, pick: boolean): { w: (numbe
 }
 const FIELD = "input:not([type=checkbox]),textarea,select,[contenteditable]";
 
-export function DataTable<R>({ label, columns, rows, rowId, sort, onSort, hrefOf, onPeek, onOpen, openId, select, groups, loading, error, empty, flush, wrap, summary, onNeedMore, panel, figures, loadingSay = "Loading" }: {
+export function DataTable<R>({ label, columns, rows, rowId, sort, onSort, hrefOf, onPeek, onOpen, openId, select, groups, loading, error, empty = <p className="lk-pad lk-f2" role="status">No rows to show.</p>, flush, wrap, summary, onNeedMore, panel, figures, loadingSay = "Loading" }: {
   label: string; columns: Column<R>[]; rows: R[]; rowId: (r: R) => string; sort?: { key: string; dir: "asc" | "desc" }; onSort?: (key: string) => void;
   hrefOf?: (r: R) => string; onPeek?: (r: R) => void; onOpen?: (r: R) => void; openId?: string | null; select?: Selection<R>; groups?: Group<R>[];
   loading?: boolean; /** what a screen reader hears while it loads */ loadingSay?: string; error?: ReactNode; empty?: ReactNode; flush?: boolean; wrap?: boolean; summary?: (r: R) => Summary; onNeedMore?: () => void; panel?: boolean; /** a table of figures: it keeps its columns, scrolls in its own box and pins the first one */ figures?: boolean;
 }) {
   const width = useWidth();
-  const phone = usePhone(), wrapRef = useRef<HTMLDivElement>(null), anchor = useRef<string | null>(null);
+  const phone = usePhone(), uid = useId(), wrapRef = useRef<HTMLDivElement>(null), anchor = useRef<string | null>(null);
   const [win, setWin] = useState({ a: 0, b: 80 }), rowH = useRef(40);
   const [room, setRoom] = useState(0), narrow = columns.filter((c) => !c.from), cards = phone && !summary && !figures && !select && narrow.length > 3, drawn = !error && !cards && !(phone && summary);
   // Read before the first paint, so the widths never jump. The box is as wide as its page whatever the table does, so a new width cannot start a loop.
@@ -89,28 +89,33 @@ export function DataTable<R>({ label, columns, rows, rowId, sort, onSort, hrefOf
     select.onChange(next);
   };
   useEffect(() => {
-    const box = wrapRef.current?.closest<HTMLElement>(".lk-scroll") ?? wrapRef.current;
-    if (!box) return;
-    const first = box.querySelector<HTMLElement>("tbody tr[data-row]");
+    const table = wrapRef.current;
+    if (!table) return;
+    const box = table.closest<HTMLElement>(".lk-scroll") ?? table;
+    const first = table.querySelector<HTMLElement>("tbody tr[data-row]");
     if (first && first.offsetHeight) rowH.current = first.offsetHeight;
     const onScroll = (): void => {
       if (!virtual) return;
-      const h = rowH.current, a = Math.max(0, Math.floor(box.scrollTop / h) - OVER), b = Math.min(all.length, Math.ceil((box.scrollTop + box.clientHeight) / h) + OVER);
+      const offset = box === table ? box.scrollTop : box.getBoundingClientRect().top - table.getBoundingClientRect().top;
+      const h = rowH.current, a = Math.min(all.length, Math.max(0, Math.floor(offset / h) - OVER));
+      const b = Math.max(a, Math.min(all.length, Math.ceil((offset + box.clientHeight) / h) + OVER));
       setWin((w) => (w.a === a && w.b === b ? w : { a, b }));
       if (onNeedMore && b >= all.length - OVER) onNeedMore();
     };
     const onKey = (e: KeyboardEvent): void => {
       const t = e.target as HTMLElement;
-      if (e.metaKey || e.ctrlKey || e.altKey || t.closest(FIELD)) return;
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || !(t instanceof Element) || t.closest(FIELD)) return;
+      const owner = t.closest("[data-testid=data-table]");
+      if (owner && owner !== table) return;
       // From outside this table only j and k are heard, and only by the first table on the page: a fresh page has no row focused yet.
-      if (!box.contains(t) && ((e.key !== "j" && e.key !== "k") || e.defaultPrevented || t.closest(`[data-testid=data-table],[role=menu],[role=listbox],dialog`)
-        || document.querySelector("dialog[open]") || !wrapRef.current?.contains(document.querySelector("tbody tr[data-row]")))) return;
-      const trs = Array.from(box.querySelectorAll<HTMLElement>("tbody tr[data-row]")), cur = t.closest<HTMLElement>("tr[data-row]"), at = cur ? trs.indexOf(cur) : -1;
-      const row = cur ? all.find((r) => rowId(r) === cur.dataset.row) : undefined;
+      if (!table.contains(t) && ((e.key !== "j" && e.key !== "k") || e.defaultPrevented || t.closest(`[data-testid=data-table],[role=menu],[role=listbox],dialog`)
+        || document.querySelector("dialog[open]") || !table.contains(document.querySelector("tbody tr[data-row]")))) return;
+      const trs = Array.from(table.querySelectorAll<HTMLElement>("tbody tr[data-row]")).filter((tr) => tr.closest("[data-testid=data-table]") === table), cur = t.closest<HTMLElement>("tr[data-row]"), at = cur ? trs.indexOf(cur) : -1;
+      const row = cur && at >= 0 ? all.find((r) => rowId(r) === cur.dataset.row) : undefined;
       const k = e.key.toLowerCase();
       if (k === "j" || k === "k") { e.preventDefault(); trs[Math.max(0, Math.min(trs.length - 1, at + (k === "j" ? 1 : -1)))]?.focus(); }
       else if (!row || !cur) return;
-      else if (k === "enter" && t === cur) { e.preventDefault(); if (onOpen) onOpen(row); else cur.querySelector<HTMLAnchorElement>("a")?.click(); }
+      else if (k === "enter" && t === cur) { e.preventDefault(); const a = cur.querySelector<HTMLAnchorElement>("a"); if (onOpen) onOpen(row); else if (a) a.click(); else onPeek?.(row); }
       else if (k === "o") { e.preventDefault(); onPeek?.(row); }
       else if (k === "x" && select && can(row)) { e.preventDefault(); toggle(row, !chosen.has(rowId(row)), e.shiftKey); }
     };
@@ -124,7 +129,7 @@ export function DataTable<R>({ label, columns, rows, rowId, sort, onSort, hrefOf
 
   const act = onPeek ?? onOpen;
   // inside a section an empty table is its one line, with no head above it
-  if (!loading && !error && rows.length === 0 && isValidElement<{ small?: boolean }>(empty) && empty.props.small) return empty;
+  if (!loading && !error && all.length === 0 && !groups?.length && isValidElement<{ small?: boolean }>(empty) && empty.props.small) return empty;
   // a phone has no room for more than three columns: a table with no rows of its own is drawn as a title, a grey line and its buttons
   if (cards) {
     const block = (r: R): ReactNode => {
@@ -163,14 +168,16 @@ export function DataTable<R>({ label, columns, rows, rowId, sort, onSort, hrefOf
   const allIds = all.filter(can).map(rowId), nSel = allIds.filter((i) => chosen.has(i)).length;
   const span = cols.length + (pick ? 1 : 0), tight = phone || figures ? null : squeeze(cols, room, pick);
   const aria = (c: Column<R>): "ascending" | "descending" | undefined => (sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : undefined);
+  // a box in a row is named alike in every row: the cell that names the row describes it
+  const nameAt = Math.max(0, cols.findIndex((c) => !c.w));
   const row = (r: R): ReactNode => {
-    const id = rowId(r), on = chosen.has(id), canPick = !!select && can(r);
-    const ctx: CellCtx = { selected: on, slot: (icon) => (canPick ? <span className="lk-slot">{icon}<label className="lk-tap" onClick={(e) => e.stopPropagation()}><input type="checkbox" className="lk-box" checked={on} aria-label={`Select: ${label} row`} onChange={(e) => toggle(r, e.target.checked, (e.nativeEvent as MouseEvent).shiftKey)} /></label></span> : icon) };
+    const id = rowId(r), on = chosen.has(id), canPick = !!select && can(r), named = select ? `${uid}${encodeURIComponent(id)}` : undefined;
+    const ctx: CellCtx = { selected: on, slot: (icon) => (canPick ? <span className="lk-slot">{icon}<label className="lk-tap" onClick={(e) => e.stopPropagation()}><input type="checkbox" className="lk-box" checked={on} aria-label={`Select: ${label} row`} aria-describedby={named} onChange={(e) => toggle(r, e.target.checked, (e.nativeEvent as MouseEvent).shiftKey)} /></label></span> : icon) };
     return (
-      <tr key={id} data-row={id} data-testid="row" tabIndex={-1} className={`${act || hrefOf ? "lk-go" : ""}${on ? " is-sel" : ""}${openId === id ? " is-open" : ""}`}
+      <tr key={id} data-row={id} data-testid="row" tabIndex={act && !hrefOf ? 0 : -1} className={`${act || hrefOf ? "lk-go" : ""}${on ? " is-sel" : ""}${openId === id ? " is-open" : ""}`}
         onClick={(e) => { if ((e.target as HTMLElement).closest("a,button,input,label,summary")) return; if (act) act(r); else if (hrefOf) e.currentTarget.querySelector("a")?.click(); }}>
-        {pick ? <td>{can(r) ? <label className="lk-tap" onClick={(e) => e.stopPropagation()}><input type="checkbox" className="lk-box" checked={on} aria-label={`Select a row of ${label}`} onChange={(e) => toggle(r, e.target.checked, (e.nativeEvent as MouseEvent).shiftKey)} /></label> : null}</td> : null}
-        {cols.map((c) => { const v = c.cell(r, ctx); return <td key={c.key} className={c.num ? "lk-num" : undefined} title={typeof v === "string" ? v : undefined}>{v}</td>; })}
+        {pick ? <td>{can(r) ? <label className="lk-tap" onClick={(e) => e.stopPropagation()}><input type="checkbox" className="lk-box" checked={on} aria-label={`Select a row of ${label}`} aria-describedby={named} onChange={(e) => toggle(r, e.target.checked, (e.nativeEvent as MouseEvent).shiftKey)} /></label> : null}</td> : null}
+        {cols.map((c, i) => { const v = c.cell(r, ctx); return <td key={c.key} id={i === nameAt ? named : undefined} className={c.num ? "lk-num" : undefined} title={typeof v === "string" ? v : undefined}>{v}</td>; })}
       </tr>
     );
   };
@@ -188,13 +195,13 @@ export function DataTable<R>({ label, columns, rows, rowId, sort, onSort, hrefOf
       : virtual ? <>{spacer(win.a * rowH.current)}{rows.slice(win.a, win.b).map(row)}{spacer((rows.length - Math.min(win.b, rows.length)) * rowH.current)}</> : rows.map(row);
   return (
     <div ref={wrapRef} data-testid="data-table" {...(figures || tight?.min ? { className: figures ? "lk-xscroll lk-pin" : "lk-wider", tabIndex: 0, role: "group", "aria-label": `${label}, scrolls sideways` } : {})}>
-      <table style={tight?.min ? vars({ "--min": `${tight.min}px` }) : undefined} className={`lk-table${tight ? " lk-tight" : ""}${flush ? " lk-flush" : ""}${wrap ? " lk-wrap" : ""}${chosen.size ? " is-picking" : ""}`} aria-label={label} aria-rowcount={all.length}>
+      <table style={tight?.min ? vars({ "--min": `${tight.min}px` }) : undefined} className={`lk-table${tight ? " lk-tight" : ""}${flush ? " lk-flush" : ""}${!virtual && (wrap || (!figures && !tight)) ? " lk-wrap" : ""}${chosen.size ? " is-picking" : ""}`} aria-label={label} aria-rowcount={all.length}>
         <colgroup>{pick ? <col width={PICK} /> : null}{cols.map((c, i) => <col key={c.key} width={phone ? undefined : tight ? tight.w[i] : c.w} />)}</colgroup>
-        <thead className={groups ? "lk-sr" : undefined}><tr>
+        <thead className={groups && !(onSort && cols.some((c) => c.sortable && c.label)) ? "lk-sr" : undefined}><tr>
           {pick ? <th scope="col"><label className="lk-tap"><input type="checkbox" className="lk-box" aria-label="Select all rows" checked={allIds.length > 0 && nSel === allIds.length} ref={(el) => { if (el) el.indeterminate = nSel > 0 && nSel < allIds.length; }} onChange={(e) => select?.onChange(e.target.checked ? new Set(allIds) : new Set())} /></label></th> : null}
           {cols.map((c) => (
             <th key={c.key} scope="col" title={tight && c.label ? c.label : undefined} className={c.num ? "lk-num" : undefined} aria-sort={aria(c)}>
-              {c.sortable && onSort && c.label ? <button type="button" onClick={() => onSort(c.key)}>{c.label}{sort?.key === c.key ? <Icon id={sort.dir === "asc" ? "up" : "dn"} /> : null}</button> : c.label || <span className="lk-sr">Actions</span>}
+              {c.sortable && onSort && c.label ? <button type="button" aria-label={`${c.label}, change sort order`} onClick={() => onSort(c.key)}>{c.label}{sort?.key === c.key ? <Icon id={sort.dir === "asc" ? "up" : "dn"} /> : null}</button> : c.label || <span className="lk-sr">Actions</span>}
             </th>))}
         </tr></thead>
         <tbody className={loading ? "lk-delay" : undefined}>{body}</tbody>
@@ -226,7 +233,7 @@ export function ListRow({ href, onClick, mark: seal, icon, tone, spin, title, fa
 
 /* ---------- toolbar ---------- */
 export interface FilterDef { key: string; label: string; options: { value: string; label: string }[]; value: string[]; onChange: (v: string[]) => void; total?: number }
-export function FilterBar({ lead, filters, search, right, compact }: { lead?: ReactNode; filters: FilterDef[]; search?: { value: string; onChange: (v: string) => void; placeholder?: string }; right?: ReactNode; compact?: boolean }) {
+export function FilterBar({ lead, filters, search, right, more, compact }: { lead?: ReactNode; filters: FilterDef[]; search?: { value: string; onChange: (v: string) => void; placeholder?: string }; right?: ReactNode; more?: ReactNode; compact?: boolean }) {
   const [dlg, setDlg] = useState(false), phone = usePhone();
   const small = compact || phone, on = filters.filter((f) => f.value.length);
   const nameOf = (f: FilterDef): string => f.value.map((v) => f.options.find((o) => o.value === v)?.label ?? v).join(", ");
@@ -236,12 +243,13 @@ export function FilterBar({ lead, filters, search, right, compact }: { lead?: Re
   return (
     <div className={`lk-bar${small ? " lk-even" : ""}`} data-testid="filter-bar">
       {small ? null : lead}
-      {small ? <Button icon="filter" onClick={() => setDlg(true)}>Filter{on.length ? <Count n={on.length} /> : null}</Button>
+      {small ? !filters.length && !lead && !right ? null : <Button icon="filter" onClick={() => setDlg(true)}>Filter{on.length ? <Count n={on.length} /> : null}</Button>
         : filters.map((f) => (f.value.length
           ? <span key={f.key} className="lk-token">{f.label}: {nameOf(f)}<button type="button" aria-label={`Remove the filter ${f.label}`} onClick={() => f.onChange([])}><Icon id="x" /></button></span>
           : <MenuButton key={f.key} label={f.label} kind="plain" items={[...(f.total && f.total > f.options.length ? [{ group: `Showing ${f.options.length} of ${f.total}. Search to find the rest.` }] : []), ...f.options.map((o) => ({ label: o.label, checked: false, onSelect: () => f.onChange([o.value]) }))]} />))}
       {field}
       {small ? null : <><span className="lk-grow" />{right}</>}
+      {more}
       {dlg ? (
         <Dialog title="Filters" slim onClose={() => setDlg(false)} foot={<><Button onClick={() => { filters.forEach((f) => f.onChange([])); setDlg(false); }}>Clear filters</Button><Button kind="main" onClick={() => setDlg(false)}>Show</Button></>}>
           {filters.map((f) => <div key={f.key} className="lk-field"><span className="lk-label">{f.label}</span><Select label={f.label} value={f.value[0] ?? null} placeholder="Any" options={f.options} onChange={(v) => f.onChange([v])} /></div>)}
@@ -250,13 +258,6 @@ export function FilterBar({ lead, filters, search, right, compact }: { lead?: Re
     </div>
   );
 }
-export function ViewMenu({ label, views, onSave, onCopy }: { label: string; views: { id: string; label: string; href: string; current?: boolean }[]; onSave?: () => void; onCopy?: () => void }) {
-  const items: MenuItem[] = [...views.map((v) => ({ label: v.label, href: v.href, checked: !!v.current })), "line", { label: "Save view", icon: "save" as IconId, onSelect: onSave }, { label: "Copy link", icon: "copy" as IconId, onSelect: onCopy }];
-  return <MenuButton kind="plain" icon="save" label={label} items={items} chevron />;
-}
 export function BulkBar({ count, children, onClear, note }: { count: number; children: ReactNode; onClear: () => void; note?: string }) {
   return <div className="lk-bar lk-bulk" data-testid="bulk-bar"><b className="lk-name">{count} selected</b>{children}<Button kind="plain" onClick={onClear}>Clear</Button>{note ? <span className="lk-sm lk-f2 lk-cut" title={note}>{note}</span> : null}</div>;
-}
-export function ColumnsMenu({ columns, onToggle }: { columns: { key: string; label: string; on: boolean }[]; onToggle: (key: string) => void }) {
-  return <MenuButton kind="plain" icon="cols" label="Columns" items={columns.map((c) => ({ label: c.label, checked: c.on, onSelect: () => onToggle(c.key) }))} />;
 }

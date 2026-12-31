@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Connect many on the Hub (GAPS F2): the routes /v1/knowledge/connect, knownToKnowledge and addRepo's reading for search, through the real Hub app on a throwaway
 // HOME. New file: no other fixture holds these routes. Nothing here lists a company: the list itself is knowledge/connect_many.ts's and has its own cases.
 // Usage: bun tests/min/fixtures/connect-hub.ts <repository root> <scratch folder>   (prints PASS or FAIL per leg; exit 1 on any FAIL)
@@ -11,8 +12,9 @@
 // knowledge/connect_many.ts placeKind for the C3 folder leg.
 // Plants (each restored): the clean() in routes/knowledge.ts removed -> C2; the headOf test in knownToKnowledge removed -> C4; the org:admin rows removed -> C3.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { dirname, join } from "node:path";
 
 const root = process.argv[2]!;
 const scratch = realpathSync(process.argv[3]!);
@@ -22,6 +24,7 @@ mkdirSync(HOME, { recursive: true });
 for (const k of Object.keys(process.env)) if (/^(ANTHROPIC|CLAUDE_CODE|OPENROUTER|OPENCODE|GH_HOST|GH_TOKEN|GITHUB_TOKEN|LOKI_CONTROL_URL|LOKI_CONTROL_TOKEN|LOKI_ENTERPRISE|_LOKI)/.test(k)) delete process.env[k];
 process.env.HOME = HOME;
 process.env.LOKI_CONTROL = "0";
+process.env.LOKI_CONTROL_ALLOW_TMP = "1"; // the made checkouts live in the temp folder, which a Hub does not list
 process.env.LOKI_APPS_DIR = join(scratch, "apps");
 
 let bad = 0;
@@ -29,10 +32,11 @@ const say = (name: string, ok: unknown, got?: unknown): void => { if (!ok) bad++
 const { createApp } = await import(`${cp}/server/app.ts`);
 const tn = await import(`${cp}/db/tenancy.ts`);
 const people = await import(`${cp}/db/people.ts`);
-const { addRepo, knownToKnowledge, rememberRepo } = await import(`${cp}/server/repos.ts`);
+const { addedRepos, addRepo, knownToKnowledge, rememberRepo } = await import(`${cp}/server/repos.ts`);
 const { Knowledge } = await import(`${root}/loki-ts/src/knowledge/knowledge.ts`);
 const { CodeIndex } = await import(`${root}/loki-ts/src/knowledge/code_index.ts`);
 const { knowledgeDir, KnowledgeStore } = await import(`${root}/loki-ts/src/knowledge/store.ts`);
+const { listPlace } = await import(`${root}/loki-ts/src/knowledge/connect_many.ts`);
 const LOOP = { requestIP: () => ({ address: "127.0.0.1" }) };
 const GIT = ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"];
 const repo = (dir: string): string => {
@@ -59,7 +63,7 @@ const call = async (a: { app: { fetch: (r: Request, e: unknown) => Promise<Respo
 };
 
 // ---- the owner's own machine ----
-const mine = createApp({ dbPath: join(scratch, "mine.db"), token: "owner-token", owner: "me", loopbackOnly: true, repoDir: scratch });
+const mine = createApp({ dbPath: join(scratch, "mine.db"), token: "owner-token", owner: "me", loopbackOnly: true, repoDir: scratch, startBin: "/bin/false" });
 const O = "owner-token", POST = "/v1/knowledge/connect";
 {
   const secret = await call(mine, "POST", POST, O, { place: "https://ann:tok3n@host.example.test/acme" });
@@ -128,10 +132,24 @@ for (const [u, org, role] of [["ann", "red", "admin"], ["vic", "red", "viewer"],
   for (const d of nine) rememberRepo(db, d);
   mkdirSync(join(scratch, "known", "plain"), { recursive: true });
   rememberRepo(db, join(scratch, "known", "plain"));
+  execFileSync("git", ["init", "-q", "-b", "main", join(scratch, "known", "empty")]); // a checkout with no commit is listed, and there is nothing in it to read
+  rememberRepo(db, join(scratch, "known", "empty"));
   const first = await knownToKnowledge(db, k);
   say("C4 every checkout the Hub knows is connected, and a folder that is no checkout is not", first.connected === 3 && first.known === 3 && store.sources().length === 3, { first, n: store.sources().length });
   const again = await knownToKnowledge(db, k);
   say("C4 a second call connects none", again.connected === 0 && again.known === 3, again);
+  const gone = store.sources().find((s) => s.location === nine[0])!;
+  k.remove(gone);
+  const after = await knownToKnowledge(db, k);
+  say("C4 a repository a person disconnected is not connected again on its own", after.connected === 0 && !store.sources().some((s) => s.location === nine[0]), after);
+  const listedAgain = await listPlace(k, dirname(nine[0]!), { dry: true });
+  const row = listedAgain.rows.find((r) => r.folder === nine[0]);
+  const { listedRepos, repoNames } = await import(`${cp}/server/repos.ts`);
+  // Plants: repos.ts repoNames without the disconnect filter; the filter moved into listedRepos, which stop and withdraw read.
+  say("C4 a disconnected repository is not shown, and stop still reaches its folder", !repoNames(db).includes("r0") && repoNames(db).length > 0 && listedRepos(db).some((r) => r.realpath === nine[0]), repoNames(db));
+  say("C4 adding the folder that holds it leaves a disconnected repository out", row?.state === "skipped" && row.why?.startsWith("you disconnected it") === true, row);
+  k.connect(nine[0]!);
+  say("C4 adding it again ends the disconnect", !k.disconnected(nine[0]!) && store.sources().some((s) => s.location === nine[0]), store.sources().map((s) => s.name));
   const clash = repo(join(scratch, "other", "r1"));
   rememberRepo(db, clash);
   const third = await knownToKnowledge(db, k);
@@ -146,9 +164,88 @@ for (const [u, org, role] of [["ann", "red", "admin"], ["vic", "red", "viewer"],
   const added = await addRepo(db, ok, "acme/storefront", process.env);
   const sources = new KnowledgeStore(db.$client, knowledgeDir(), "", undefined, () => "test").sources();
   say("C5 a repository added from the host is a source of the layer", added.ok && added.searchable === true && sources.some((s) => s.location.endsWith("/storefront")), { added, sources: sources.map((s) => s.name) });
+  const hollow = async (argv: string[]) => { execFileSync("git", ["init", "-q", "-b", "main", argv[3]!]); return { code: 0, stdout: "", stderr: "" }; };
+  const bare = await addRepo(db, hollow, "acme/hollow", process.env);
+  say("C5 a clone with no commit is added and not called searchable", bare.ok && bare.searchable === false, bare);
   const none = await addRepo(db, async () => ({ code: 1, stdout: "", stderr: "not found" }), "acme/missing", process.env);
+  // Plants: repos.ts addRepo without the set of running clones, or without remembering a finished one; the case-blind lookup removed.
+  const slow = join(process.env.LOKI_APPS_DIR!, "slow"), git = (...a: string[]) => execFileSync("git", ["-C", slow, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...a]);
+  let release = (): void => {}, clones = 0;
+  const held = new Promise<void>((r) => { release = r; });
+  const late = async () => { clones++; mkdirSync(slow, { recursive: true }); git("init", "-q"); git("remote", "add", "origin", "https://github.com/acme/slow.git"); await held; return { code: 124, stdout: "", stderr: "timed out" }; };
+  const add = (name: string) => addRepo(db, late, name, process.env);
+  const first = add("acme/slow"), second = await add("acme/slow");
+  release(); await first;
+  const third = await add("acme/slow");
+  say("C6 a clone that is running or unfinished is not called a repository", !second.ok && /still cloning/.test(second.error) && !third.ok && /not finished/.test(third.error), { second, third });
+  // Plants: repos.ts without the folder in the two "press Add again" sentences.
+  say("C6 the unfinished copy is named by its folder", !third.ok && third.error.includes(slow), third);
+  // Plants: accessOf answering without asking the host, or asking the second question twice.
+  const { accessOf } = await import(`${cp}/server/repos.ts`);
+  const asked: string[] = [];
+  const classic = async (argv: string[]) => { asked.push(argv.join(" ")); return { code: 0, stdout: 'HTTP/2 200\r\nx-oauth-scopes: repo\r\n\r\n{"permissions":{"push":true,"pull":true}}', stderr: "" }; };
+  const access = await accessOf(classic, "acme/storefront");
+  say("C7 an add says how far the sign-in reaches, and how to narrow it", !!access && access.wider.length === 1 && /gh auth login/.test(access.narrow) && asked.length === 1, { access, asked });
+  say("C7 a sign-in the host did not describe is not called narrow", (await accessOf(async () => ({ code: 1, stdout: "", stderr: "no" }), "acme/storefront")) === null, asked);
+  writeFileSync(join(slow, "a.txt"), "a\n"); git("add", "a.txt"); git("commit", "-q", "-m", "one");
+  const fourth = await add("acme/slow");
+  say("C6 a clone that finished late is added", fourth.ok && clones === 1, fourth);
+  const work = repo(join(scratch, "cased-work"));
+  execFileSync("git", ["-C", work, "remote", "add", "origin", "https://github.com/acme/cased.git"]);
+  rememberRepo(db, work);
+  const cased = await add("Acme/Cased");
+  say("C6 a known checkout is found in any case of its name", !cased.ok && /already on this machine/.test(cased.error) && clones === 1, cased);
+  // Pull request checks offers these by owner/name; a checkout outside Loki's apps folder was not added here
+  const offered = addedRepos(db);
+  say("C5 a copy that Add made is named by owner/name, another checkout is not", offered.includes("acme/slow") && !offered.includes("acme/cased"), offered);
   say("C5 a failed clone adds nothing", !none.ok && !new KnowledgeStore(db.$client, knowledgeDir(), "", undefined, () => "test").sources().some((s) => s.location.endsWith("/missing")), none);
 }
+{
+  const id = "km-123456789abc", url = `${POST}/${id}`, dir = join(knowledgeDir(), "many");
+  const folder = repo(join(scratch, "import-coordination", "selected"));
+  const rows = [{ name: "selected", address: null, folder, archived: false, fork: false, empty: false, size_kb: null, state: "to_add", why: null }];
+  record(id, null, { rows, listed: 1, free_kb: 9999 });
+  const viewed = await call(mine, "GET", url, O);
+  const legacy = await call(mine, "POST", POST, O, { id, go: true });
+  say("C2b legacy Add without a reviewed token returns instructions before any effect", legacy.status === 409 &&
+    legacy.body.code === "import_review_required" && /review_token/.test(legacy.body.error), legacy);
+  record(id, null, { rows, listed: 1, free_kb: 3000 });
+  const stale = await call(mine, "POST", POST, O, { id, go: true, review_token: viewed.body.review_token });
+  const fresh = await call(mine, "GET", url, O);
+  say("C2b a replaced import reading cannot authorize Add", stale.status === 409 && stale.body.code === "import_changed" &&
+    /^[a-f0-9]{64}$/.test(fresh.body.review_token) && fresh.body.review_token !== viewed.body.review_token && fresh.body.running === false, { stale, fresh });
+  const intent = { id, go: true, review_token: fresh.body.review_token };
+  const lock = join(dir, `${id}.lock`);
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, host: hostname() }), { flag: "wx", mode: 0o600 });
+  try {
+    const blocked = await call(mine, "POST", POST, O, intent);
+    const after = await call(mine, "GET", url, O);
+    say("C2c a live lock cannot be taken over or credited as an accepted import", blocked.status === 409 &&
+      blocked.body.code === "import_unconfirmed" && after.body.review_token === intent.review_token && after.body.running === false &&
+      JSON.parse(readFileSync(lock, "utf8")).pid === process.pid, { blocked, after });
+  } finally { unlinkSync(lock); }
+  // Two tabs submit the same reviewed state. Treat the first response as
+  // lost and recover solely through the exact existing import ID.
+  const concurrent = await Promise.all([call(mine, "POST", POST, O, intent), call(mine, "POST", POST, O, intent)]);
+  say("C2d concurrent Adds share one durable claim", concurrent.every(r => r.status === 202 && r.body.id === id) &&
+    concurrent.filter(r => r.body.replayed === false).length === 1 && concurrent.filter(r => r.body.replayed === true).length === 1, concurrent);
+  let current = await call(mine, "GET", url, O);
+  for (let i = 0; i < 300 && (!current.body.done_at || current.body.running); i++) {
+    await Bun.sleep(10);
+    current = await call(mine, "GET", url, O);
+  }
+  const history = await call(mine, "GET", `${POST}?pending_only=1`, O);
+  const replay = await call(mine, "POST", POST, O, intent);
+  const legacyReplay = await call(mine, "POST", POST, O, { id, go: true });
+  const persisted = readFileSync(join(dir, `${id}.json`), "utf8");
+  say("C2e a lost response resolves by exact ID without another import", current.body.done_at && current.body.counts.added === 1 &&
+    current.body.review_token !== intent.review_token && !!JSON.parse(persisted).add_attempt && !current.text.includes("add_attempt") &&
+    !history.body.open.some((r: { id: string }) => r.id === id) && history.body.new.length === 0 &&
+    replay.status === 202 && replay.body.state === "done" && replay.body.replayed === true &&
+    legacyReplay.status === 202 && JSON.stringify(legacyReplay.body) === JSON.stringify({ id }) &&
+    readFileSync(join(dir, `${id}.json`), "utf8") === persisted, { current, history, replay });
+}
+
 mine.close();
 net.close();
 process.exit(bad === 0 ? 0 : 1);

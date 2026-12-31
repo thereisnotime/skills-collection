@@ -78,10 +78,10 @@ That is the axis we build on:
 - **friction classification** distinguishes accidental mess from load-bearing
   weirdness -- the 30-second sleep that looks stupid and is actually a race-
   condition fix nobody documented
-- **a backward-compatibility auditor** blocks removal of unclassified friction
+- **the phase rules** tell the agent never to remove unclassified friction
 - **the validate phase** checks behavior against the recorded baseline
 
-Then the [Evidence Receipt](../README.md#the-evidence-receipt-dont-trust-the-agent-check-it)
+Then the [Evidence Receipt](../README.md#what-you-get-back)
 records what was proven and what was not, bound to the specific diff.
 
 "We prove behavior is unchanged" is a stronger claim than "we preserve business
@@ -102,10 +102,12 @@ the difference between:
   down, whose author left in 2019
 
 Delete the second and the system breaks in production, weeks later, in a way
-nobody connects to the migration. This is why the auditor blocks removal of
+nobody connects to the migration. This is why the healing rules forbid removing
 *unclassified* friction: not because the friction is sacred, but because
 "we do not know what this does yet" is a real state that deserves a name
-instead of a guess.
+instead of a guess. This is an instruction to the agent. The enforced part is
+the phase gate on `loki heal --resume` (phases in order, a friction map and
+institutional-knowledge.md, passing tests).
 
 ## Honest scope
 
@@ -114,7 +116,9 @@ instead of a guess.
 - **Implemented, not measured here:** the five mutating phases need a provider
   and real spend; this page does not claim an end-to-end benchmark we have not
   published.
-- **We do not do COBOL.** If your problem is a mainframe, we are not your
-  answer today.
+- **COBOL is read, not run.** Loki reads COBOL, copybooks, JCL and embedded DB2
+  to show what a change reaches and to list the members in a change package.
+  Nothing here compiles, link-edits, binds or runs them, and nothing connects to
+  a mainframe.
 - **Your code stays put.** Nothing is uploaded to us -- there is no "us" in the
   data path. See [cost controls](./cost-controls.md) for how spend is bounded.

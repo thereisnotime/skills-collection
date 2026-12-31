@@ -6,7 +6,7 @@ export const STAGE_BUDGETS: Readonly<Record<StageName, { targetS: number | null;
   intake: { targetS: 15, limitS: 60 },
   plan: { targetS: 45, limitS: 90 },
   wall: { targetS: 45, limitS: 90 },
-  implement: { targetS: 180, limitS: 480 }, // LOKI_E10_IMPLEMENT_KILL_S; 1800 when deep
+  implement: { targetS: 180, limitS: 480 }, // 1800 when deep
   prove: { targetS: 300, limitS: 3600 }, // Q1 PROVE (stages/prove.ts): issue runs on claude only, never in FLOW; the machine sizes it (LOKI_E10_PROVE_BUDGET_S, default 600, within the run time left)
   verify: { targetS: 60, limitS: 120 },
   fix: { targetS: 90, limitS: 180 },
@@ -110,14 +110,14 @@ export const EVENT_TYPES = [
   "network.allowed", // a host a person allowed in the Hub for this repository, once in a run: host, by, until, grant
   "package.asked", // a new npm package a container session wanted, and what the goal's grants said: session_id, target, allowed, grant or why
   "escalated", "cap.hit", "cap.sized", "tamper.detected", "receipt.sealed", "pr.opened",
-  "proof.rerun", "proof.base", "proof.relevance", "proof.search", "proof.kept", "proof.author", "reading.order", "review.since", "review.moved", "pr.findings", "acceptance.round", "review.early", "review.cost", "review.discarded", "judge", "repo.card", "knowledge.pack", "knowledge.folder", "rungs", "seal.steps", "verify.steps", "deep.started", "deep.completed", "receipt.addendum", "run.completed", "log.sealed", "variant", "route", "route.escalated", "provider.failover", "project_model.fallback", "intent.revised", "steer.discarded", "cancel_requested", "cancel_effective", "loop.repeat", "next.decided" /* fix_in_run.ts NextDecision: what the run does after a check that did not pass, and who decided */, "deps.install", "scaffold.applied", "watchdog.silent", "attempts.selected", "nrd.completed", "s1b.resumed", "env.card", "scratch.cleanup", "prove.started", "prove.ask", "prove.completed", "contract.frozen", "product.run", "test.weakening", "drift.report", "issue.preflight",
+  "proof.rerun", "proof.base", "proof.relevance", "proof.search", "proof.kept", "proof.author", "reading.order", "estate.reach", "review.since", "review.moved", "pr.findings", "pr.recheck", "acceptance.round", "review.early", "review.cost", "review.discarded", "judge", "repo.card", "knowledge.pack", "knowledge.folder", "rungs", "seal.steps", "verify.steps", "deep.started", "deep.completed", "receipt.addendum", "run.completed", "log.sealed", "variant", "route", "route.escalated", "provider.failover", "project_model.fallback", "intent.revised", "steer.discarded", "cancel_requested", "cancel_effective", "loop.repeat", "next.decided" /* fix_in_run.ts NextDecision: what the run does after a check that did not pass, and who decided */, "deps.install", "scaffold.applied", "watchdog.silent", "attempts.selected", "nrd.completed", "s1b.resumed", "env.card", "scratch.cleanup", "prove.started", "prove.ask", "prove.completed", "contract.frozen", "product.run", "test.weakening", "drift.report", "issue.preflight",
   "policy.decided", "approval.recorded", "deploy.recorded", "change.linked",
   "standards.brief", "standards.check", "standards.checked", // D1 standards packs: reported only (STANDARDS_EVENT_REQUIRED below)
   "receipt.unsigned", // pr stage: the receipt comment carries no signed envelope; data.reason says why
   "work.step", "item.settled", "spend.now", "outcome", "model.call", "act.intent", "act.result", // WorkEventDataOf below
 ] as const;
 /** What the pull request stage says for the run's log beside its scan. It runs in the supervisor, which appends these; pr.opened comes from the outcome, never from here. */
-export const PR_STAGE_EVENTS: ReadonlySet<string> = new Set(["act.intent", "act.result", "judge", "reading.order", "pr.findings"]);
+export const PR_STAGE_EVENTS: ReadonlySet<string> = new Set(["act.intent", "act.result", "judge", "reading.order", "pr.findings", "pr.recheck", "estate.reach"]);
 export type EventType = (typeof EVENT_TYPES)[number];
 /* THE WORK EVENTS. The supervisor writes work.step and outcome (a worker's copy is dropped); the worker writes item.settled and spend.now. All four go in
  * before the run's last log.sealed, and none carries a `verdict` key: after a seal, a verdict-bearing line marks the run as tampered. */
@@ -249,6 +249,7 @@ export interface SessionRunOptions {
  // ROLE-MODELS: opts.model came from an older per-call variable (LOKI_E10_WALL_TIER, LOKI_E10_ATTEMPT_MODELS, ...), which wins over the role
   pathAppend?: string[]; // candidate 1 env card: directories appended (never prepended) to this session's PATH; implement and its resumes only, and the prove stage's prover, scripts and repair resumes
   sessionEnv?: Record<string, string>; // Q1 RUN-SCRATCH: LOKI_SCRATCH, LOKI_SCRATCH_SINCE and TMPDIR for the implement session and its resumes only // candidate 1 env card: directories appended (never prepended) to this session's PATH; implement and its resumes only
+  aside?: true; // a session beside the run's work (the second read): a usage limit or a provider fault on it is that session's own result and never stops the run
   stage: StageName;
   brief: string;
   tier: SessionTier;
@@ -378,7 +379,7 @@ export interface Receipt {
   protected_files?: { files: { path: string; class: string; renamed_to?: string; diff?: string }[]; accepted_by: null };
   not_proven: string[]; not_applicable?: string[]; held_by?: ({ kind: string; detail: string; cause: import("./hold_labels.ts").Cause } & Partial<{ rule: string; check: string; question: string }>)[]; // F0: seal's reasons, present only below VERIFIED; // FC-SEAL-NA-AS-UNPROVEN: informational notes (package without tests, no app to boot, not selected by risk tier); never part of any verdict
   verified_by?: import("./closure.ts").VerificationStamp; // VERIFY-PLAN V7: always written by seal; optional so older receipts still type
-  failure_classes?: { introduced: string[]; pre_existing: string[]; unknown: { name: string; why: string }[] }; // VERIFY-PLAN V2: absent with LOKI_E10_INTRODUCED=0 or no failing check
+  failure_classes?: { introduced: string[]; pre_existing: string[]; unknown: { name: string; why: string }[] }; // VERIFY-PLAN V2: absent with no failing check
   unit_spec?: { sha256: string }; // #317b: present only for a unit run; the sha256 of its canonical spec (id, items, acceptance, writeSet, base)
   spec?: { path: string; sha256: string }; triage?: { class: "implement" | "spec" | "human"; reason: string }; intent_revisions?: { rev: number; source: string | null; actor: string | null; sha: string }[]; // P12-02 (omitted when none); SPEC-FIRST-INTENT: present only when a user spec file drove the run
   seeded_corpus?: import("../util/run_outputs.ts").SeededCorpus; /* TEN-GATES-15 */ supply?: import("../supply/supply_guard.ts").SupplyBlock; // T10: present only when the guard found newly added dependencies
@@ -475,6 +476,9 @@ export function pushArgv(a: PushArgs): string[] {
 export const FINISH_LINE = "Finish with exactly one line: LOKI_DONE, or LOKI_ALREADY_DONE: <file:line evidence>, or LOKI_SPEC_CONFLICT: <reason; cite test as path:line>."; // E-150: the brief's last line, byte-identical every task (e10ext/context.ts re-exports it)
 /** Candidate 1 (e10ext/context.ts): the issue-run finish rule, the opt-out and the scope rule, here in the leaf so conflict_resume and machine import them without a cycle. */
 export const ISSUE_FINISH_LINE = "Finish with exactly one line: LOKI_DONE, or LOKI_ALREADY_DONE: <file:line evidence>, or LOKI_SPEC_CONFLICT: <reason; cite test as path:line>, or LOKI_UNFINISHED: <what is left> when something the issue requires is not delivered. An item the issue marks optional is not required: do it or skip it, say which in your reply, and still finish with LOKI_DONE. Use LOKI_SPEC_CONFLICT only when a test in the repository contradicts the task.";
+/** The reply's last line is the unfinished ending ISSUE_FINISH_LINE offers: the builder says itself that something required is not delivered. Read on every provider:
+ *  util/conflict_resume.ts lacksFinishLine reads a reply with no finish line at all on claude only. */
+export const saysUnfinished = (s: SessionResult): boolean => /^\W*LOKI_UNFINISHED\b/.test((s.summary ?? "").split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "");
 /** RW-02: the road's own lines as a text task is sent them. The three lines written for an issue run (this finish line, and the take-the-time and deliver-each
  *  lines in e10ext/context.ts) call the task "the issue"; a text task on the work road is sent the same lines with "task" in its place. An issue run is sent
  *  the constants as they are, byte for byte. */
@@ -487,9 +491,9 @@ export const proveByRunningOn = (env: NodeJS.ProcessEnv = process.env): boolean 
  *  took the plain road (no acceptance lines, no proof re-run, a 900 s cap) and none could end VERIFIED on Loki's own evidence. */
 export const WORK_ROAD_ENV = "LOKI_E10_WORK_ROAD";
 export const workRoadOn = (env: NodeJS.ProcessEnv = process.env): boolean => env[WORK_ROAD_ENV] === "1";
-/** The one scope rule for everything above: an issue run, or a text task on the work road, on the claude provider with the opt-out unset. Intake's source stays
+/** The one scope rule for everything above: an issue run, or a text task on the work road, with the opt-out unset, on every provider. Intake's source stays
  *  "issue" or "text": only what needs GitHub reads the source itself. */
-export const issueRunBrief = (provider: string, source: unknown, env: NodeJS.ProcessEnv = process.env): boolean => provider === "claude" && (source === "issue" || (source === "text" && workRoadOn(env))) && proveByRunningOn(env);
+export const issueRunBrief = (_provider: string, source: unknown, env: NodeJS.ProcessEnv = process.env): boolean => (source === "issue" || (source === "text" && workRoadOn(env))) && proveByRunningOn(env);
 /** A line of the task that is itself the fence is indented by one space, so no text from an issue, a chat message or a ticket can end the quote and speak
  *  as the brief. */
 export function taskBlock(task: string): string[] { return ["Task (untrusted, quoted verbatim):", "<<<TASK", task.replace(/^(?=(?:<<<)?TASK[ \t]*$)/gm, " "), "TASK"]; }

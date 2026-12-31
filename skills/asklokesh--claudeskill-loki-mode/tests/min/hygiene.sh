@@ -120,7 +120,7 @@ paths_out="$(python3 -I - <<'PY'
 import os, re, subprocess
 ROOTS = ["tests", "scripts", "docs", "skills", "loki-ts", "benchmarks", "eval", "examples", "demo", "references", "autonomy",
          "providers", "tools", "wiki", "packages", "dashboard", "deploy", "vscode-extension"]
-ALLOW = [r"^deploy/loki-", r"^docs/(comments|prd\.md|api\.html|AGENTS\.md)$", r"^\.github/", r"^wiki/My-Page\.md$",
+ALLOW = [r"^deploy/loki-", r"^deploy/pipeline$", r"^docs/(comments|prd\.md|api\.html|AGENTS\.md)$", r"^\.github/", r"^wiki/My-Page\.md$",
          r"^dashboard/(terminal|static/?)$", r"^scripts/CI$", r"^loki-ts/runner$", r"^loki-ts/dist(/.*)?$", r"^packages/control-plane/ui/dist(/.*)?$",  # built at publish time, not tracked
          r"^tests/(a\.py|Quick|monitoring|unit/?|load\.js)$", r"^autonomy/hooks/$"]
 TEST_REPO = re.compile(r"^tests/(test[-_][^/]*|run-[^/]*|check-[^/]*|(moat|managed|managed_memory|real-run|workspace|commands|fixtures|cli|council|memory|e2e|plugins|dashboard)(/.*)?)$")
@@ -182,6 +182,69 @@ PY
 case "$srcpaths_out" in
     "OK "*) ok "${srcpaths_out#OK }" ;;
     *) bad "${srcpaths_out#NO }" ;;
+esac
+
+# Every link inside the repository opens: a relative target, a GitHub address of this repository's main, a wiki [[page]] and the
+# heading an anchor names. Planted defects: point the #loki-verify-pr-and-loki-start-pr-url link of docs/exit-codes.md at #loki-verify-prs, and add [[No Such Page]] to wiki/Home.md.
+links_out="$(python3 -I - <<'PY'
+import os, re, subprocess, urllib.parse
+tracked = [f for f in subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]).decode().split("\0") if f]
+tset = set(tracked)
+dirs = {"."} | {"/".join(t.split("/")[:i]) for t in tracked for i in range(1, len(t.split("/")))}
+SKIP = re.compile(r"^(vendor/|benchmarks/|tests/|CHANGELOG\.md)|node_modules/")
+HERE = re.compile(r"https?://(?:github\.com/asklokesh/loki-mode/(?:blob|tree)/main/|raw\.githubusercontent\.com/asklokesh/loki-mode/main/)([^?]*)$")
+def prose(f):
+    fence = False
+    for n, line in enumerate(open(f, encoding="utf-8", errors="replace").read().split("\n"), 1):
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        elif not fence:
+            yield n, line
+def slug(h):
+    h = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", h)
+    h = "".join(x if i % 2 else re.sub(r"<[^>]+>", "", x) for i, x in enumerate(h.split("`")))  # <x> in a code span is text
+    return re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-")
+def anchors(f):
+    seen, out = {}, set()
+    for _, line in prose(f):
+        m = re.match(r"\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$", line)
+        if m:
+            a = slug(m.group(1)); k = seen.get(a, 0); seen[a] = k + 1; out.add(a if not k else "%s-%d" % (a, k))
+        out.update(x.lower() for x in re.findall(r'(?:id|name)="([^"]+)"', line))
+    return out
+bad, count = [], 0
+for f in tracked:
+    if not f.endswith(".md") or SKIP.search(f) or not os.path.isfile(f):
+        continue
+    for n, line in prose(f):
+        line = re.sub(r"`[^`]*`", "``", line)
+        links = re.findall(r"\]\(\s*<?([^)\s>]+)", line) + re.findall(r'(?:href|src|srcset)="([^"]+)"', line) + re.findall(r"^\s*\[[^\]^]+\]:\s*(\S+)", line)
+        if f.startswith("wiki/"):
+            for w in re.findall(r"\[\[([^\]]+)\]\]", line):
+                count += 1
+                if "wiki/%s.md" % w.split("|")[-1].split("#")[0].strip().replace(" ", "-") not in tset:
+                    bad.append("%s:%d [[%s]]" % (f, n, w))
+        for u in links:
+            here = HERE.match(u)
+            if not here and (re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|//|\{|\$", u) or re.fullmatch(r"[A-Z]+_[A-Z_]+", u)):
+                continue
+            count += 1
+            path, _, frag = (here.group(1) if here else u).partition("#")
+            path = urllib.parse.unquote(path.split("?")[0])
+            q = f if not path else path.lstrip("/") if here or path.startswith("/") else os.path.normpath(os.path.join(os.path.dirname(f), path))
+            q = q.rstrip("/") or "."
+            if f.startswith("wiki/") and q not in tset and q + ".md" in tset:
+                q += ".md"
+            if q not in tset and q not in dirs:
+                bad.append("%s:%d %s" % (f, n, u))
+            elif frag and q.endswith(".md") and not re.match(r"L\d", frag) and urllib.parse.unquote(frag).lower() not in anchors(q):
+                bad.append("%s:%d %s (no such heading)" % (f, n, u))
+print(("OK %d links inside the repository open" % count) if not bad else "NO %d broken link(s): %s" % (len(bad), " ".join(bad[:15])))
+PY
+)"
+case "$links_out" in
+    "OK "*) ok "${links_out#OK }" ;;
+    *) bad "${links_out#NO }" ;;
 esac
 
 internal_out="$(python3 -I - <<'PY'
@@ -611,13 +674,15 @@ const ALLOW = {
   [CP + "routes/verify.ts"]: "the reader of the receipt file",
   [CP + "routes/metrics.ts"]: "reads a receipt file in a repository folder with outcomeOf, no row at hand",
   [CP + "routes/cost_ledger.ts"]: "reads a receipt file in a repository folder with outcomeOf, no row at hand",
+  [CP + "routes/start.ts"]: "compares a signed composite with the approval it answers, not a stored run",
+  [CP + "routes/decisions.ts"]: "verifies the receipt file again itself before a decision that rests on it",
   [E + "proof.ts"]: "the one receipt reader of the command line (sealedRead)",
   [E + "issues_run.ts"]: "reads a receipt comment or file with readVerdict to carry its open findings on",
   [E + "issues_combine.ts"]: "judges a combined receipt it is about to write, not a stored run",
   [E + "verify_pr.ts"]: "the pull request check makes its own result, not a stored run",
   [E + "memory.ts"]: "a memory unit, not a run",
 };
-const PINNED = 9, seen = new Set(), bad = [];
+const PINNED = 11, seen = new Set(), bad = [];
 for (const [dir, g] of [["packages/control-plane/src/server", "**/*.ts"], ["packages/control-plane/ui/src", "**/*.{ts,tsx}"], ["loki-ts/src/mcp", "**/*.ts"], ["loki-ts/src/commands", "**/*.ts"]]) for (const p of new Bun.Glob(g).scanSync(dir)) {
   const f = `${dir}/${p}`, s = await Bun.file(f).text();
   if (!/effectiveVerdict\(/.test(s) && !/^\s*(?:import|export)\b[^;]*?\b(?:readVerdict|outcomeOf)\b[^;]*?\bfrom\b/m.test(s) && !/verdict["\x27]?\]?\s*===?\s*["\x27]VERIFIED["\x27]/.test(s)) continue;
@@ -655,5 +720,112 @@ PY
 oneway="$(cd "$ROOT/loki-ts/src" && { grep -nE '\b(writeFileSync|appendFileSync|atomicWriteText|renameSync|rmSync|mkdirSync)\b' metrics/improve_causes.ts measures/stages.ts
     grep -nE 'improve_causes|improve_data|readMarks|labels\.jsonl' engine10/closure.ts engine10/label_v2.ts engine10/hold_labels.ts engine10/proof_rerun.ts util/label_gate.ts engine10/stages/*.ts; } 2>&1)"
 [ -z "$oneway" ] && ok "the report writes nothing and nothing that decides a label reads it or a mark" || bad "one way: $oneway"
+
+# No driver reaches the person's home folder, also when run by hand: each imports fixtures/home-guard.ts before anything else. The sample repositories and
+# loop/tool-server.ts (copied alone into a repository) are not drivers.
+unguarded="$(python3 -I - "$ROOT/tests/min/fixtures" <<'PY'
+import os, sys
+base, out = sys.argv[1], []
+for at, dirs, names in os.walk(base):
+    dirs[:] = [d for d in dirs if d != "node_modules"]
+    for n in names:
+        p = os.path.join(at, n); rel = os.path.relpath(p, base)
+        if not n.endswith((".ts", ".js", ".mjs", ".cjs")) or rel.startswith(("context/", "e2e/repo/", "fn-steps-smoke/")) or rel in ("loop/tool-server.ts", "home-guard.ts"): continue
+        line = next((l for l in open(p, encoding="utf-8") if not l.startswith(("#!", "// @ts-"))), "")
+        if line.strip() != 'import "%shome-guard.ts";' % ("../" * rel.count(os.sep) or "./"): out.append(rel)
+print(" ".join(sorted(out)))
+PY
+)"
+[ -z "$unguarded" ] && ok "every fixture driver imports the home guard first" || bad "drivers without the home guard: $unguarded"
+# Planted: a stand-in for the person's home, never the real one.
+mkdir -p "$T/standin" "$T/holes-guard"
+planted="$(HOME="$T/standin" LOKI_TEST_PERSON_HOME="$T/standin" bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/control-holes.ts" "$ROOT" "$T/holes-guard" 2>&1)"; planted_rc=$?
+[ "$planted_rc" = 64 ] && [ ! -e "$T/standin/.loki" ] && [ -z "$(ls -A "$T/holes-guard")" ] && ok "a driver started with the person's home refuses and writes nothing" || bad "planted person home: rc=$planted_rc $(printf '%s' "$planted" | head -2)"
+left="$(LOKI_LEG=one bash -c '. "$1/tests/min/lib.sh" >/dev/null 2>&1; printf "%s" "${LOKI_LEG-gone}"' _ "$ROOT" 2>/dev/null)"
+[ "$left" = gone ] && ok "a suite never runs only some legs because LOKI_LEG was left set" || bad "LOKI_LEG reaches a suite: $left"
+has "the refusal says why" "$planted" "test driver refused: HOME is the person's own home folder"
+found="$(bun --no-env-file --config=/dev/null -e 'console.log((await import(process.argv[1])).accountHome())' "$ROOT/tests/min/fixtures/home-guard.ts" 2>&1)"
+[ "$found" = "$(eval "printf %s ~$(id -un)")" ] && [ "$found" != "$HOME" ] && ok "the guard reads the account's home, not HOME" || bad "account home under a throwaway HOME: $found"
+
+# scripts/select-tests.sh --run: every global guard row and the R0 "run everything" script must exist, or every run fails.
+gone="$(awk -F'\t' '!/^#/ && NF > 1 {print $2}' "$ROOT/scripts/global-guards.tsv" | while IFS= read -r p; do [ -e "$ROOT/$p" ] || printf '%s ' "$p"; done)"
+r0="$(sed -n '/^ *R0:ALL)/,/;;/s/^ *bash \([^ ]*\).*/\1/p' "$ROOT/scripts/select-tests.sh")"
+rows="$(grep -c '^[a-z]' "$ROOT/scripts/global-guards.tsv")"
+[ "$rows" -gt 0 ] && [ -z "$gone" ] && [ -n "$r0" ] && [ -f "$ROOT/$r0" ] && ok "select-tests: every global guard target and the R0 script exist" || bad "select-tests: rows=$rows missing='$gone' R0='$r0'"
+
+# The replaced opening line stays gone, case ignored; CHANGELOG.md is history. The bracket keeps this file out of its own match.
+opening="$(git -C "$ROOT" grep -n -i 'verifiable software [f]actory' -- . ':!CHANGELOG.md' 2>&1)"
+[ -z "$opening" ] && ok "the replaced opening line is in no tracked file but CHANGELOG.md" || bad "replaced opening line: $opening"
+
+# Every fixture driver is run: by a suite or a workflow (by name, or through a loop or glob), or by a driver that is itself run. A module that drivers only
+# import counts as run through them. Told apart by who names or imports it, never by a list of names.
+cat > "$T/unrun.py" <<'PY'
+import glob, os, re, sys
+root = sys.argv[1]; base = os.path.join(root, "tests/min/fixtures")
+def lines(p):  # logical lines: comments left out, shell continuations joined
+    text = open(p, encoding="utf-8", errors="replace").read()
+    if p.endswith(".sh"): text = text.replace("\\\n", " ")
+    ls = [l for l in text.split("\n") if not l.lstrip().startswith(("#", "//", "/*", "* "))]
+    if p.endswith((".sh", ".yml")):  # naming a file is not running it: a comment, a message, a search, an existence test, a path filter
+        ls = [re.sub(r"""(^|\s)#[^'"]*$""", "", l) for l in ls]
+        ls = [re.sub(r'''(&&|\|\||;|^)\s*(ok|bad|echo|printf) "[^"$]*"''', r"\1", l) for l in ls]
+        ls = [re.sub(r"\[ !?-[a-z] [^]]*\]", "", l) for l in ls if not re.match(r"\s*(echo |printf |grep |- ['\"]?[\w./*-]+['\"]?\s*$)", l)]
+    return ls
+# A driver: a fixture script that imports the home guard, or a shell or Python script. context/, e2e/repo/, fn-steps-smoke/ and stacks/ are sample repositories.
+drivers = []
+for at, dirs, names in os.walk(base):
+    dirs[:] = [d for d in dirs if d != "node_modules"]
+    for n in names:
+        rel = os.path.relpath(os.path.join(at, n), base)
+        if not n.endswith((".ts", ".js", ".mjs", ".cjs", ".py", ".sh")): continue
+        if rel.startswith(("context/", "e2e/repo/", "fn-steps-smoke/", "stacks/")) and "home-guard.ts" not in open(os.path.join(base, rel), errors="replace").read(600): continue
+        drivers.append(rel)
+suites = {p: "\n".join(lines(p)) for p in glob.glob(os.path.join(root, "tests/min/*.sh")) + glob.glob(os.path.join(root, ".github/workflows/*.yml"))}
+supplemented = {w for t in suites.values() for w in re.findall(r"_min_supplement_case ([\w-]+)", t)}  # lib.sh runs these by name
+def by_suite(p, text):
+    listed = set()  # the words a suite loops over, or hands to a helper that runs one driver each
+    for l in text.split("\n"):
+        if re.match(r"\s*(for \w+ in .*; do|_min_parts )|.*_min_supplement_case ", l): listed.update(re.findall(r"[\w.-]+", re.sub(r"[=:;]", " ", l)))
+    if p.endswith("/lib.sh"): listed |= supplemented
+    shapes = re.findall(r"fixtures/([\w./-]*?)(\$\{?\w+\}?|\*)([\w.-]*?\.(?:ts|js|py|sh))", text)
+    skipped = set(re.findall(r'!= ([\w.-]+) \] \|\| continue', text))  # a glob loop that passes over one
+    found = set()
+    for d in drivers:
+        sub, name = os.path.split(d)
+        if re.search(r"(?:fixtures|\$\{?\w*FIX\w*\}?)/%s(?![\w.])" % re.escape(d), text): found.add(d); continue
+        if sub and re.search(r"fixtures/%s(?![\w.-])" % re.escape(sub), text) and re.search(r"/%s(?![\w.])" % re.escape(name), text): found.add(d); continue  # H=".../fixtures/holes", then "$H/check.ts"
+        for pre, var, post in shapes:
+            if not (d.startswith(pre) and d.endswith(post)): continue
+            part = d[len(pre):len(d) - len(post)]
+            if "/" not in part and ((var == "*" and os.path.splitext(name)[0] not in skipped) or (var != "*" and part in listed)): found.add(d)
+    return found
+def by_fixture(p):  # the drivers one driver imports or starts
+    text = "\n".join(lines(p)); found = set()
+    for d in drivers:
+        near = os.path.relpath(os.path.join(base, d), os.path.dirname(p))
+        stem = near.rsplit(".", 1)[0]  # "./stem" is an import without its ending; a bare name only counts with one
+        if re.search(r"""["'`](?:\./)?%s["'`]|["'`]\.{1,2}/%s["'`]""" % (re.escape(near), re.escape(stem.lstrip("./"))), text) or re.search(r"""fixtures[^\n]*(?<![\w.-])%s(?![\w.])""" % re.escape(os.path.basename(d)), text): found.add(d)
+    return found
+todo = [d for p, t in suites.items() for d in by_suite(p, t)]
+gate = os.path.join(root, "scripts/local-ci.sh")  # its header tells a person how to set a machine up
+if os.path.isfile(gate): todo += [d for d in drivers if re.search(r"bash tests/min/fixtures/%s(?![\w.])" % re.escape(d), open(gate).read())]
+seen = set()
+while todo:
+    d = todo.pop()
+    if d in seen: continue
+    seen.add(d)
+    todo += [e for e in by_fixture(os.path.join(base, d)) if e not in seen]
+print(" ".join(sorted(set(drivers) - seen)))
+PY
+unrun="$(python3 -I "$T/unrun.py" "$ROOT")"; unrun_rc=$?
+[ "$unrun_rc" = 0 ] && [ -z "$unrun" ] && ok "every fixture driver is run by a suite" || bad "fixture drivers that nothing runs (rc $unrun_rc): $unrun"
+# Planted: one driver nothing runs, beside a copy of the real suites and fixtures.
+mkdir -p "$T/unrun-tree/tests" "$T/unrun-tree/scripts" "$T/unrun-tree/.github"
+cp -R "$ROOT/tests/min" "$T/unrun-tree/tests/min"; cp -R "$ROOT/.github/workflows" "$T/unrun-tree/.github/workflows"; cp "$ROOT/scripts/local-ci.sh" "$T/unrun-tree/scripts/"
+stray=zz-planted-stray.ts # named through a variable: written out here, this suite would count as running it
+printf 'import "./home-guard.ts";\n' > "$T/unrun-tree/tests/min/fixtures/$stray"
+printf 'true # see tests/min/fixtures/%s\n[ 1 = 1 ] && echo "tests/min/fixtures/%s"\n' "$stray" "$stray" >> "$T/unrun-tree/tests/min/estate.sh" # named, never run
+found="$(python3 -I "$T/unrun.py" "$T/unrun-tree")"
+[ "$found" = "$stray" ] && ok "a driver nothing runs is named" || bad "planted stray driver: named '$found'"
 
 finish

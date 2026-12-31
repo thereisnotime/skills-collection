@@ -3998,5 +3998,67 @@
   ],
   "neg": "Write me a YouTube content strategy for the next quarter: which video topics, posting cadence and thumbnails will grow the channel.",
   "origin": "generated"
+ },
+ "engineering/metric-contracts/skills/metric-contracts": {
+  "name": "metric-contracts",
+  "plugin": "metric-contracts",
+  "pos": [
+   "Finance says October revenue was 412k and our Looker dashboard says 431k. Why don't the two numbers match? I can export both by day as CSV.",
+   "We're changing the revenue metric in our dbt semantic layer to include partially refunded orders. What does that break downstream, and do we need to version it?",
+   "Review the MetricFlow metric definitions in target/semantic_manifest.json: every metric needs an owner, and I suspect we have duplicates.",
+   "Product and marketing count active users differently and the numbers never agree. How do we get one metric definition everyone uses?"
+  ],
+  "neg": "Profile customers.csv for missing values and outliers before we train the churn model.",
+  "origin": "metric-contracts-build"
+ },
+ "business-operations/new-hire-onboarding/skills/new-hire-onboarding": {
+  "name": "new-hire-onboarding",
+  "plugin": "new-hire-onboarding",
+  "pos": [
+   "We have a new backend engineer starting on December 7, working remotely from Texas. Can you put together a preboarding checklist so their laptop, accounts and I-9 are sorted before day one?",
+   "Write a 30-60-90 day onboarding plan for the product designer who joins my team next month, with check-ins and a buddy."
+  ],
+  "neg": "Write a README and architecture tour so new engineers can find their way around this codebase.",
+  "origin": "new-hire-onboarding-build"
+ },
+ "engineering/log-distill/skills/log-distill": {
+  "name": "log-distill",
+  "plugin": "log-distill",
+  "pos": [
+   "CI went red on my PR again. I saved the job output to ci.log, it's like 6000 lines of noise. what actually broke?",
+   "pytest dumped a wall of tracebacks into out.txt after my refactor, can you tell me which failures are real and which are the same thing repeated"
+  ],
+  "neg": "Our nginx in production is throwing 502s, grep the access logs in /var/log and tell me which upstream is failing.",
+  "origin": "heldout-v2.14.22"
+ },
+ "engineering/test-impact/skills/test-impact": {
+  "name": "test-impact",
+  "plugin": "test-impact",
+  "pos": [
+   "I only touched src/billing/tax.py. Running the whole test suite takes 25 minutes, what's the minimum set of tests I should run before I push?",
+   "before you run tests on this branch, figure out which test files are actually affected by my diff against main so we don't wait on the full suite"
+  ],
+  "neg": "Write pytest unit tests for the new discount function in src/billing/discounts.py, cover the edge cases.",
+  "origin": "heldout-v2.14.22"
+ },
+ "engineering/agents-md-audit/skills/agents-md-audit": {
+  "name": "agents-md-audit",
+  "plugin": "agents-md-audit",
+  "pos": [
+   "Codex keeps trying to run `npm run test:unit` from our AGENTS.md and it doesn't exist anymore. what else in that file is out of date?",
+   "I just cloned this repo and it has a CLAUDE.md. before I let the agent follow it, check whether the paths and commands in it still match the code"
+  ],
+  "neg": "Write a CLAUDE.md for this new repo from scratch, describing the build commands and the folder layout.",
+  "origin": "heldout-v2.14.22"
+ },
+ "engineering/hook-doctor/skills/hook-doctor": {
+  "name": "hook-doctor",
+  "plugin": "hook-doctor",
+  "pos": [
+   "I added a PreToolUse hook to .claude/settings.json to block rm -rf but it never triggers. what's wrong with my config?",
+   "my plugin's hooks.json has a PostToolUse formatter that used to work and now nothing happens after edits, can you figure out why claude code ignores it"
+  ],
+  "neg": "Add a PostToolUse hook to my settings that runs prettier on every file Claude edits.",
+  "origin": "heldout-v2.14.22"
  }
 }

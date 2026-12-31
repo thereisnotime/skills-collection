@@ -6,8 +6,10 @@ import { moneyText } from "./model";
 import { hubGet } from "./pages";
 
 export type { AfterEnd, Sign, UndoLine, WideCounts, WideEvent, WideExample, WideForecast, WideItem, WidePlan };
+/** merged, said_no and not_started are absent from an older Hub: shown as unknown there, never as zero. */
+export type OwnerRow = { owner: string; repos: number; open: number; merged?: number; said_no?: number; not_started?: number };
 /** headline and by_owner come from the server (counts.headline, counts.byOwner); an older Hub sends neither. */
-export type WideView = WideSummary & { headline?: string; by_owner?: { owner: string; repos: number; open: number }[]; needs: Need[]; can: { act: boolean; whole: boolean; start: boolean; why_not: string | null } };
+export type WideView = WideSummary & { headline?: string; by_owner?: OwnerRow[]; blockers?: { repo: string; needs: string[] }[]; needs: Need[]; can: { act: boolean; whole: boolean; start: boolean; why_not: string | null } };
 export interface ItemQuery { place?: string; state?: string; wave?: number; owner?: string; repo?: string; sampled?: 1; cursor?: string; limit?: number }
 
 const enc = encodeURIComponent;
@@ -18,7 +20,8 @@ const qs = (q: Readonly<Record<string, string | number | undefined | null>>): st
   return s ? `?${s}` : "";
 };
 
-export const createWide = (b: { text: string; only?: string[]; signs?: Sign[]; plan?: Partial<WidePlan>; example?: { kind: WideExample["kind"]; ref: string } }): Promise<{ id: string }> => sendJson("POST", "/v1/wide", b);
+export const createWide = (b: { text: string; only?: string[]; signs?: Sign[]; plan?: Partial<WidePlan>; example?: { kind: WideExample["kind"]; ref: string }; request_id?: string }, signal?: AbortSignal): Promise<{ id: string }> =>
+  sendJson("POST", "/v1/wide", b, signal);
 /** repo: only those that have this repository in scope. */
 export const listWide = (state: "open" | "all", repo?: string): Promise<{ read_at: string; wide: WideView[] }> => hubGet(`/v1/wide${qs({ state, repo })}`);
 export const getWide = (id: string): Promise<WideView> => hubGet(`/v1/wide/${enc(id)}`);
@@ -97,7 +100,7 @@ export function stageSentence(v: Pick<WideSummary, "stage" | "held" | "stopped" 
     }
     case "held": return v.held?.why ? `Held: ${v.held.why}` : "Held: waiting for you.";
     case "done": return `Finished. Every repository in scope has had its turn.${v.counts.not_good ? ` ${v.counts.not_good} did not come out good and ${v.counts.not_good === 1 ? "was" : "were"} let stand.` : ""}`;
-    case "stopped": return v.stopped ? `Stopped by ${whoName(v.stopped.by)}${v.stopped.reason ? `: ${v.stopped.reason}` : "."}` : "Stopped.";
+    case "stopped": return v.stopped ? `Stopped by ${whoName(v.stopped.by)}. It can go on.` : "Stopped. It can go on.";
   }
 }
 /** The stage as one or two words for a table. */
@@ -123,6 +126,7 @@ const EVENT_WORDS: Record<WideEvent["kind"], string> = {
   "wide.item.again": "Sent a repository again",
   "wide.item.left_out": "Left a repository out",
   "wide.stopped": "Stopped",
+  "wide.resumed": "Let a stopped change go on",
   "wide.done": "Finished",
   "wide.undo.planned": "Looked at what taking it back would do",
   "wide.undo.applied": "Took it back",
@@ -199,7 +203,8 @@ export function daysOpen(t: { pr_opened_at?: string | null } | null, now = Date.
 /** What is left of the old way, in one sentence. Pure. */
 export function leftSentence(l: WideRecord["left"] | undefined): string {
   if (!l) return "Not searched again yet.";
-  if (l.places === 0) return "The old way is in 0 places: none was found in any repository that was read.";
-  return `The old way is in ${plural(l.places, "place", "places")} in ${plural(l.repos.length, "repository", "repositories")}.`;
+  const n = l.unread?.length ?? 0, couldNot = `${plural(n, "repository", "repositories")} could not be read`;
+  if (l.places === 0) return n > 0 ? `What is left of the old way is not known: ${couldNot}.` : "The old way is in 0 places: none was found in any repository that was read.";
+  return `The old way is in ${plural(l.places, "place", "places")} in ${plural(l.repos.length, "repository", "repositories")}${n > 0 ? `; ${couldNot}` : ""}.`;
 }
 export const LEFT_WORD: Record<NonNullable<WideRecord["left"]>["repos"][number]["what"], string> = { open: "A pull request is open", merged: "Merged, but still in the copy on this machine", no_pr: "No pull request", left_out: "Left out by a person", said_no: "The owner said no", new: "New since the scope", out: "Was never in scope" };

@@ -15,7 +15,7 @@ const Command = ({ cmd }: { cmd: string }) => <div><pre className="lk-code">{cmd
 
 /** One fact about the branch: the sentence, and what is quiet beside it. */
 function Fact({ children, aside }: { children: React.ReactNode; aside?: React.ReactNode }) {
-  return <p className="lk-line" data-testid="branch-fact"><span>{children}{aside ? <span className="lk-f3 lk-xs"> {aside}</span> : null}</span></p>;
+  return <p className="lk-line" data-testid="branch-fact"><span className="lk-long">{children}{aside ? <span className="lk-f3 lk-xs"> {aside}</span> : null}</span></p>;
 }
 
 function MergeRow({ m }: { m: MergeState }) {
@@ -74,7 +74,7 @@ export function DeliveryCard({ prUrl, prDraft, prState, checking, delivery, say,
   return (
     <section className="lk-sect" aria-label="Pull request">
       <Fact><b>No pull request was opened.</b> {why ? plain : publish.whyNot ?? ""} {todo}</Fact>
-      <p className="lk-text lk-f2">{delivery?.branch ? <>Branch <span className="lk-mono">{delivery.branch}</span>{head ? <> at commit <span className="lk-mono">{shortSha(head)}</span></> : null}, in this machine's checkout.</> : "The run did not record its branch."}</p>
+      <p className="lk-text lk-f2 lk-long">{delivery?.branch ? <>Branch <span className="lk-mono">{delivery.branch}</span>{head ? <> at commit <span className="lk-mono">{shortSha(head)}</span></> : null}, in this machine's checkout.</> : "The run did not record its branch."}</p>
       {why ? <details open={generic || open} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}><summary className="lk-tap">What the run recorded</summary><pre className="lk-code">{why}</pre></details> : null}
       {publish.can ? <div><Button kind={primary ? "main" : "quiet"} busy={publish.busy} onClick={publish.onPublish}>{publish.busy ? "Opening the pull request" : "Open the pull request"}</Button></div> : why && publish.whyNot ? <p className="lk-f2">{publish.whyNot}</p> : null}
       {said}
@@ -111,6 +111,10 @@ type RemoteState = { has?: boolean; url?: string | null; can?: boolean; why_not?
 
 /** The end of the road of a finished new app: whether it has a repository on a code host, one press that makes a private one, and what to do next. */
 export function AppHome({ app, source, run, recordHref }: { app: { name: string }; source: string; run: string; recordHref: string }) {
+  return <AppRepository key={JSON.stringify([source, run])} app={app} source={source} run={run} recordHref={recordHref} />;
+}
+
+function AppRepository({ app, source, run, recordHref }: { app: { name: string }; source: string; run: string; recordHref: string }) {
   const [state, setState] = useState<RemoteState | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [name, setName] = useState(app.name);
@@ -127,6 +131,8 @@ export function AppHome({ app, source, run, recordHref }: { app: { name: string 
       await read();
     } catch (e) {
       setSaid({ t: (e as Error).message, bad: true });
+      setState(null);
+      await read();
     } finally {
       setBusy(false);
     }
@@ -135,11 +141,12 @@ export function AppHome({ app, source, run, recordHref }: { app: { name: string 
   return (
     <div className="lk-sect">
       <p className="lk-f2">This is {app.name}, an app that lives in a folder on the machine that runs this Hub. <a className="lk-link" href={recordHref}>Its signed record is under History.</a></p>
-      {!state ? <p role="status">{err === null ? "Reading whether it has a repository on a code host." : `Whether it has a repository on a code host could not be read here: ${err}`}</p> : null}
+      {!state ? <><p role="status">{err === null ? "Reading the code-host connection." : `The code-host connection could not be read: ${err}`}</p>
+        {err !== null ? <Button onClick={() => { setErr(null); void read(); }}>Try again</Button> : null}</> : null}
       {state && !state.has ? <p>This app has no repository on a code host, so it has no pull request and nothing to merge.</p> : null}
       {state && !state.has && state.can ? (
         <>
-          <TextField label="Repository name" kind="code" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} />
+          <TextField label="Private repository name" kind="code" help="The Hub uses its configured code-host connection to create the repository and push this app." value={name} onChange={(e) => setName(e.target.value.toLowerCase())} />
           <div className="lk-acts"><Button busy={busy} disabled={!name.trim()} onClick={() => void make()}>Make a private repository</Button></div>
         </>
       ) : null}

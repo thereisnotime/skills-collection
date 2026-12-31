@@ -89,6 +89,8 @@ export const answerNote = (head: string, what: string): string => `[head ${head.
 /** The head an answer try was started for, or null when the try is not an answer. */
 export const headOfAnswer = (t: ItemTry): string | null => (t.kind === "answer" ? (HEAD.exec(t.note ?? "")?.[1] ?? "") : null);
 const whatOfAnswer = (t: ItemTry): string => (t.note ?? "").replace(HEAD, "");
+/** First line of what is asked when the branch must take in its base (local_deps.ts askedOf). Read only at the very start, where no host text can write. */
+export const TAKE_BASE = "[take base]\n";
 
 /** What a run is asked: the frozen text first and whole, then the example, the approved way, the note for this try and the lines found here. */
 export function briefFor(rec: WideRecord, item: WideItem): string {
@@ -112,7 +114,9 @@ export function briefFor(rec: WideRecord, item: WideItem): string {
     parts.push(`A person gave the version of the repositories this one depends on that it is to use:\n${quoted("version", rec.use_version)}`);
   }
   if (answering && open) {
-    parts.push(`This repository already has an open pull request for this change, and something was asked on it. Answer it on the same branch and the same pull request; open no other.\n${asData("asked_on_the_pull_request", whatOfAnswer(open))}`);
+    // Loki's own ask, said outside the data: what is inside is not followed. It names no branch, so nothing read from the host becomes an instruction.
+    const takeIn = whatOfAnswer(open).startsWith(TAKE_BASE) ? " It says this branch must take in its base: merge that base branch into this one, resolve any conflicts so that the change still does what it did, and do not rebase or force-push." : "";
+    parts.push(`This repository already has an open pull request for this change, and something was asked on it. Answer it on the same branch and the same pull request; open no other.${takeIn}\n${asData("asked_on_the_pull_request", whatOfAnswer(open))}`);
   } else if (note && note.trim()) parts.push(`A note for this try, from a person:\n${quoted("note", note)}`);
   if (item.hits.length) {
     const lines = item.hits.map((h) => `${h.path}:${h.line}  ${h.text}`).join("\n");
@@ -157,7 +161,7 @@ export function ownerText(rec: WideRecord, item: WideItem, t: ItemTry): string {
     `This pull request is one of ${total} that make the same change in every repository it applies to. ${asker} asked for it on ${day(rec.asked_at)}: "${oneLine(rec.text, 300)}".`,
     ...lines,
     how,
-    `What was checked here: ${oneLine(label, 60)}.${why} The proof is in the receipt comment on this pull request.`,
+    `What was checked here: ${oneLine(label, 60)}.${why}${t.label === null ? "" : " The proof is in the receipt comment on this pull request."}`,
     `To ask for a change, comment here or change this branch yourself, as on any pull request; ${asker} asked for it and can answer questions. To say no, close this pull request and say why: Loki opens no other here unless ${asker} asks for it again, and ${asker} is shown what you wrote.`,
     `Asked through Loki by ${asker}.`,
   ].join("\n\n");

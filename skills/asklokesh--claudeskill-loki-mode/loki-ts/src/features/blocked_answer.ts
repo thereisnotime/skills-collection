@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { conflictReasonOf, DECIDE_ANSWER, questionOf, readEvents, type QuestionCard } from "../engine10/events.ts";
 import { clipWords } from "../util/term_width.ts";
 import { currentLabel } from "../engine10/types.ts";
@@ -38,7 +38,7 @@ export function answerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 export interface BlockedRun { runId: string; task: string; question: string; card: QuestionCard | null }
 /** Reads a run's task and question; returns the reason it cannot be resumed otherwise. */
-const MAX_ANSWER = 4000; // matches the control-plane write cap
+export const MAX_ANSWER = 4000; // matches the control-plane write cap
 const validId = (id: string): boolean => /^[A-Za-z0-9._-]+$/.test(id) && !id.includes("..");
 
 export function readBlocked(repoDir: string, runId: string): BlockedRun | string {
@@ -83,6 +83,11 @@ export function readAnswerFile(answerDir: string, runId: string, ownSource?: str
   }
   return null;
 }
+/** True when an answer given on the Hub waits for `loki answer <run>` to go on with it: the same files that command reads. */
+export function answerWaits(env: NodeJS.ProcessEnv, repoDir: string, runId: string): boolean {
+  const dir = env.LOKI_CONTROL_ANSWER_DIR || join(env.HOME || homedir(), ".loki", "control", "answers"), own = answerOwnSource(env, repoDir);
+  try { return (readAnswerFile(dir, runId, own ?? sourceId(repoDir)) ?? (own === undefined ? readAnswerFile(dir, runId) : null)) !== null; } catch { return false; }
+}
 /** After a resume ran, the answer files are set aside as *.used so a later block never resumes on this answer. */
 export function consumeAnswerFiles(files: readonly string[]): void {
   for (const f of files) { try { renameSync(f, `${f}.used`); } catch { /* already gone */ } }
@@ -115,8 +120,11 @@ export function readReviewQuestions(repoDir: string, runId: string): ReviewRun |
 export async function recordFair(dbPath: string, repoDir: string, r: ReviewRun, now: Date = new Date()): Promise<{ written: number; existing: number } | string> {
   if (!existsSync(dbPath)) return `the Hub database ${dbPath} does not exist yet`;
   const { Database } = await import("bun:sqlite");
-  const db = new Database(dbPath);
+  let db: InstanceType<typeof Database> | undefined;
   try {
+    // a store a newer Loki changed is not written to
+    (await import("../../../packages/control-plane/src/db/migrate.ts")).openCurrentReadOnly(dbPath).close();
+    db = new Database(dbPath);
     db.exec("PRAGMA busy_timeout = 5000;");
     if (!db.query("select name from sqlite_master where type = 'table' and name = 'run_decisions'").get()) return "the Hub database has no decisions table (start the Hub once with loki control serve)";
     const rows = db.query("select source_id, ended_at from runs where run_id = ?").all(r.runId) as { source_id: string; ended_at: string | null }[];
@@ -132,7 +140,7 @@ export async function recordFair(dbPath: string, repoDir: string, r: ReviewRun, 
       written++;
     }
     return { written, existing };
-  } catch (e) { return `the Hub database could not be written (${e instanceof Error ? e.message.split("\n")[0] : String(e)})`; } finally { db.close(); }
+  } catch (e) { return `the Hub database could not be written (${e instanceof Error ? e.message.split("\n")[0] : String(e)})`; } finally { db?.close(); }
 }
 /** The person's own words on a review question, kept in the run folder; the next `loki start` of the issue continues the draft with them as its open item. */
 export const REVIEW_ANSWER_FILE = "review-answer.json";
@@ -143,9 +151,21 @@ export async function withAnswers<T extends LeftItem & { run_id: string }>(items
   const asked = items.filter(asksPerson); if (!asked.length) return [...items];
   const run = asked[0]!.run_id, dir = folder(run), read = (f: string): Record<string, unknown> => { try { return (JSON.parse(readFileSync(join(dir ?? "", f), "utf8")) ?? {}) as Record<string, unknown>; } catch { return {}; } };
   const said = dir ? read(REVIEW_ANSWER_FILE)["text"] : null, ids = dir ? read(ACCEPT_FILE)["items"] : null, fair = new Set<unknown>(Array.isArray(ids) ? ids : []), db = dbPath ?? (await import("../commands/control.ts")).controlDb(process.env);
-  if (existsSync(db)) { try { const { Database } = await import("bun:sqlite"), d = new Database(db, { readonly: true }); try { for (const r of d.query("select item_id, decision from run_decisions where run_id = ? order by id").all(run) as { item_id: string; decision: string }[]) if (r.decision === "fair") fair.add(r.item_id); else fair.delete(r.item_id); } finally { d.close(); } } catch { /* no decisions to read */ } }
+  if (existsSync(db)) {
+    const { openCurrentReadOnly } = await import("../../../packages/control-plane/src/db/migrate.ts");
+    let d: ReturnType<typeof openCurrentReadOnly> | null = null;
+    // a store that cannot be opened, a newer Loki's among them, may hold an answer taken back since: nothing counts as accepted
+    try { d = openCurrentReadOnly(db); } catch { fair.clear(); }
+    if (d) try { for (const r of d.query("select item_id, decision from run_decisions where run_id = ? order by id").all(run) as { item_id: string; decision: string }[]) if (r.decision === "fair") fair.add(r.item_id); else fair.delete(r.item_id); } catch { /* no decisions to read */ } finally { d.close(); }
+  }
   const text = typeof said === "string" ? said.trim() : "", open = items.filter((i) => !asksPerson(i) || (!text && !fair.has(i.id))), raw = `the person answered the review question: ${text}`;
   return text ? [{ ...asked[0]!, id: holdItemId(raw), kind: "answer", cause: "change" as const, what: `you answered: ${text}`, raw }, ...open] : open;
+}
+/** What a finished run's review questions already got from a person (`loki answer`, or "It is fair" on the Hub); null while one is still open, or when none was asked. */
+export async function reviewAnswered(runId: string, runDir: string, left: readonly LeftItem[]): Promise<{ said: string | null } | null> {
+  if (!left.some(asksPerson)) return null;
+  const after = await withAnswers(left.map((i) => ({ ...i, run_id: runId })), () => runDir);
+  return after.some(asksPerson) ? null : { said: after.find((i) => i.kind === "answer")?.what ?? null };
 }
 /** `loki answer <run> --accept | --text "..."` for a run held by a review question. Never resumes the run. */
 async function answerReview(r: ReviewRun, o: { accept: boolean; text?: string }, d: AnswerDeps): Promise<number> {
@@ -189,6 +209,9 @@ export async function recordProgramAnswer(repoDir: string, text: string, source:
   const rg = await import("../plan/record.ts");
   for (let i = 0; i < 3; i++) {
     const p = rg.openProgramFor(repoDir); if (!p) return "no program is open in this folder";
+    if (p.rec.hub_request && p.rec.asks?.some(q => q.kind === "plan" && !q.answered) &&
+        (await import("../plan/ledger.ts")).lineChanges(text).some(c => c.kind === "go"))
+      return "Approve this plan and its success agreement in the local Hub.";
     const at = new Date().toISOString(), wave = p.rec.waves.length + 1;
     p.rec.answers.push({ wave, at, source, text });
     try { rg.writeProgram(p.path, p.rec); } catch (e) { return (e as Error).message; }
@@ -206,6 +229,19 @@ async function programPartRun(repoDir: string, runId: string): Promise<{ part: s
 }
 const plainText = (t: string): string => t.replace(/[\x00-\x08\x0b-\x1f\x7f]+/g, " ").trim().slice(0, MAX_ANSWER);
 export async function runAnswer(args: string[], d: AnswerDeps): Promise<number> {
+  if (args[0] === "--outcome") {
+    if (args.length !== 2 || !args[1] || args[1].startsWith("-") || d.env.LOKI_E10_STAGE) { d.err(USAGE); return 2; }
+    try {
+      const { attachProgramOutcome } = await import("../plan/record.ts");
+      const id = await attachProgramOutcome(d.repoDir, resolve(d.repoDir, args[1]));
+      d.out(`Goal outcome ${id} recorded. Observation is pending.`);
+      return 0;
+    } catch (err) {
+      const reason = err instanceof SyntaxError ? "Invalid outcome JSON." : err instanceof Error && !("code" in err) ? err.message : "The outcome could not be read or recorded.";
+      d.err(`loki answer: ${reason}`);
+      return 2;
+    }
+  }
   let runId = "", text: string | undefined, decide = false, choice: string | undefined, accept = false;
   const pos: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -283,15 +319,17 @@ export async function runAnswer(args: string[], d: AnswerDeps): Promise<number> 
     else if (reply) text = reply;
   }
   decide ||= file?.decide === true;
-  if (decide && b.card && !b.card.decidable) { d.err(`loki answer: Loki will not decide run ${id} by itself (${b.card.source === "harness" ? "this question is about work outside the repository" : "it already tried once and could not choose safely"}); answer it with --choice or --text`); return 2; }
+  if (decide && b.card && !b.card.decidable) { d.err(`loki answer: Loki will not decide run ${id} by itself (${b.card.source === "harness" ? "only a person can settle this question" : "it already tried once and could not choose safely"}); answer it with --choice or --text`); return 2; }
   const answer = decide ? DECIDE_ANSWER : (text ?? file?.text ?? "").trim().slice(0, MAX_ANSWER);
   if (!answer) { d.err(`loki answer: no answer for ${id}; pass the text (loki answer ${id} "..."), --choice <n> or --decide, or answer it in the Control Plane`); return 2; }
   d.out(decide ? `resuming ${id}: Loki decides` : `resuming ${id} with your answer`);
+  // an answer waiting from the Hub belongs to this block, also when the person answered it here; read before the resume, which may block again
+  const waiting = file ?? readAnswerFile(d.answerDir, id, own ?? sourceId(d.repoDir)) ?? (own === undefined ? readAnswerFile(d.answerDir, id) : null);
   const rc = await d.resume(id, answer, { decide, card: b.card });
-  if (file && rc !== 2 && rc !== 3) consumeAnswerFiles(file.files); // the resume ran: a later block never reuses this answer; a refused resume keeps it
+  if (waiting && rc !== 2 && rc !== 3) consumeAnswerFiles(waiting.files); // the resume ran: a later block never reuses this answer; a refused resume keeps it
   return rc;
 }
-const USAGE = 'usage: loki answer [<run-id>] ["<text>" | --text "..." | --choice <n> | --decide]\n       loki answer <run-id> --accept | --text "<what you want>"   (a NOT PROVEN run held by a review question)';
+const USAGE = 'usage: loki answer [<run-id>] ["<text>" | --text "..." | --choice <n> | --decide]\n       loki answer <run-id> --accept | --text "<what you want>"   (a NOT PROVEN run held by a review question)\n       loki answer --outcome FILE   (record an expectation before approving or dispatching the open program)\n       Outcome JSON: goal_sha256 from status, request_ref, owner, metric, baseline, direction (increase or decrease), target, window_seconds. Use opaque IDs for request_ref, owner and metric.\n       Optional observer: public_key (64 lowercase hex), target, environment, min_samples and max_age_s.';
 export function runAnswerCli(args: string[]): Promise<number> {
   const safe = answerEnv(process.env); // the resumed run is headless and never sees chat or control secrets
   for (const k of Object.keys(process.env)) if (!(k in safe)) delete process.env[k];

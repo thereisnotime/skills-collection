@@ -3,13 +3,17 @@
 // plain sentence, that this host has no such thing. In the same file the kit the REST code hosts share (restHost) and a stand-in forge for the checks (a bare
 // repository and one JSON file); the forge is a test double, not a part, and has no result file.
 import { spawnSync } from "node:child_process";
-import { timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HOST_CALLS, HOST_CALL_WORDS, httpFailure, originRefusal, secureUrl, signedBy, unsupported } from "./adapter.ts";
 import type { AdapterResult, BranchRules, ClosedRow, FindingRow, HostAsk, HostCall, HostCan, Listed, OpenPrInput, PlacedFindings, SourceControlAdapter } from "./adapter.ts";
 import { remoteAddress } from "./host_names.ts";
+import { singleWriterDigest, workspaceWriterDigest, type WriterScope, type WorkspaceApprovalMember } from "../plan/record.ts";
+import { approvedSlugOnHost } from "../util/code_host.ts";
+import { safeGitSpawn } from "../util/safe_git.ts";
+import type { PullAsk, PullFacts, PullReads } from "./pull_reader.ts";
 
 const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const NO_FORGE: Record<Exclude<HostCall, "openOrUpdatePr">, string> = {
@@ -120,6 +124,10 @@ export interface RestThreads {
   resolve(w: Wire, id: string, thread: string): Promise<AdapterResult>;
 }
 export interface RestDialect {
+  /** What verify-pr reads about one change (pull_reader.ts), and the ref that holds its head. */
+  /** Left out: verify-pr cannot read this host's changes, or the host keeps no ref for a change's head. */
+  pull?(w: Wire, id: string): Promise<AdapterResult<PullFacts>>;
+  headRef?(id: number): string;
   /** Left out: this host cannot resolve a thread, so restHost offers no placeFindings and findings stay in the pull request text. */
   threads?: RestThreads;
   system: string; title: string; tokenName: string; pushUser: string; draftPrefix: string; slugOk: RegExp;
@@ -138,8 +146,9 @@ export interface RestDialect {
   comments(w: Wire, id: string): Promise<AdapterResult<string[]>>;
   post(w: Wire, id: string, body: string): Promise<AdapterResult>;
   status(w: Wire, sha: string, state: "success" | "failure", description: string): Promise<AdapterResult>;
-  checks(w: Wire, id: string): Promise<AdapterResult<{ state: "green" | "pending" | "red" | "none" }>>;
-  reviews(w: Wire, id: string): Promise<AdapterResult<{ by: string; state: "approved" | "changes" | "comment"; body: string }[]>>;
+  /** ignore: as SourceControlAdapter.checks. Those statuses are Loki's own answers and never count as the change's checks. */
+  checks(w: Wire, id: string, ignore?: readonly string[]): Promise<AdapterResult<{ state: "green" | "pending" | "red" | "none" }>>;
+  reviews(w: Wire, id: string): Promise<AdapterResult<{ by: string; state: "approved" | "changes" | "comment"; body: string; id?: string; writes?: boolean }[]>>;
   merge(w: Wire, id: string): Promise<AdapterResult<{ state: "open" | "merged" | "closed"; head: string | null; merge_commit?: string | null; merged_by?: string | null; base?: string | null }>>;
   list(w: Wire, prefix: string | undefined): Promise<AdapterResult<{ change: string; title: string; head: string; draft: boolean; fork?: boolean }[]>>;
   issue(w: Wire, n: number): Promise<AdapterResult<{ title: string; body: string; state: string }>>;
@@ -212,7 +221,7 @@ async function restFindings(t: RestThreads, w: Wire, change: string, head: strin
   return { ok: true, value: { placed, settled, skipped } };
 }
 
-export function restHost(d: RestDialect, o: { fetchImpl?: typeof fetch } = {}): SourceControlAdapter {
+export function restHost(d: RestDialect, o: { fetchImpl?: typeof fetch } = {}): SourceControlAdapter & PullReads {
   /** The calls no REST host answers yet, each with the sentence a person is given. */
   const notYet: Partial<Record<HostCall, string>> = {
     branchRules: `Loki cannot read branch rules on ${d.title} yet, so a person merges there.`,
@@ -222,10 +231,13 @@ export function restHost(d: RestDialect, o: { fetchImpl?: typeof fetch } = {}): 
   const f: typeof fetch = o.fetchImpl ?? (((u: string | URL | Request, i?: RequestInit) => fetch(u, i)) as typeof fetch);
   const target = (a: { repoDir: string; pinnedOrigin: string; env?: NodeJS.ProcessEnv }): { w: Wire; token: string } | { err: string } => {
     const refused = originRefusal(a.repoDir, a.pinnedOrigin);
-    if (refused) return { err: refused };
-    const p = remoteParts(a.pinnedOrigin);
+    return refused ? { err: refused } : wireFor(a.pinnedOrigin, a.env);
+  };
+  /** The address is the pin: the key goes to it over https and nowhere else. */
+  const wireFor = (origin: string, env?: NodeJS.ProcessEnv): { w: Wire; token: string } | { err: string } => {
+    const p = remoteParts(origin);
     if (!p || !d.slugOk.test(p.slug)) return { err: `the pinned origin is not a ${d.title} repository address Loki can read` };
-    const token = ((a.env ?? process.env)[d.tokenName] ?? "").trim();
+    const token = ((env ?? process.env)[d.tokenName] ?? "").trim();
     if (!token) return { err: `${d.tokenName} is not set, so ${d.title} cannot be asked` };
     if (!secureUrl(p.base)) return { err: `the address of this ${d.title} server is not https, so no key was sent` };
     const root = d.root(p.slug);
@@ -248,7 +260,16 @@ export function restHost(d: RestDialect, o: { fetchImpl?: typeof fetch } = {}): 
   const changeId = (v: string): string | null => (CHANGE.test(v) ? v : null);
   const bad = (what: string): { ok: false; reason: string; retryable: boolean } => fail(`${what} is not in a form Loki will send`);
   const keyed = async (a: { repoDir: string; pinnedOrigin: string; env?: NodeJS.ProcessEnv }): Promise<{ w: Wire; token: string } | { ok: false; reason: string; retryable: boolean }> => { const t = target(a); return "err" in t ? fail(t.err) : t; };
+  /** Reads for verify-pr, which has no checkout of the repository: no write goes this way. */
+  const reading = async <T>(a: PullAsk, run: (w: Wire, id: string) => Promise<AdapterResult<T>>): Promise<AdapterResult<T>> => {
+    const t = wireFor(a.remote, a.env), id = changeId(a.change);
+    if ("err" in t) return fail(t.err);
+    return id === null ? bad("the change number") : run(t.w, id);
+  };
   return {
+    pullAccess: { user: d.pushUser, ...(d.headRef ? { headRef: d.headRef } : {}) },
+    ...(d.pull ? { readPull: (a: PullAsk) => reading(a, (w, id) => d.pull!(w, id)) } : {}),
+    pullComments: (a) => reading(a, (w, id) => d.comments(w, id)),
     system: d.system,
     title: d.title,
     standIn: false,
@@ -308,11 +329,11 @@ export function restHost(d: RestDialect, o: { fetchImpl?: typeof fetch } = {}): 
       const t = await keyed(a); if (!("w" in t)) return t;
       return d.status(t.w, a.sha, a.state, hostText(a.description, 140));
     },
-    async checks(a) { const t = await keyed(a); if (!("w" in t)) return t; const id = changeId(a.change); return id ? d.checks(t.w, id) : bad("the change number"); },
+    async checks(a) { const t = await keyed(a); if (!("w" in t)) return t; const id = changeId(a.change); return id ? d.checks(t.w, id, a.ignore) : bad("the change number"); },
     async reviews(a) {
       const t = await keyed(a); if (!("w" in t)) return t; const id = changeId(a.change); if (!id) return bad("the change number");
       const r = await d.reviews(t.w, id);
-      return r.ok ? { ok: true, value: r.value.map((v) => ({ by: hostText(v.by, 100), state: v.state, body: hostText(v.body, 20_000) })) } : r;
+      return r.ok ? { ok: true, value: r.value.map((v) => ({ by: hostText(v.by, 100), state: v.state, body: hostText(v.body, 20_000), ...(v.id ? { id: hostText(v.id, 100) } : {}), ...(v.writes === true ? { writes: true } : {}) })) } : r;
     },
     async mergeState(a) {
       const t = await keyed(a);
@@ -348,7 +369,7 @@ export const STAND_IN_APP_ID = 314159;
 interface Change { id: string; branch: string; base: string; title: string; draft: boolean; state: "open" | "merged" | "closed"; head: string | null; armed: string | null; arm?: { branch: string; base: string; commit: string; rules: string }; merge_commit: string | null; merged_by: string | null }
 interface ForgeFile {
   next: number; changes: Change[]; comments: { change: string; marker: string; body: string; /** the mark of the comment this one answers */ to?: string; resolved?: boolean }[];
-  statuses: { sha: string; context: string; state: string; description: string; integration_id?: number }[]; reviews: { change: string; by: string; state: "approved" | "changes" | "comment"; body: string }[];
+  statuses: { sha: string; context: string; state: string; description: string; integration_id?: number }[]; reviews: { change: string; by: string; state: "approved" | "changes" | "comment"; body: string; id?: string; writes?: boolean }[];
   issues: { number: number; title: string; body: string; state: string }[]; checks: Record<string, "green" | "pending" | "red" | "none">;
   rules: Record<string, BranchRules>;
   arm: "ok" | "refuse" | "slow" | "cut";
@@ -544,7 +565,7 @@ export function standInForge(dir: string, existingOnly = false): StandInForge {
       if (state === "pending") running.push("repository checks");
       return { ok: true, value: { state: red.length ? "red" : "pending", red, running } };
     },
-    async reviews(a) { const x = bad(a); if (x) return { ok: false, reason: x, retryable: false }; const f = current(); return find(f, a.change) ? { ok: true, value: f.reviews.filter((r) => r.change === a.change).map(({ by, state, body }) => ({ by, state, body })) } : gone(); },
+    async reviews(a) { const x = bad(a); if (x) return { ok: false, reason: x, retryable: false }; const f = current(); return find(f, a.change) ? { ok: true, value: f.reviews.filter((r) => r.change === a.change).map(({ by, state, body, id, writes }) => ({ by, state, body, id, writes })) } : gone(); },
     async mergeState(a) { const x = bad(a); if (x) return { ok: false, reason: x, retryable: false }; const c = find(current(), a.change); return c ? { ok: true, value: { state: c.state, head: c.head, base: c.base, draft: c.draft, fork: false, merge_commit: c.merge_commit ?? null, merged_by: c.merged_by ?? null, armed: !!c.armed } } : gone(); },
     async branchRules(a) {
       const x = bad(a); if (x) return { ok: false, reason: x, retryable: false };
@@ -588,6 +609,219 @@ export function standInForge(dir: string, existingOnly = false): StandInForge {
   const forge = { adapter, bare, file, read, write, settle: () => settle(), mergeBy };
   workspaceUpdates.set(forge, (change, head, base, current) => settle({ change, head, base, current })[0] === change);
   return forge;
+}
+
+/** A fixture-owned local forge can advance a protected ref to the exact
+ * verified queue commit. The pins and resulting receipt are one Git ref transaction. */
+export interface ProtectedLocalGroup {
+  base: string;
+  head: string;
+  members: readonly string[];
+  entry: string;
+  approval: string;
+  proof: string;
+}
+
+export function settleProtectedLocalGroup(dir: string, group: ProtectedLocalGroup): "merged" | "observed" | "held" {
+  const commit = (sha: string) => /^[a-f0-9]{40}$/.test(sha) && !/^0+$/.test(sha);
+  if (!group.members.length || group.members.length > 100 ||
+      ![group.base, group.head, group.entry, group.approval, group.proof, ...group.members].every(commit) ||
+      group.base === group.head || new Set(group.members).size !== group.members.length) return "held";
+  const forge = standInForge(dir, true);
+  const git = (args: string[], input?: string, exact = false) => {
+    const result = spawnSync("git", ["--git-dir", forge.bare, ...args], { encoding: "utf8", input, env: {
+      PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "file",
+    } });
+    return result.status === 0 ? exact ? result.stdout : result.stdout.trim() : null;
+  };
+  try {
+    const approved = JSON.parse(git(["cat-file", "blob", group.approval]) ?? "");
+    const raw = git(["cat-file", "blob", group.proof], undefined, true);
+    const proof = JSON.parse(raw ?? "");
+    const entry = JSON.parse(git(["cat-file", "blob", group.entry]) ?? "");
+    const verified = proof.rebuilt?.evidence;
+    const hash = raw === null ? "" : createHash("sha256").update(raw).digest("hex");
+    if (approved?.action !== "advance_verified_local_group" || approved.base !== group.base ||
+        approved.head !== group.head || approved.entry !== group.entry ||
+        approved.group_receipt_sha256 !== hash || entry.group_receipt_sha256 !== hash ||
+        entry.base !== group.base || entry.group !== group.head ||
+        !/^[0-9a-f]{64}$/.test(approved.request_sha256 ?? "") ||
+        proof.schema !== "loki.enterprise-group/1" || proof.rebuilt?.exit !== 0 ||
+        proof.repo !== approved.repo || proof.host !== approved.host || proof.base !== group.base ||
+        verified?.repo !== proof.repo || verified.host !== proof.host || verified.head !== group.head || verified.base !== group.base ||
+        !Array.isArray(verified.members) || !verified.members.every((m: { evidence_sha256?: string }) => /^[0-9a-f]{64}$/.test(m.evidence_sha256 ?? "")) ||
+        ![approved.members, entry.members, verified.members.map((m: { head: string }) => m.head)]
+          .every(members => JSON.stringify(members) === JSON.stringify(group.members))) return "held";
+  } catch { return "held"; }
+  if (git(["rev-parse", "--is-bare-repository"]) !== "true" || git(["remote"]) !== "") return "held";
+  let head = group.head;
+  for (const member of [...group.members].reverse()) {
+    const parents = git(["show", "-s", "--format=%P", head])?.split(" ");
+    if (parents?.length !== 2 || parents[1] !== member) return "held";
+    head = parents[0]!;
+  }
+  if (head !== group.base) return "held";
+  const target = "refs/heads/rehearsal/main", scope = "refs/loki/rehearsal";
+  const verify = [`verify ${scope}/combined ${group.head}`, `verify ${scope}/entry ${group.entry}`,
+    `verify ${scope}/approval ${group.approval}`, `verify ${scope}/proof ${group.proof}`, ...group.members.map((head, i) => `verify ${scope}/member-${i + 1} ${head}`)];
+  const transact = (commands: readonly string[]) => git(["update-ref", "--stdin"], [...verify, ...commands, ""].join("\n")) !== null;
+  if (transact([`update ${target} ${group.head} ${group.base}`, `create ${scope}/merged ${group.head}`])) return "merged";
+  return transact([`verify ${target} ${group.head}`, `verify ${scope}/merged ${group.head}`]) ? "observed" : "held";
+}
+
+type ProtectedWriterPins = {
+  assignment_sha256: string;
+  writer_terminal_sha256: string;
+  composite_sha256: string;
+  approval_sha256: string;
+} & WriterScope;
+export type ProtectedWriterGroup = ProtectedWriterPins & {
+  members: readonly (WorkspaceApprovalMember & { dir: string; head: string })[];
+};
+export type ProtectedWriterReceipt = ProtectedWriterPins & {
+  schema: "loki.protected-writers/1";
+  members: (WorkspaceApprovalMember & { head: string; tree: string; archive_sha256: string })[];
+};
+
+/** One private bare repository per assignment. These are local fast-forwards,
+ * never PRs or writes to the original repositories. The caller owns the root
+ * and authenticates the exact checkouts, signed terminal output and decision.
+ * An interrupted initialization stays held. Only a complete native receipt
+ * permits readback, including after an uncertain update-ref reply. */
+export function protectedWriterGroup(root: string, pin: ProtectedWriterGroup, mode: "inspect" | "advance" | "read",
+    current: () => boolean): { receipt: ProtectedWriterReceipt; receipt_sha256: string; archives: Buffer[]; current(): boolean } | null {
+  const sha = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
+  const cap = 8 * 1024 * 1024;
+  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/dev/null", GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1", GIT_ATTR_NOSYSTEM: "1", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "",
+    GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1" };
+  const git = (dir: string, args: string[], input?: Buffer | string, maxBuffer = 64 * 1024) => {
+    const p = safeGitSpawn(dir, ["-c", "core.autocrlf=false", "-c", "tar.umask=0002", ...args],
+      { env, input, maxBuffer, timeout: 15000 });
+    if (p.error || p.status !== 0 || p.stdout.length > maxBuffer) throw new Error("Unconfirmed local Git evidence");
+    return p.stdout;
+  };
+  const archive = (dir: string, head: string) => git(dir, ["archive", "--format=tar", head], undefined, cap);
+  const authorize = () => { if (current() !== true) throw new Error("Local writer authority changed"); };
+  const privateDir = (path: string) => {
+    const st = lstatSync(path);
+    return st.isDirectory() && realpathSync(path) === path && (st.mode & 0o777) === 0o700 && st.uid === process.getuid?.();
+  };
+  const read = (path: string, limit: number) => {
+    const st = lstatSync(path);
+    if (!st.isFile() || st.nlink !== 1 || st.size > limit || realpathSync(path) !== path) throw new Error("Unexpected writer file");
+    return readFileSync(path);
+  };
+  try {
+    if (!["inspect", "advance", "read"].includes(mode)) return null;
+    const { assignment_sha256, writer_terminal_sha256, composite_sha256, approval_sha256 } = pin;
+    const scopePins: WriterScope = pin.scope_kind === "paired_receiver"
+      ? { scope_kind: pin.scope_kind, single_sha256: pin.single_sha256, receiver_sha256: pin.receiver_sha256 }
+      : pin.scope_kind === "single_repository"
+      ? { scope_kind: "single_repository" as const, single_sha256: pin.single_sha256 }
+      : { workspace_sha256: pin.workspace_sha256, heads_sha256: pin.heads_sha256 };
+    // Keep the existing writer receipt byte order. A single checkout must
+    // never be inferred from a truncated roster or a partial workspace pin.
+    const pins: ProtectedWriterPins = { assignment_sha256, ...scopePins, writer_terminal_sha256, composite_sha256, approval_sha256 };
+    const sameKeys = (value: object, expected: object) => Object.keys(value).length === Object.keys(expected).length &&
+      Object.keys(expected).every(k => Object.prototype.hasOwnProperty.call(value, k));
+    if (!sameKeys(pin, { ...pins, members: pin.members }) ||
+        !Object.entries(pins).every(([k, v]) => k === "scope_kind" || (typeof v === "string" && /^(?!0+$)[a-f0-9]{64}$/.test(v))) ||
+        !Array.isArray(pin.members) || pin.members.length > 8) return null;
+    const members: ProtectedWriterGroup["members"] = pin.members.map(({ alias, host, repo, base_ref, base_sha, start_sha, head, dir }) =>
+      ({ alias, host, repo, base_ref, base_sha, start_sha, head, dir }));
+    if (members.some((m, i) => !sameKeys(pin.members[i]!, m)) || new Set(members.map(m => m.dir)).size !== members.length) return null;
+    if (pins.scope_kind === "single_repository" || pins.scope_kind === "paired_receiver") {
+      if (members.length !== 1 || members[0]?.alias !== ".") return null;
+      const { dir, ...single } = members[0];
+      if (singleWriterDigest(single) !== pins.single_sha256) return null;
+    } else if (workspaceWriterDigest(members.map(({ head, dir, ...approved }) => approved)) !== pins.workspace_sha256 ||
+        sha(JSON.stringify(["loki.goal.writer-heads/1", members.map(m => [m.alias, m.repo, m.head])])) !== pins.heads_sha256) return null;
+    authorize();
+    const archives: Buffer[] = [];
+    const receipt: ProtectedWriterReceipt = { schema: "loki.protected-writers/1", ...pins, members: [] };
+    let total = 0;
+    for (const { dir, ...m } of members) {
+      if (typeof m.head !== "string" || !/^[a-f0-9]{40}$/.test(m.head) || m.head === m.base_sha ||
+          m.base_sha.length !== 40 || realpathSync(dir) !== dir || !lstatSync(join(dir, ".git")).isDirectory() ||
+          existsSync(join(dir, ".git/info/grafts")) ||
+          approvedSlugOnHost(git(dir, ["config", "--local", "--get-all", "remote.origin.url"]).toString().trim(),
+            { GH_HOST: m.host }) !== m.repo) return null;
+      const [base, head, tree] = git(dir, ["rev-parse", m.base_ref, m.head + "^{commit}", m.head + "^{tree}"]).toString().trim().split("\n");
+      if (base !== m.base_sha || head !== m.head || !tree || !/^[a-f0-9]{40}$/.test(tree)) return null;
+      git(dir, ["merge-base", "--is-ancestor", base, head]);
+      const bytes = archive(dir, head);
+      if (!bytes.length || (total += bytes.length) > 4 * cap) return null;
+      archives.push(bytes);
+      receipt.members.push({ ...m, tree, archive_sha256: sha(bytes) });
+    }
+    const raw = JSON.stringify(receipt), receipt_sha256 = sha(raw);
+    authorize();
+    if (mode === "inspect") return { receipt, receipt_sha256, archives, current: () => false };
+    if (!privateDir(root)) return null;
+    const bare = join(root, assignment_sha256 + ".git"), scope = "refs/loki/rehearsal";
+    const ref = (i: number) => "refs/heads/rehearsal/writer-" + i;
+    const file = (i: number) => join(bare, "writer-" + i + ".tar");
+    const config = "[core]\n\tbare = true\n\trepositoryformatversion = 0\n";
+    const fresh = mode === "advance" && !existsSync(bare);
+    if (fresh) {
+      authorize();
+      mkdirSync(bare, { mode: 0o700 });
+      mkdirSync(join(bare, "objects"), { mode: 0o700 });
+      mkdirSync(join(bare, "objects/pack"), { mode: 0o700 });
+      mkdirSync(join(bare, "refs"), { mode: 0o700 });
+      writeFileSync(join(bare, "HEAD"), "ref: " + ref(0) + "\n", { flag: "wx", mode: 0o600 });
+      writeFileSync(join(bare, "config"), config, { flag: "wx", mode: 0o600 });
+    }
+    const intact = () => privateDir(root) && privateDir(bare) &&
+      ["objects", "objects/pack", "refs"].every(name => privateDir(join(bare, name))) &&
+      read(join(bare, "config"), 256).toString() === config && read(join(bare, "HEAD"), 256).toString() === "ref: " + ref(0) + "\n" &&
+      !["commondir", "packed-refs", "objects/info/alternates", "info/grafts", "shallow"].some(name => existsSync(join(bare, name)));
+    if (!intact()) return null;
+    const blob = git(bare, ["hash-object", "--stdin"], raw).toString().trim();
+    if (!/^[a-f0-9]{40}$/.test(blob)) return null;
+    const bases: string[] = [], advances: string[] = [];
+    for (const [i, { dir, base_sha, head }] of members.entries()) {
+      if (fresh) {
+        // Copy objects, never config, hooks, worktrees, remotes or temporary alternates.
+        const pack = git(dir, ["pack-objects", "--stdout", "--revs", "--threads=1"], head + "\n", 8 * cap);
+        authorize();
+        git(bare, ["index-pack", "--strict", "--stdin"], pack);
+        authorize();
+        writeFileSync(file(i), archives[i]!, { mode: 0o600, flag: "wx" });
+      }
+      git(bare, ["merge-base", "--is-ancestor", base_sha, head]);
+      if (git(bare, ["rev-parse", head + "^{tree}"]).toString().trim() !== receipt.members[i]!.tree ||
+          !archive(bare, head).equals(archives[i]!) || !read(file(i), cap).equals(archives[i]!)) return null;
+      bases.push(`create ${ref(i)} ${base_sha}`, `create ${scope}/candidate-${i} ${head}`);
+      advances.push(`verify ${scope}/candidate-${i} ${head}`, `update ${ref(i)} ${head} ${base_sha}`);
+    }
+    if (fresh) {
+      authorize();
+      if (git(bare, ["hash-object", "-w", "--stdin"], raw).toString().trim() !== blob) return null;
+      const transact = (commands: string[]) => {
+        authorize();
+        if (!intact()) throw new Error("Writer forge changed");
+        git(bare, ["update-ref", "--no-deref", "--stdin"], commands.join("\n") + "\n");
+      };
+      transact([...bases, `create ${scope}/approved ${blob}`]);
+      transact([...advances, `verify ${scope}/approved ${blob}`, `create ${scope}/merged ${blob}`]);
+    }
+    if (git(bare, ["cat-file", "blob", blob]).toString() !== raw) return null;
+    const object = join(bare, "objects", blob.slice(0, 2), blob.slice(2));
+    const objectHash = sha(read(object, 65536));
+    const sameRef = (name: string, value: string) => read(join(bare, name), 64).toString() === value + "\n";
+    const stillCurrent = () => {
+      try {
+        return current() === true && intact() && JSON.stringify(receipt) === raw &&
+          sameRef(scope + "/approved", blob) && sameRef(scope + "/merged", blob) && sha(read(object, 65536)) === objectHash &&
+          members.every((m, i) => sameRef(ref(i), m.head) && sameRef(scope + "/candidate-" + i, m.head) &&
+            sha(read(file(i), cap)) === receipt.members[i]!.archive_sha256 && sha(archives[i]!) === receipt.members[i]!.archive_sha256);
+      } catch { return false; }
+    };
+    if (!stillCurrent()) return null;
+    return { receipt, receipt_sha256, archives, current: stillCurrent };
+  } catch { return null; }
 }
 
 // ---- the stand-in company (a host that lists an owner's repositories) ----

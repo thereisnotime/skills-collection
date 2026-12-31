@@ -64,8 +64,59 @@ reviewer, test writer, proof writer). It does not move with the aliases: change 
 An adapter reads "full" only when every case passed, the real-model ones included; otherwise "limited",
 with the missing capabilities and cases named.
 
+### Retain the published package
+
+For the enterprise round, an authorized custodian retains the original publication workflow's
+`pack-npm` SHA-256 and full commit separately from the npm responses. A rerun that finds an
+existing version must use the original publisher's digest. Seeing the version or tag alone
+cannot establish which archive was published.
+
+Keep the post-release simulator report with the distribution receipt and
+its independently supplied digest. The simulator binds the exact candidate
+archive and revision offline. The publication workflow and registry evidence
+establish publication separately. The 49 base suites and the 19 mandatory
+supplemental fixture results have separate coverage. A missing mandatory
+result holds the simulator verdict. Declared optional omissions remain
+visible. A linked outcome in this report establishes synthetic fixture
+coverage only, with customer qualification and independent decision accuracy
+reported separately when available.
+
+The pack job retains each tarball under `npm-tarball-<run_id>-<pack_attempt>`.
+The digest covers the tarball itself. The artifact service's ZIP digest is different.
+In the original `publish-npm` job, locate the `LOKI_NPM_PUBLISH` entry. Save just its
+JSON object as `publisher.json` beside the registry files. Independently check the
+repository, workflow, run ID, packaging and publishing attempts, version, full
+commit and archive SHA-256 in the original run. A retry can publish a package
+from an earlier packaging attempt. An already-existing version emits no new
+publication receipt. If the original record is missing, leave this check on HOLD.
+Keep credentials and raw workflow logs out of the capture.
+
+After the registry and both tags have converged, retain the exact public tarball and the
+three unmodified JSON responses in one new private directory outside the checkout. Use
+the version URL `https://registry.npmjs.org/loki-mode/<VERSION>` for `version.json` and
+the matching `/loki-mode/latest` and `/loki-mode/next` endpoints for `latest.json` and
+`next.json`. Retain the archive identified by the version response. Never put request
+headers, credentials or an npm configuration file in this directory.
+
+From the clean built release checkout, the custodian can prepare the receipt offline.
+
+```bash
+python3 -IB scripts/release_evidence.py --retain-distribution \
+  "$FULL_COMMIT" "$ORIGINAL_WORKFLOW_SHA256" "$CAPTURE/loki-mode-$VERSION.tgz" "$CAPTURE"
+```
+
+Use absolute paths and a directory owned by the custodian with mode 0700. The reader compares
+the archive's SHA-256 and npm SHA-512 integrity, original source stamp, file inventory,
+payload and normalized permissions. It never installs the package, fetches responses,
+changes tags or overwrites a receipt. Retain the complete directory. Communicate the
+resulting `distribution_receipt_sha256` independently of the files. A partial attempt
+needs a separate capture. Keep the original attempt for investigation. Unavailable
+inputs leave the [post-release exercise](../../deploy/helm/README.md) on HOLD.
+A local match establishes agreement with these inputs. Authenticating their origin
+and validating publisher attestations remain separate custodian responsibilities.
+
 After a release ships, run post-release distribution validation:
-- npm: `npm pack loki-mode@<VERSION>`, untar, run `bash package/bin/loki version`
+- npm: use a separate working copy of the approved archive for the installation smoke check and run `bash package/bin/loki version` after unpacking.
 - Docker: `docker pull asklokesh/loki-mode:<VERSION>`, `docker run --rm <img> version`,
   `doctor --json`, `status --json`
 - Brew: WebFetch the live formula, verify version + sha256
@@ -238,7 +289,11 @@ Check the GitHub release assets for `loki-mode-npm.spdx.json` and `loki-mode-ima
 `loki-mode-sdk` on npm and PyPI is published only when `sdk/typescript` or `sdk/python` changed since the last version the registry has; its number is then the release number. The channel check of the run leaves out an SDK that was not published; by hand, name the others: `--only npm,docker,homebrew,mcp-registry`.
 
 ### Publish check
-Wait for the Release workflow publish-npm job to land (seconds after the push). `latest` and `next` are set together by that job; do not move them by hand, and never unpublish (npm deprecate is allowed).
+Treat `publish-npm` success as an upload receipt. Public reads can lag by more than 15 minutes. Wait for `verify-npm-registry` to read the exact version and revision, compare the public archive with its registry integrity and the original publisher digest when available, and reconcile `latest` and `next`. A preexisting version has no new publisher digest. Retain the original publication evidence separately.
+
+For delayed visibility, confirm the run, commit, failed step and public package state. After the run ends, retry only the failed verifier with `gh run rerun <run-id> --job <verify-npm-registry-job-id>`. Its dependent MCP publication and channel checks can run again. Stop on a digest or revision mismatch and investigate the original inputs. Never force a new publication, move tags by hand or unpublish.
+
+Tags move only to a version whose tarball the registry serves. After a later release proves its own version, `recheck-npm-registry` reads once each version npm accepted in the last 90 days that no run has seen served, and lists it as served with the recorded sha256, still missing, or unknown. A wrong digest fails that job. Versions published before this record existed are not listed.
 
 ### Distribution Channel Checklist
 
@@ -301,10 +356,10 @@ lists for the 12.1 and 12.2 deletions). A "kept" row is the one case that cannot
 | `autonomy/lib/skill-link-heal.sh` | 189 | ported | Scale | proposed: rest of the bash CLI |
 | `autonomy/mobile-verify.sh` | 66 | ported | 13.0 Core | proposed: with the bash verify path |
 | `autonomy/provider-offer.sh` | 594 | ported | 13.0 Core | proposed: adapter contract |
-| `autonomy/quickstart.sh` | 1,772 | deleted | 12.2 Launch | proposed: loki quickstart is folded in the registry; 12.2 deletes folded commands with no stored run |
+| `quickstart.sh` (in autonomy/) | 1,772 | deleted (done) | 12.2 Launch | proposed: loki quickstart is folded in the registry; 12.2 deletes folded commands with no stored run |
 | `autonomy/route.sh` | 646 | ported | 13.0 Core | proposed: what-next and model policy move into the core |
 | `autonomy/sandbox.sh` | 2,287 | ported | 13.0 Core | plan 8.2: containment in the core for every adapter |
-| `autonomy/setup-wizard.sh` | 175 | deleted | 12.2 Launch | proposed: loki setup is folded in the registry; 12.2 deletes folded commands with no stored run |
+| `setup-wizard.sh` (in autonomy/) | 175 | deleted (done) | 12.2 Launch | proposed: loki setup is folded in the registry; 12.2 deletes folded commands with no stored run |
 | `autonomy/spec.sh` | 859 | ported | Plan and goals | proposed: the living spec belongs to plan/ |
 | `autonomy/telemetry.sh` | 510 | ported | Scale | proposed: rest of the bash CLI |
 

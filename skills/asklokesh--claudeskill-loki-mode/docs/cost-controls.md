@@ -14,7 +14,7 @@ There are two, and neither is set by default:
 
 | Cap | Bounds | Set with |
 |---|---|---|
-| Cost | Total spend, in USD | `--max-cost USD` (or `--budget`), `LOKI_BUDGET_LIMIT`, `budgets.per_run` in loki.yaml |
+| Cost | Total spend, in USD | `--max-cost USD` (`--budget` and `--budget-limit` are accepted), `LOKI_BUDGET_LIMIT`, `budgets.per_run` in loki.yaml |
 | Time | Wall-clock time | `--max-time 90m` (an outer limit the run finishes inside), `--max-duration`, `LOKI_E10_CAP_S`, `budgets.run_cap_s` |
 
 ```sh
@@ -29,7 +29,8 @@ on the no-progress guards below.
 ## Time and progress (Loki 10 engine)
 
 There is no default time limit. `--max-time 90m` (or `LOKI_RUN_DEADLINE_S`) sets an outer limit the run finishes
-inside; `--max-duration`, `LOKI_E10_CAP_S` and `budgets.run_cap_s` set a run cap. With any of them the engine budgets
+inside; `--max-duration`, `LOKI_E10_CAP_S` and `budgets.run_cap_s` set a run cap. `--verify-max-time` (or
+`LOKI_E10_VERIFY_MAX_S`) limits one verify stage. With `--max-time` or a run cap the engine budgets
 every stage as before. With none, the run stops on no progress:
 
 | Guard | Ends | Default |
@@ -64,7 +65,7 @@ section must agree; tests pin them.
 **Loki 10 engine (the default route): no default cap.** Since the no-default-budget change (founder, 2026-11-18), the
 engine sets no dollar cap, with an API key or on a subscription, and no time, round, turn or test-count budget either. A
 run ends when it is done or makes no progress (see "Time and progress" below), always with a draft PR of what is done.
-An API-key run prints: "no cost limit is set: the run stops when it is done or makes no progress (--max-cost <usd> sets
+An API-key run prints, with `--verbose`: "no cost limit is set: the run stops when it is done or makes no progress (--max-cost <usd> sets
 one)". A limit you set (`--max-cost`, `LOKI_BUDGET_LIMIT`, `budgets.per_run`) is enforced exactly as before, and an
 unusable value fails closed.
 
@@ -92,12 +93,11 @@ Highest first. The first one set wins.
 
 ### Run-start line
 
-Every start prints the active cap and where it came from.
+A start with a cap prints it and where it came from.
 
-- engine10: the start line ends the cap clause with `cap $X.XX (SOURCE)` where SOURCE
-  is `--max-cost`, `env`, `loki.yaml` or `default`, or `no dollar cap (subscription)`.
-  The same line carries the cost and time quote (see "Preview the cost before
-  spending anything"). The default output stays within its 8-line limit.
+- engine10: the start lines carry `cap $X.XX (SOURCE)` where SOURCE is `--max-cost`,
+  `env` or `loki.yaml`. With no cap, `--verbose` prints the no-limit line above, or
+  `no dollar cap (subscription)`.
 
 ### Scope
 
@@ -121,6 +121,16 @@ Claude Code checks a client-side estimate. In print mode `--max-budget-usd` can 
 ### Shared workspace budgets
 
 A workspace applies one limit to the whole goal. The planner and parallel workers share what remains. Workers receive shares of the available amount. A retry still counts the recorded cost of earlier attempts. A capped workspace stops assigning new work if the shared spending record is lost, goes down unexpectedly, or cannot account for a charge. A provider that cannot enforce a requested limit can be refused before a workspace starts. The operator can review the saved record before deciding whether to start a fresh period with `--fresh`.
+
+### Limits kept across restarts
+
+- A goal (`--program`) keeps the limit you set for it. A bare start, a restart and
+  the Hub's Continue go on under it. `--max-cost` sets another one and
+  `LOKI_BUDGET_LIMIT=0` lifts it. A standing limit can only lower it. A workspace
+  goal keeps the limit it started with.
+- A stopped run that goes on keeps its own limit. A lower one you give then holds
+  from that point. A higher one needs a new run.
+- `loki modernize` keeps `--budget` and what was spent under it when you `--resume`.
 
 ### What you keep at the cap
 
@@ -227,8 +237,8 @@ highest amount quoted, Loki says so once and goes on. Only a cap you set stops a
 
 For the older loop, `loki plan ./prd.md --json` reports complexity, estimated iterations,
 token usage and cost without executing. No provider call, no spend.
-`LOKI_CONFIG_DUMP=1 loki start ./prd.md` prints the resolved configuration and exits, so you
-can confirm your caps are actually set before a real run.
+`loki start ./prd.md --dry-run` runs the preflight, prints the provider, model and cost cap
+(from the flag, `LOKI_BUDGET_LIMIT` or loki.yaml) and starts nothing.
 
 ## What you are charged for, stated plainly
 
@@ -239,7 +249,7 @@ its `cost` block (dollars, tokens and measured sessions).
 
 ## Backend capability contract (LM-004)
 
-One table in `loki-ts/src/providers/provider_guard.ts` (`CAPABILITIES`) records what each provider guarantees on engine10. `loki provider matrix` prints it (all engines), `loki provider info <name> --json` prints one provider's rows with the source files each value was read from, and `loki start` prints one disclosure line before the run when the provider falls short of Claude. Claude prints nothing extra. On the legacy bash engine only the invocation and sandbox flags are confirmed from code; every other value there is `unknown`, which means not confirmed, not absent.
+One table in `loki-ts/src/providers/provider_guard.ts` (`CAPABILITIES`) records what each provider guarantees on engine10. `loki provider matrix` prints it, `loki provider info <name> --json` prints one provider's rows with the source files each value was read from, and `loki start` prints one disclosure line before the run when the provider falls short of Claude. Claude prints nothing extra.
 
 - cost: `measured` = provider-reported; `estimated` = parsed or size-based and flagged estimated; `none` = reported as not measured.
 - budget kill: `post-iteration` = no further stage starts once priced cost reaches the cap; `none` = no cap applies.
@@ -261,8 +271,8 @@ A decomposed run (`loki backlog --dag`, or a spec that splits into a unit group)
 total. The resolved cap is exported to every unit as `LOKI_BUDGET_LIMIT`, and the backlog
 runner stops launching pending units with `BUDGET_STOP` once the summed measured cost of
 finished units reaches that cap. Units already running when the cap is crossed finish, so
-the total can overshoot by at most the in-flight units. `budgets.per_run` is accepted as an
-alias of `budgets.per_run_usd` in `loki.yaml`.
+the total can overshoot by at most the in-flight units. The `loki.yaml` key is
+`budgets.per_run`; the older `budgets.per_run_usd` is still read.
 
 ## A budget stop survives a rerun
 

@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "name": "gemini-cli-skills",
-  "total_skills": 473,
+  "total_skills": 481,
   "skills": [
     {
       "name": "content-strategist",
@@ -242,6 +242,11 @@
       "name": "knowledge-ops",
       "category": "business-operations",
       "description": "Use when writing, checking or cleaning up SOPs and runbooks. Generates them with sop_generator.py, checks 5W2H completeness and links with runbook_validator.py and ingests an existing knowledge base with kb_ingester.py."
+    },
+    {
+      "name": "new-hire-onboarding",
+      "category": "business-operations",
+      "description": "Use when someone new is joining a team and the first day, first week or first 90 days need to go right: a 30/60/90-day onboarding plan for a new hire, a preboarding checklist before the start date (laptop, accounts, signed contract, I-9 or right-to-work check, a named buddy), or a check on how a new employee's ramp-up is going against their plan. Works from a small JSON file with stdlib scripts."
     },
     {
       "name": "process-mapper",
@@ -1134,6 +1139,11 @@
       "description": "Run several agents on one task in parallel and keep the best result: faster code, copy variants, research angles. Use whenever the user wants multiple attempts compared or best of N; spawns agents in git worktrees, ranks and merges the winner."
     },
     {
+      "name": "agents-md-audit",
+      "category": "engineering-advanced",
+      "description": "Use when an agent follows a CLAUDE.md, AGENTS.md or GEMINI.md instruction that no longer works (a moved path, a renamed npm script, the wrong package manager), or before trusting an instruction file in an unfamiliar repo. Checks every file the instructions name against the repo. agents_md_audit.py, stdlib, read-only."
+    },
+    {
       "name": "api-design-reviewer",
       "category": "engineering-advanced",
       "description": "Use for any PR or spec that adds or changes REST endpoints, before approving it. Lints conventions with api_linter.py, detects breaking changes with breaking_change_detector.py and scores the design with api_scorecard.py."
@@ -1354,6 +1364,11 @@
       "description": "Use when delegating grunt work to free opencode workers instead of spending Claude tokens: one worker or a scout, coder and tester swarm in worktrees. Triggers on 'spawn a worker', 'swarm', 'delegate to opencode' or /oc."
     },
     {
+      "name": "hook-doctor",
+      "category": "engineering-advanced",
+      "description": "Use when a Claude Code hook does not fire, fires on the wrong tool, or its output is ignored: checks every settings.json and plugin hooks.json for the mistakes Claude Code drops silently (wrong event case, list matchers, lowercase tool names, missing nested hooks, bad paths, untrusted folder). hook_doctor.py, stdlib."
+    },
+    {
       "name": "hub-init",
       "category": "engineering-advanced",
       "description": "Use for /hub-init, or to start an AgentHub competition: task, agent count and evaluation criteria."
@@ -1404,6 +1419,11 @@
       "description": "Use when building or maintaining an Obsidian second brain that an LLM keeps up to date, or when ingesting a paper, article or book into it. Ingests with ingest_source.py, maintains index and links and checks the vault with lint_wiki.py."
     },
     {
+      "name": "log-distill",
+      "category": "engineering-advanced",
+      "description": "Use when a test run, build or CI job failed and its log is too long to read or paste (pytest, jest, vitest, go test, cargo, tsc, eslint, GitHub Actions). Cuts the log to the failures that explain it: deduplicated, grouped by cause, with the failing step and project frames. log_distill.py, stdlib."
+    },
+    {
       "name": "mcp-oauth-triage",
       "category": "engineering-advanced",
       "description": "Use when an MCP connector that used to authenticate now fails (tool calls 401 after a good token exchange, breaks after refresh, returns another account's data), before changing code. Classifies the fault with oauth_triage.py."
@@ -1422,6 +1442,11 @@
       "name": "merge",
       "category": "engineering-advanced",
       "description": "Use to land the winning AgentHub branch, archive the others and clean up worktrees."
+    },
+    {
+      "name": "metric-contracts",
+      "category": "engineering-advanced",
+      "description": "Use when two dashboards or teams report different numbers for the same metric (revenue, active users, churn, MRR), when a dbt semantic layer or MetricFlow metric changes in a PR and you need to know what it breaks, or when defining metrics with an owner, version and one agreed definition. Lints semantic_manifest.json, diffs metric definitions for breaking changes, reconciles two sources."
     },
     {
       "name": "migration-architect",
@@ -1467,6 +1492,11 @@
       "name": "rag-architect",
       "category": "engineering-advanced",
       "description": "Design a RAG pipeline: chunk size, embedding model, vector database and retrieval quality metrics. Use whenever the user builds search over their docs, picks a vector store or finds answers miss the right context."
+    },
+    {
+      "name": "rds-pg14-audit",
+      "category": "engineering-advanced",
+      "description": "Use when the user asks what Amazon RDS or Aurora PostgreSQL 14 will cost after standard support ends on 28 February 2027, which databases will be charged for RDS Extended Support, or whether to pay or upgrade. Covers a read-only inventory from Terraform, CDK, CloudFormation or describe-db-instances JSON, and the surcharge per instance from regional AWS rates."
     },
     {
       "name": "readme-polish",
@@ -1572,6 +1602,11 @@
       "name": "terraform-patterns",
       "category": "engineering-advanced",
       "description": "Use for any Terraform module, state backend, provider setup or IaC security review, before editing .tf files. Analyzes modules with tf_module_analyzer.py and scans for misconfigurations with tf_security_scanner.py."
+    },
+    {
+      "name": "test-impact",
+      "category": "engineering-advanced",
+      "description": "Use before running tests on a change, or when the full suite is too slow to run after every edit: picks the test files that can reach the changed code through imports (Python, JS/TS, Go), with the import chain for each and the command to run them. Says run-all when it can't be sure. test_impact.py, stdlib."
     },
     {
       "name": "universal-scraping-architect",
@@ -2179,6 +2214,11 @@
       "description": "Use when a company that sells software, connected devices or firmware in the EU asks whether the Cyber Resilience Act (CRA, Regulation 2024/2847) applies, has to report an actively exploited vulnerability or security incident under Article 14 (24h/72h deadlines, ENISA Single Reporting Platform), must classify products as important or critical, pick a conformity route or support period, check an SBOM, or get to CE marking by December 2027. Four deterministic scripts with cited articles."
     },
     {
+      "name": "data-broker-removal",
+      "category": "ra-qm",
+      "description": "Use when a person wants their own listing taken off data broker or people-search sites (Spokeo, Whitepages, 192.com, Ratsit, MrKoll and others), asks how to opt out of or delete such a listing, wants to know why it came back, or a site demands ID before removing it. Covers the US with California (CCPA, DROP), the UK (UK GDPR), the EU/EEA (GDPR) and Sweden. Finds the listings, reports them, then drafts requests the person sends. Two stdlib scripts: a GDPR / UK GDPR / CCPA letter generator and a follow-up log with the legal deadlines. Not for looking up other people."
+    },
+    {
       "name": "dora-readiness",
       "category": "ra-qm",
       "description": "Use when a bank, payment or e-money institution, investment firm, insurer, crypto-asset service provider or fund manager in the EU faces DORA (Regulation 2022/2554, Digital Operational Resilience Act) - is an ICT outage or cyber incident major, when the initial (4h/24h), intermediate (72h) and final reports are due, weekends included; the register of information; ICT or cloud contracts missing audit rights, exit plans or other Article 30 terms; scope and the simplified framework for small firms. Not for DORA DevOps metrics. Three deterministic scripts with cited articles."
@@ -2383,7 +2423,7 @@
       "description": "Business-growth resources"
     },
     "business-operations": {
-      "count": 7,
+      "count": 8,
       "description": "Business-operations resources"
     },
     "c-level": {
@@ -2411,7 +2451,7 @@
       "description": "Engineering resources"
     },
     "engineering-advanced": {
-      "count": 99,
+      "count": 105,
       "description": "Engineering-advanced resources"
     },
     "finance": {
@@ -2447,7 +2487,7 @@
       "description": "Project-management resources"
     },
     "ra-qm": {
-      "count": 23,
+      "count": 24,
       "description": "Ra-qm resources"
     },
     "research": {

@@ -44,6 +44,7 @@ loki control serve
 - Every Hub on one database needs the same `LOKI_CONTROL_TOKEN` and the same trusted receipt keys, so each judges a run the same way.
 - With Helm: `--set database.existingSecret=<secret with LOKI_CONTROL_DB> --set replicas=2`. No pod then mounts the volume claim; add
   `--set persistence.enabled=false` on a new install, and on an older one only once the file is copied, since Helm then deletes the claim and the file in it.
+- Every Hub on one database needs the same secrets key (`LOKI_SECRET_HOME`): with Helm, `--set secretHome.existingClaim=<ReadWriteMany claim>`.
 - What stays with one Hub: a checkout belongs to the machine it is on, so stop, retry and steer of a run work on the Hub of that machine or through the work
   queue.
 - Back it up as you do your other databases.
@@ -114,6 +115,29 @@ together with workers from the full `loki-mode` image.
 See `deploy/ecs/README.md` and `deploy/ecs/control-plane-task.json` (Fargate,
 EFS volume, the token from Secrets Manager).
 
+## Copies, restores and upgrades
+
+- Copy the Hub before an upgrade: `loki control backup <file>`. Add `--with-keys` to copy the keys handed over in Settings too; the database file itself does not hold receipts, logs or pictures that runners sent; they are copied beside it. For a Hub on a database server, take the copy with that server's own dump tool. A Hub of this
+  version or later refuses to start on a store whose layout a later version has migrated. Earlier versions do not check, so to go back, restore the copy; do not start an older version on the upgraded store.
+- A Hub in a container (deploy/helm/control-plane or deploy/hub/compose.yaml) listens beyond loopback, so `loki control backup` does not reach it. Copy what
+  it keeps instead. With Docker Compose, in a shell that has `LOKI_CONTROL_TOKEN` set: `docker compose -f deploy/hub/compose.yaml stop hub`, then
+  `docker compose -f deploy/hub/compose.yaml cp hub:/data ./hub-copy-<date>` (a folder that does not exist yet), then `docker compose -f deploy/hub/compose.yaml start hub`.
+  The copy can hold keys, so keep it as safe as the keys themselves. On Kubernetes, when the pod mounts a claim (persistence on, one replica), scale the Deployment to 0
+  and take your cluster's volume snapshot of it, and of the `secretHome` claim when set, then scale it back up. When it mounts none, do not scale to 0: the files go with the pod, so copy
+  all of `/data` out of each pod first. For a Hub on a database server, dump the database too; keys, secrets, receipts and logs are on disk and are not in the dump.
+- A start that upgrades a file store first keeps a copy of it beside it (`<store>.before-upgrade-<tag>`, readable by its owner only). The copy holds sign-ins and everything
+  the store held then, also what you delete or prune later, until a later upgrade replaces it: remove it yourself when you no longer need it. It needs room on the disk
+  beside the store, and the upgrade needs room after it.
+- `loki control restore <file>` puts a copy back with the Hub stopped. For a Hub on a database server, load the dump with that server's own tool, then run
+  `loki control restore --loaded` with every Hub stopped, before any of them starts. It ends the loaded sign-ins and tokens and holds the queue until a person
+  lifts the stop.
+- A copy of the whole Hub or of one organisation puts receipts, logs, pictures and proof pages in `<file>.files`, with a list of what was left out.
+  `loki control backup <file> --check` checks it offline, as does `sha256sum -c SHA256SUMS` in that folder. `--files-only` writes that folder alone.
+- An organisation copy (`loki control backup <file> --org <id>`) carries its directory and who was removed from it, run history, spend caps, team pools, budget amounts set aside, model
+  endpoints, stops, retention, the notes and answers given to runs, and its queue items, grants and knowledge (live work and grants are ended or held). It
+  carries no sessions, tokens or campaigns. An older archive still restores and prints what it does not carry. Restore it into a separate offline SQLite
+  copy with `loki control restore <file> --org <id> --into <copy>` (`--dry-run` checks without writing).
+
 ## Point a CLI, a queue worker and CI at the Hub
 
 Everything that talks to the Hub reads two variables: `LOKI_CONTROL_URL` (the
@@ -143,6 +167,20 @@ loki queue work                     # leases items from the Hub and runs them he
 The worker machine holds the checkout and the model key; the Hub holds neither.
 With `LOKI_QUEUE=control` and no reachable queue, `loki queue` says so on stderr
 and uses the local file queue.
+
+For a regional worker, use its service token and the organization, region, and
+token ID supplied by the Hub administrator. `worker-identity` reads the current
+registration without leasing work. `work-pinned` requires all three pins at
+startup and checks them again during every new lease.
+
+```bash
+loki queue worker-identity --expect-token-id "$WORKER_ID" --expect-org "$WORKER_ORG" --expect-region "$WORKER_REGION" --json
+loki queue work-pinned --expect-token-id "$WORKER_ID" --expect-org "$WORKER_ORG" --expect-region "$WORKER_REGION" --any-repo
+```
+
+The JSON read contains the token ID, organization and region. The bearer stays
+in the worker environment. If the Hub cannot confirm the enrollment, the pinned
+command exits with status 1 and leaves the local file queue alone.
 
 CI: set `LOKI_CONTROL_URL` and `LOKI_CONTROL_TOKEN` (from the CI secret store) in
 the environment of the job that runs `loki start`. The run ships to the Hub while

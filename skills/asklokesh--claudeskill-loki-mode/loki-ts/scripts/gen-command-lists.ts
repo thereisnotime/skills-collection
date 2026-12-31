@@ -38,7 +38,11 @@ if (mode === "inline") {
     const aliases = (c.aliases ?? []).filter((a) => !a.startsWith("-"));
     const alias = aliases.length ? ` (alias: ${aliases.map((a) => `\`${a}\``).join(", ")})` : "";
     console.log(`| \`loki ${c.name}\`${alias} | ${c.desc.replace(/\|/g, "\\|")} |`);
-    for (const s of c.subcommands ?? []) console.log(`| \`loki ${c.name} ${s.name}\` | ${s.desc.replace(/\|/g, "\\|")} |`);
+    for (const s of c.subcommands ?? []) {
+      const text = s.desc.replace(/\|/g, "\\|");
+      const description = s.reference ? `[${text}](${s.reference})` : text;
+      console.log(`| \`loki ${c.name} ${s.name}\` | ${description} |`);
+    }
   }
 } else if (mode === "run-exits") {
   const { exitCodeOf, EXIT } = await import("../src/engine10/output.ts");
@@ -96,7 +100,7 @@ if (mode === "inline") {
     PASS: "PASS. Files were scanned with no blocking finding.",
     FAIL: "FAIL. At least one blocking finding.",
     NO_ROOT: "The scan root is missing or is not a directory.",
-    INCONCLUSIVE: "INCONCLUSIVE. No files were scanned.",
+    INCONCLUSIVE: "INCONCLUSIVE. No files were scanned, or one could not be read.",
     USAGE: "Unsupported option or invalid arguments.",
   });
 } else if (mode === "settings") {

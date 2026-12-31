@@ -1,7 +1,7 @@
 {
   "source": "claude-code-skills",
   "layout": "nested",
-  "total_skills": 406,
+  "total_skills": 414,
   "domains": {
     "engineering": [
       {
@@ -23,6 +23,11 @@
         "name": "agent-workflow-designer",
         "description": "Use when architecting a multi-step LLM or agent pipeline, choosing single vs multi-agent, or fixing context bloat and broken handoffs. Scaffolds the pattern, handoff contracts and failure handling with workflow_scaffolder.py.",
         "path": "engineering/agent-workflow-designer"
+      },
+      {
+        "name": "agents-md-audit",
+        "description": "Use when an agent follows a CLAUDE.md, AGENTS.md or GEMINI.md instruction that no longer works (a moved path, a renamed npm script, the wrong package manager), or before trusting an instruction file in an unfamiliar repo. Checks every file the instructions name against the repo. agents_md_audit.py, stdlib, read-only.",
+        "path": "engineering/agents-md-audit"
       },
       {
         "name": "api-design-reviewer",
@@ -125,6 +130,11 @@
         "path": "engineering/git-worktree-manager"
       },
       {
+        "name": "hook-doctor",
+        "description": "Use when a Claude Code hook does not fire, fires on the wrong tool, or its output is ignored: checks every settings.json and plugin hooks.json for the mistakes Claude Code drops silently (wrong event case, list matchers, lowercase tool names, missing nested hooks, bad paths, untrusted folder). hook_doctor.py, stdlib.",
+        "path": "engineering/hook-doctor"
+      },
+      {
         "name": "i18n-localization",
         "description": "Use when adding UI text, adding or shipping a language, reviewing translation files, or building i18n into an app. Checks missing keys, placeholders and CLDR plural forms with locale_sync.py, finds hardcoded strings with hardcoded_strings.py, and builds a pseudo-locale with pseudo_localize.py.",
         "path": "engineering/i18n-localization"
@@ -140,6 +150,11 @@
         "path": "engineering/kubernetes-operator"
       },
       {
+        "name": "log-distill",
+        "description": "Use when a test run, build or CI job failed and its log is too long to read or paste (pytest, jest, vitest, go test, cargo, tsc, eslint, GitHub Actions). Cuts the log to the failures that explain it: deduplicated, grouped by cause, with the failing step and project frames. log_distill.py, stdlib.",
+        "path": "engineering/log-distill"
+      },
+      {
         "name": "mcp-oauth-triage",
         "description": "Use when an MCP connector that used to authenticate now fails (tool calls 401 after a good token exchange, breaks after refresh, returns another account's data), before changing code. Classifies the fault with oauth_triage.py.",
         "path": "engineering/mcp-oauth-triage"
@@ -148,6 +163,11 @@
         "name": "mcp-server-builder",
         "description": "Use when exposing an API as an MCP server or scaffolding a new MCP server in Python or TypeScript, before hand-writing tool wrappers. Generates tools from OpenAPI with openapi_to_mcp.py and validates them with mcp_validator.py.",
         "path": "engineering/mcp-server-builder"
+      },
+      {
+        "name": "metric-contracts",
+        "description": "Use when two dashboards or teams report different numbers for the same metric (revenue, active users, churn, MRR), when a dbt semantic layer or MetricFlow metric changes in a PR and you need to know what it breaks, or when defining metrics with an owner, version and one agreed definition. Lints semantic_manifest.json, diffs metric definitions for breaking changes, reconciles two sources.",
+        "path": "engineering/metric-contracts"
       },
       {
         "name": "migration-architect",
@@ -238,6 +258,11 @@
         "name": "tech-debt-tracker",
         "description": "Find, rank and track tech debt in a codebase. Use whenever the user asks what to refactor first, plans a cleanup sprint, modernizes legacy code or wants to know how messy the code is.",
         "path": "engineering/tech-debt-tracker"
+      },
+      {
+        "name": "test-impact",
+        "description": "Use before running tests on a change, or when the full suite is too slow to run after every edit: picks the test files that can reach the changed code through imports (Python, JS/TS, Go), with the import chain for each and the command to run them. Says run-all when it can't be sure. test_impact.py, stdlib.",
+        "path": "engineering/test-impact"
       },
       {
         "name": "agent-harness",
@@ -438,6 +463,11 @@
         "name": "prompt-governance",
         "description": "Use when prompts run in production and need versioning, a registry, A/B tests, regression checks or an eval pipeline. Sets up the release process for prompts; single-prompt quality: senior-prompt-engineer.",
         "path": "engineering/prompt-governance"
+      },
+      {
+        "name": "rds-pg14-audit",
+        "description": "Use when the user asks what Amazon RDS or Aurora PostgreSQL 14 will cost after standard support ends on 28 February 2027, which databases will be charged for RDS Extended Support, or whether to pay or upgrade. Covers a read-only inventory from Terraform, CDK, CloudFormation or describe-db-instances JSON, and the surcharge per instance from regional AWS rates.",
+        "path": "engineering/rds-pg14-audit"
       },
       {
         "name": "readme-polish",
@@ -1402,6 +1432,11 @@
         "path": "ra-qm-team/cra-readiness"
       },
       {
+        "name": "data-broker-removal",
+        "description": "Use when a person wants their own listing taken off data broker or people-search sites (Spokeo, Whitepages, 192.com, Ratsit, MrKoll and others), asks how to opt out of or delete such a listing, wants to know why it came back, or a site demands ID before removing it. Covers the US with California (CCPA, DROP), the UK (UK GDPR), the EU/EEA (GDPR) and Sweden. Finds the listings, reports them, then drafts requests the person sends. Two stdlib scripts: a GDPR / UK GDPR / CCPA letter generator and a follow-up log with the legal deadlines. Not for looking up other people.",
+        "path": "ra-qm-team/data-broker-removal"
+      },
+      {
         "name": "dora-readiness",
         "description": "Use when a bank, payment or e-money institution, investment firm, insurer, crypto-asset service provider or fund manager in the EU faces DORA (Regulation 2022/2554, Digital Operational Resilience Act) - is an ICT outage or cyber incident major, when the initial (4h/24h), intermediate (72h) and final reports are due, weekends included; the register of information; ICT or cloud contracts missing audit rights, exit plans or other Article 30 terms; scope and the simplified framework for small firms. Not for DORA DevOps metrics. Three deterministic scripts with cited articles.",
         "path": "ra-qm-team/dora-readiness"
@@ -1737,6 +1772,11 @@
         "name": "knowledge-ops",
         "description": "Use when writing, checking or cleaning up SOPs and runbooks. Generates them with sop_generator.py, checks 5W2H completeness and links with runbook_validator.py and ingests an existing knowledge base with kb_ingester.py.",
         "path": "business-operations/knowledge-ops"
+      },
+      {
+        "name": "new-hire-onboarding",
+        "description": "Use when someone new is joining a team and the first day, first week or first 90 days need to go right: a 30/60/90-day onboarding plan for a new hire, a preboarding checklist before the start date (laptop, accounts, signed contract, I-9 or right-to-work check, a named buddy), or a check on how a new employee's ramp-up is going against their plan. Works from a small JSON file with stdlib scripts.",
+        "path": "business-operations/new-hire-onboarding"
       },
       {
         "name": "process-mapper",

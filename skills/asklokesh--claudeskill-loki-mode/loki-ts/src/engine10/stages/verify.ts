@@ -1,8 +1,8 @@
 // E-09 Fast verify (ENGINE.md 4 "Fast verify", 16 E-09). Runs impacted + changed test files + Wall tests, plus lint/typecheck of changed files, each under one per-check timeout. A missing tool is NOT PROVEN ("not_run"), never a failure; a failing check gets one rerun,
 // fail-then-pass is "flaky". An empty diff with the already_done marker seals ALREADY_SATISFIED; without it, FAILED (ENGINE.md 2). Reaches testmap.ts/ machine.ts only through RunContext's `tests: TestMapProvider`, injected as a fake in tests, never imported here.
-import { checkCommand } from "../../runner/container_check.ts";
+import { checkCommand, checksInContainer } from "../../runner/container_check.ts";
 import { escapeRegex } from "../../util/regex_escape.ts"; import { markBranches } from "../../util/base_stubs.ts"; import { onlyCases } from "../../util/test_coverage.ts"; import { outsideFunctions } from "../../util/context_pack.ts"; import { holdsCode } from "../../util/check_result.ts";
-import { installHint } from "../../util/stack_tools.ts";
+import { installHint, rustupFix, missingDependency } from "../../util/stack_tools.ts";
 import { atomicWriteText } from "../../util/atomic.ts"; import { maskOutbound, redactSecrets } from "../../util/redact.ts";
 import { type DepsBlock, depsBlockLine, depsBlockOf, declinedInstallLine, depsCheckReason, depsFresh, DEPS_NOT_INSTALLED, installOwned, projectDeclaresRuff, unusedInstallNotes, withGuideNotes } from "../../project_model/install.ts";
 import { scopedOutOf } from "../../project_model/scope.ts";
@@ -20,12 +20,13 @@ import { defectPinEdits, weakenExcuse } from "../../util/test_guard.ts";
 import { askedThroughCaller, changeNames, strayFunctions, WORD } from "../../util/proof_facts.ts";
  import { assertDeltaNotes } from "../../e10ext/assert_delta.ts"; import { failCount, failIds } from "../failures.ts";
 import { hangGuard, hangReason } from "../../runner/worker_proc.ts"; import { readEnvCardFile } from "../../util/stack_tools.ts"; import { affected, carriedChecks, reusedFrom, failedFirst, QUICK_ONLY_NOTE, QUICK_PRE_RED_LINE, quickPreRedReuse, roundScope, roundTests } from "../../e10ext/select.ts"; import { checkKey as verifyCheckKey, findCheck, saveCheck, type CheckRecord } from "../../util/check_result.ts"; import { dependentNotes, dependentTests } from "../../features/dependents.ts"; import { harnessLoad } from "../../runner/load_owner.ts";
-import { loadRepoMap, namedFiles } from "../sizing.ts"; import { avaTargets, buildTestMap, CARGO_TARGET_LIMIT, cargoTargets, guessRunner, isTestFile, mochaTargets, rootCargoPassed } from "../testmap.ts"; import { coveredStem, isTestSidePath, withOldInsideTests } from "../../util/test_file_text.ts"; import { unstartedSignature, comparableIds, errorsById, lineNamesChange, noiseOnlyErrors, changeLines, failedCount, sameErrors, sameFailures, failureText, saysNoValue, SILENT_IDS_NOTE, CHANGE_LINES_MAX, PER_FILE_CUT_BYTES } from "../failures.ts"; export { errorsById, sameErrors } from "../failures.ts";
+import { runKindChecks } from "../kind_checks.ts"; import { loadRepoMap, namedFiles } from "../sizing.ts"; import { avaTargets, buildTestMap, CARGO_TARGET_LIMIT, cargoTargets, guessRunner, isTestFile, mochaTargets, rootCargoPassed } from "../testmap.ts"; import { coveredStem, isTestSidePath, withOldInsideTests } from "../../util/test_file_text.ts"; import { unstartedSignature, comparableIds, errorsById, lineNamesChange, noiseOnlyErrors, changeLines, failedCount, sameErrors, sameFailures, failureText, saysNoValue, SILENT_IDS_NOTE, CHANGE_LINES_MAX, PER_FILE_CUT_BYTES } from "../failures.ts"; export { errorsById, sameErrors } from "../failures.ts";
+import { scanJunitCases } from "../../util/python.ts";
 import { directCargoCases, invocation, namesRepoFile, codeText, OTHER_CODE_EXT, LINE_FALLBACK_COUNT, lineVerdict, UNMEASURED_REASON, failureLines, venvSkipNotes, goJsonStream, GO_JSON_KEEP, withoutStaleWall, failureExcerpt, EXCERPT_TOTAL_CAP, changedFiles, hiddenEdits, ignoreRuleChanges, classifyCheck, suiteTails, unmeasuredTail, corroboratePass, classifyRisk, mapPool, verifyJobs, diffFiles, markExecuted, recordRisk, plainTestEnv, stripAnsi, goRunner, hasExecutedProof, ran, skipped, summaryPassFailCount, SECURITY_SCAN, fileHashes, briefGroups, failureSignature } from "../../util/check_result.ts";
 import { WALL_COMPILE_REASON, wallOwnedFailure } from "../../util/wall_owned.ts"; import { isHoldoutCheck, recordHoldoutTriage, stageHoldout } from "../../util/holdout.ts";
 import { defaultBudgetsOn, cmdSilenceS, type ImplementExit, type RunContext, type RunnerName, type Stage, type StageResult, type TestRef, STAGE_BUDGETS } from "../types.ts";
 import type { ProjectApi } from "../../project_model/api.ts"; import { groupByPackage, loadProjectApi } from "../../project_model/resolve.ts";
-import { enteredBy, outsideOf, ranNoTest, servedLikeCheck, settleCheck, testFileResult } from "../proof_rerun.ts"; import { resultTree } from "../../util/safe_git.ts"; import { mergedIn, readAgainst } from "../../util/base_guard.ts"; import { readReport, reportArgs, reportSource, structuredResultsMode } from "../../util/test_report.ts"; import { addedLines, firedItems, readChecklist, runChecklist, type ChecklistResult } from "../../features/checklist.ts"; import { safeGit } from "../../util/safe_git.ts"; import { journeyEdits, testFileWeakened } from "../../util/test_guard.ts"; import { baseDepsLinker, baseDepsView, depsListing, linkWorkspaceMembers, envChangedSince, depsGoneSince, manifestBlocksBaseLink, zeroGate, zeroOnBase, type ZeroGate, guardEnv, harnessCmdBegin } from "../../util/base_guard.ts"; import { fullSuiteSpecs, narrowRootSuite, type SuiteSpec } from "../../project_model/package_suite.ts"; import { asyncShellRunner, baseTscRecorded, recordBaseTsc, changedForLines, baseRedIds, headRerunOn, passedOnRerun, baseOnDemandOn, baselineSuiteOnDemand, writeBaselineRecord, TOUCHED_RED, collateralOnBaseline, collateralSameOnRerun, COLLATERAL_RERUN_LINE, touchedBaseRedOn, touchedRedOnBase, attribute, attributeFullSuite, holdsPartial, exogenousHeldLine, couldNotRun, couldNotRunIfProved, missingTool, unrunnableCheckOn, unrunnableExternalOn, unrunnableSuites, exogenousRedOn, exogenousState, type ExogenousAttribution, baseRedById, baseUnstarted, staticPreExisting, whyFullSuiteNotExcused, type StaticTool } from "../../runner/repo_profile.ts"; import { lokiEnvNotes } from "../../util/check_result.ts"; import { lokiVenvNotes } from "../../project_model/install.ts";
+import { enteredBy, outsideOf, ranNoTest, servedLikeCheck, settleCheck, testFileResult } from "../proof_rerun.ts"; import { resultTree } from "../../util/safe_git.ts"; import { mergedIn, readAgainst } from "../../util/base_guard.ts"; import { readReport, reportArgs, reportSource, structuredResultsMode } from "../../util/test_report.ts"; import { addedLines, firedItems, readChecklist, runChecklist, type ChecklistResult } from "../../features/checklist.ts"; import { safeGit } from "../../util/safe_git.ts"; import { journeyEdits, testFileWeakened } from "../../util/test_guard.ts"; import { baseDepsLinker, baseDepsView, depsListing, linkWorkspaceMembers, envChangedSince, depsGoneSince, manifestBlocksBaseLink, zeroGate, zeroOnBase, type ZeroGate, guardEnv, harnessCmdBegin } from "../../util/base_guard.ts"; import { fullSuiteSpecs, narrowRootSuite, suiteOfPath, type SuiteSpec } from "../../project_model/package_suite.ts"; import { asyncShellRunner, baseTscRecorded, recordBaseTsc, changedForLines, baseRedIds, headRerunOn, passedOnRerun, baseOnDemandOn, baselineSuiteOnDemand, writeBaselineRecord, TOUCHED_RED, collateralOnBaseline, collateralSameOnRerun, COLLATERAL_RERUN_LINE, touchedBaseRedOn, touchedRedOnBase, attribute, attributeFullSuite, holdsPartial, exogenousHeldLine, couldNotRun, couldNotRunIfProved, missingTool, unrunnableCheckOn, unrunnableExternalOn, unrunnableSuites, exogenousRedOn, exogenousState, type ExogenousAttribution, baseRedById, baseUnstarted, staticPreExisting, whyFullSuiteNotExcused, type StaticTool } from "../../runner/repo_profile.ts"; import { lokiEnvNotes } from "../../util/check_result.ts"; import { lokiVenvNotes } from "../../project_model/install.ts";
 export const timeoutCarryOn = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(0|off|false|no)$/i.test((env["LOKI_E10_TIMEOUT_CARRY"] ?? "").trim());
 export const TIMEOUT_CARRY_NOTE = "carried from an earlier verify of this run, not rerun (untouched file)";
 /** TIMEOUT-WAIT: after a check's timeout (or abort) fires, a process still alive this long later is SIGKILLed, so a test that ignores SIGTERM costs its limit, not minutes more. */
@@ -77,6 +78,8 @@ interface WallOutput {
 }
 type Interpreter = "project" | "system";
 export interface VerifyCheck {
+  /** A dependency this check's own output says it could not find (util/stack_tools.ts missingDependency). */
+  needs?: string;
   name: string;
   cmd: string;
   cwd?: string; // Repository-relative working folder. Missing on older records.
@@ -300,12 +303,14 @@ export function editedTestTitles(repoDir: string, baseSha: string, rel: string):
 }
 const dedupeTests = (tests: TestRef[]): TestRef[] => [...new Map(tests.map((t) => [`${t.runner}:${t.path}`, t] as const)).values()];
 export { changedFiles } from "../../util/check_result.ts"; // one owner: check_result.ts (diffFiles builds on it)
-interface RunOpts {
+export interface RunOpts {
   path?: string; // PATH override, tests only, so "missing tool" never depends on the host
+  env?: Record<string, string>; // extra variables for this check, over the check environment
   stdin?: string;
   protect?: boolean; // FC-02: Wall or task-relevant check, never harness-owned
   timeoutMs?: number; group?: boolean; // per-attempt timeout override; defaults to CHECK_TIMEOUT_MS. group: own process group, killed whole on abort, timeout and close (the in-session Stop hook)
   interpreter?: Interpreter; // E-98a: recorded on the resulting VerifyCheck as-is
+  own?: boolean; // the command is a script Loki wrote, so its text is not read for a test runner to corroborate
   cwd?: string; // FC-01: directory the check runs in (the owning package); defaults to ctx.repoDir
   wall?: ReadonlySet<string>; // FC-23: repo-relative Wall files; a static check failing only inside them is harness-owned
   opaque?: boolean; // C-C4b-c: held-out check, its event and public record carry no id, message or output
@@ -320,7 +325,7 @@ export { testConfigChanged } from "../../features/runner_config.ts"; // D86 FC-0
  *  never retried (a hung check must not burn 2x its timeout). `out` is a 64 KB tail, unread when cut. The result comes from exit + timeout, never pipe EOF (an orphaned grandchild may hold the pipes). */
 type OnceResult = { ok: boolean; missing: boolean; cut: boolean; out: string; spawnTool?: string; silent?: boolean; hung?: { waiting_on: string | null; idle_s: number } };
 export async function runOnce(cmd: string, args: string[], cwd: string, signal: AbortSignal, opts: RunOpts): Promise<OnceResult> {
-  if (!Bun.which(cmd, { PATH: opts.path ?? process.env["PATH"] ?? "" })) return { ok: false, missing: true, cut: false, out: "" };
+  if ((!checksInContainer() || cmd.includes("/")) && !Bun.which(cmd, { PATH: opts.path ?? process.env["PATH"] ?? "" })) return { ok: false, missing: true, cut: false, out: "" };
   const end = harnessCmdBegin(); // G2: the env guard deletes only when its own command ran alone
   try { return await runOnceSpawn(cmd, args, cwd, signal, opts); } finally { end(); }
 }
@@ -328,7 +333,7 @@ async function runOnceSpawn(cmd: string, args: string[], cwd: string, signal: Ab
   const tmo = opts.timeoutMs ?? checkTimeoutMs(), silence = new AbortController(); let silent = false, lastByte = Date.now(), got = 0, hung: { waiting_on: string | null; idle_s: number } | undefined;
   const grp = opts.group === true || !Number.isFinite(tmo); // no time limit: the command runs in its own process group, which hangGuard judges and, if it is hung, stops whole
   const timeout = Number.isFinite(tmo) ? AbortSignal.timeout(Math.max(0, tmo)) : silence.signal; // AbortSignal.timeout(Infinity) throws in Bun: no limit is the silence guard alone
-  const at = checkCommand(cmd, args, { cwd, env: opts.path ? { ...plainTestEnv(), PATH: opts.path } : plainTestEnv(), timeoutMs: tmo, ...(opts.stdin !== undefined ? { stdin: true } : {}) }); // FC-69
+  const at = checkCommand(cmd, args, { cwd, env: { ...plainTestEnv(), ...(opts.path ? { PATH: opts.path } : {}), ...opts.env }, timeoutMs: tmo, ...(opts.stdin !== undefined ? { stdin: true } : {}) }); // FC-69
   const proc = Bun.spawn([at.cmd, ...at.args], {
     cwd,
     stdin: opts.stdin !== undefined ? Buffer.from(opts.stdin) : "ignore",
@@ -363,12 +368,13 @@ export async function runCheck(
   const stale = depsBlockOf(depsBlocks.get(ctx) ?? [], ctx.repoDir, { name, cwd, cmd: cmdStr });
   if (stale) { const k: VerifyCheck = { name, cmd: cmdStr, result: "not_run", duration_s: 0, reason: depsCheckReason(stale), owner: "harness" }; checks.push(k); ctx.emit("test.result", "verify", { ...(opts.opaque ? pubHold(k) : k) }); return k; }
   const one = async (a: Awaited<ReturnType<typeof runOnce>>) => {
-    let c: ReturnType<typeof classifyCheck> & { owner?: "harness"; load_external?: string[] } = await corroboratePass(classifyCheck({ kind, ok: a.ok, cut: a.cut, missing: a.missing, out: a.out, ...goRunner(cmd, args), path: /\.[cm]?[jt]s$/.test(args[args.length - 1] ?? "") ? args[args.length - 1] : undefined }), a.out, cmd, args, { cwd, env: opts.path ? { ...plainTestEnv(), PATH: opts.path } : plainTestEnv(), signal });
+    const read = classifyCheck({ kind, ok: a.ok, cut: a.cut, missing: a.missing, out: a.out, ...goRunner(cmd, args), path: /\.[cm]?[jt]s$/.test(args[args.length - 1] ?? "") ? args[args.length - 1] : undefined });
+    let c: ReturnType<typeof classifyCheck> & { owner?: "harness"; load_external?: string[] } = opts.own && kind === "static" ? read : await corroboratePass(read, a.out, cmd, args, { cwd, env: opts.path ? { ...plainTestEnv(), PATH: opts.path } : plainTestEnv(), signal });
     if (c.result === "not_run" && c.reason === UNMEASURED_REASON && opts.changedTest) { const fb = lineVerdict(a.out, a.ok, name.slice(name.indexOf(":") + 1), name.slice(0, Math.max(0, name.indexOf(":")))); if (fb) c = fb; } // G5 LINE-FALLBACK: never unmeasured on the change's own test file
     const hl = kind === "test" && !a.ok && !a.cut && !a.missing ? await harnessLoad({ repoDir: ctx.repoDir, baseSha: ctx.baseSha, skip: installOwned(ctx.repoDir, ctx.outputs?.().intake?.install_created), out: a.out, cmd, args, signal, cwd, protect: opts.protect, ...(opts.path ? { env: { PATH: opts.path } } : {}) }) : undefined, lr = hl?.reason; // FC-02: only kind "test"; lint/tsc/selector (kind "static") never reach it
     if (lr) c = { result: "not_run", reason: lr, owner: "harness", ...(hl!.external.length ? { load_external: hl!.external } : {}) }; // UNRUNNABLE-EXTERNAL: the modules both sides miss
     if (!lr && kind === "static" && !a.ok && !a.cut && !a.missing && opts.wall?.size && wallOwnedFailure(a.out, cwd, ctx.repoDir, opts.wall)) c = { result: "not_run", reason: WALL_COMPILE_REASON, owner: "harness" }; // FC-23: never a fix round on a read-only Wall file // harness-owned load error: never retried, never a fix round
-    const reason = a.missing ? (a.spawnTool ? `${a.spawnTool} could not be started (not installed)${installHint(a.spawnTool)}` : `${cmd} not found on PATH${installHint(cmd)}`) : a.cut ? (signal.aborted ? "aborted" : a.hung ? hangReason(a.hung) : a.silent ? `stopped after ${cmdSilenceS()}s with no output` : `timed out after ${(opts.timeoutMs ?? checkTimeoutMs()) / 1000}s`) : c.reason;
+    const reason = a.missing ? (a.spawnTool ? `${a.spawnTool} could not be started${a.spawnTool === "cargo" && rustupFix(a.out) ? "" : " (not installed)"}${installHint(a.spawnTool, a.out)}` : `${cmd} not found on PATH${installHint(cmd)}`) : a.cut ? (signal.aborted ? "aborted" : a.hung ? hangReason(a.hung) : a.silent ? `stopped after ${cmdSilenceS()}s with no output` : `timed out after ${(opts.timeoutMs ?? checkTimeoutMs()) / 1000}s`) : c.reason;
     return { ...c, ...(reason ? { reason } : {}) };
   };
   const rep = kind === "test" && !opts.opaque && structuredResultsMode() !== "off" ? reportSource(cmd, args) : null, repDir = rep ? mkdtempSync(join(tmpdir(), "loki-report-")) : null, repFile = repDir ? join(repDir, "report") : null; // VERIFY-PLAN V5: cmdStr above stays the original command
@@ -398,7 +404,7 @@ export async function runCheck(
   }
   const reason = c.reason;
   const anchor = result === "fail" ? firstFileLineAnchor(attempt.out.slice(-65536)) : null;
-  const check: VerifyCheck = { name, cmd: cmdStr, ...(!opts.opaque && kind === "test" ? invocation(ctx.repoDir, cwd, [cmd, ...args]) : {}), result, duration_s: (Date.now() - started) / 1000, ...(result === "fail" ? { first_error: firstError(attempt.out), ids: failIds(attempt.out), ...(anchor ? { anchor } : {}) } : result === "pass" && kind === "test" ? { n: c.n ?? 0, sk: skipped(attempt.out) } : {}), ...(reason ? { reason } : {}), ...(attempt.missing ? { skip_code: "tool_not_on_path" as const } : {}), ...(c.owner ? { owner: "harness" as const } : {}), ...(opts.interpreter ? { interpreter: opts.interpreter } : {}), ...(c.count === LINE_FALLBACK_COUNT ? { count: c.count } : {}),
+  const check: VerifyCheck = { name, cmd: cmdStr, ...(!opts.opaque && kind === "test" ? invocation(ctx.repoDir, cwd, [cmd, ...args]) : {}), result, duration_s: (Date.now() - started) / 1000, ...(result === "fail" ? { first_error: firstError(attempt.out), ids: failIds(attempt.out), ...(anchor ? { anchor } : {}) } : result === "pass" && kind === "test" ? { n: c.n ?? 0, sk: skipped(attempt.out) } : {}), ...(reason ? { reason } : {}), ...(attempt.missing ? { skip_code: "tool_not_on_path" as const } : {}), ...(result !== "pass" && kind === "test" && missingDependency(attempt.out) ? { needs: missingDependency(attempt.out)! } : {}), ...(c.owner ? { owner: "harness" as const } : {}), ...(opts.interpreter ? { interpreter: opts.interpreter } : {}), ...(c.count === LINE_FALLBACK_COUNT ? { count: c.count } : {}),
     ...(result === "not_run" && c.owner === "harness" && c.load_external?.length ? { load_external: c.load_external, load_note: harnessNote(reason, name) } : {}), // UNRUNNABLE-EXTERNAL: the line verify lists for this check below
   };
   if (repFile && !st) { const tr = readReport(repFile, rep!); if (tr) st = { source: tr.source, run: tr.run, failed: tr.failed, skipped: tr.skipped, text_run: check.n ?? c.n ?? ran(attempt.out) ?? null, text_failed: check.ids?.length ?? null, agrees: (check.n ?? c.n ?? ran(attempt.out) ?? -1) === tr.run && (check.result !== "fail" || (check.ids?.length ?? -1) === tr.failed) }; }
@@ -481,7 +487,7 @@ async function runVitestBatches(ctx: RunContext, tests: TestRef[], api: ProjectA
       if (!result) continue; // not vouched for: runCheck runs it alone
       const outText = b?.out ?? a.out, anchor = result === "fail" ? firstFileLineAnchor(outText) : null;
       const check: VerifyCheck = { name: testCheckName(x.t), cmd: x.tc.argv.join(" "), ...invocation(ctx.repoDir, cwd, x.tc.argv), result, ...(result === "fail" ? { first_error: firstError(outText), ids: failIds(outText), ...(anchor ? { anchor } : {}) } : result === "pass" ? { n: ca.n ?? 0, sk: skipped(a.out) } : {}) };
-      if (result === "fail") { { const cs = crashSignature(outText); if (cs) crashSigs.set(check, cs); const us = unstartedSignature(outText); if (us) unstartedSigs.set(check, us); } excerpts.set(check, failureExcerpt(outText, ctx.repoDir)); failOuts.set(check, outText); failTails.set(check, wallTailOf(outText, ctx.repoDir)); headErrors.set(check, errorsById(outText)); }
+      if (result === "fail") { { const cs = crashSignature(outText); if (cs) crashSigs.set(check, cs); const us = unstartedSignature(outText); if (us) unstartedSigs.set(check, us); } const gone = missingDependency(outText); if (gone) check.needs = gone; excerpts.set(check, failureExcerpt(outText, ctx.repoDir)); failOuts.set(check, outText); failTails.set(check, wallTailOf(outText, ctx.repoDir)); headErrors.set(check, errorsById(outText)); }
       got.set(check.name, check); ctx.emit("test.result", "verify", { ...check }); onCheck(check);
     }
   }
@@ -519,6 +525,61 @@ export async function runGoBatches(ctx: RunContext, tests: TestRef[], api: Proje
       const check: VerifyCheck = { name: testCheckName(x.t), cmd: x.tc.argv.join(" "), ...invocation(ctx.repoDir, cwd, x.tc.argv), result: "pass", n: cf.n ?? 0, sk: skipped(own) };
       got.set(check.name, check); ctx.emit("test.result", "verify", { ...check }); onCheck(check);
     }
+  }
+  return got;
+}
+// SPEED-PYTEST-BATCH: one pytest process per package (same directory, command and arguments) instead of one per untouched file, as runGoBatches does for go.
+// The batch vouches only when the whole run reads pass and its JUnit report accounts for every counted test; anything else leaves every file to runCheck.
+// LOKI_E10_VERIFY_BATCH=0 turns it off.
+export const pytestBatchable = (t: TestRef, targets: ReadonlySet<string>, changed: readonly string[], env: NodeJS.ProcessEnv = process.env): boolean => verifyBatchOn(env) && t.runner === "pytest" && !targets.has(testCheckName(t)) && !changed.includes(t.path);
+/** A plain per-file pytest command whose last argument is the file itself; a repo wrapper or any other shape is never batched. */
+const pytestFileCmd = (t: TestRef, c: { cmd: string; args: string[] }): boolean => {
+  const last = c.args[c.args.length - 1] ?? "";
+  return t.runner === "pytest" && (basename(c.cmd) === "pytest" || c.args.some((a, i) => a === "-m" && c.args[i + 1] === "pytest")) && last.endsWith(".py") && !last.startsWith("-") && (t.path === last || t.path.endsWith(`/${last}`));
+};
+/** The files of one green batch its JUnit report vouches for, keyed by the path given, with their counts. A case maps to a path only when its `file` names
+ *  exactly one of them, under the same rootdir prefix as every other case, and its classname is that module (a test defined in one file and collected from
+ *  another does not; a module skipped as a whole has no classname and is named by the module). Empty (vouch for nothing) when
+ *  the report is not a complete document, a case does not map, or the passed cases do not add up to the `n` read from the run. */
+function pytestFiles(xml: string, paths: readonly string[], n: number): Map<string, { n: number; sk: number }> {
+  const seen = new Map<string, { n: number; sk: number; bare: number; other: boolean }>(), none = new Map<string, { n: number; sk: number }>();
+  let cases: ReturnType<typeof scanJunitCases>, total = 0, root: string | undefined;
+  try { cases = scanJunitCases(xml, true); } catch { return none; }
+  for (const c of cases) {
+    const file = c.attrs["file"]; if (!file) return none;
+    const hits = paths.includes(file) ? [file] : paths.filter((p) => file.endsWith(`/${p}`)), mod = file.replace(/\.py$/, "").replace(/\//g, "."), cls = c.attrs["classname"] ?? "";
+    if (hits.length !== 1 || !(cls === mod || cls.startsWith(`${mod}.`) || (cls === "" && c.outcome === "skipped" && c.attrs["name"] === mod))) return none;
+    const prefix = file.slice(0, file.length - hits[0]!.length); if ((root ??= prefix) !== prefix) return none;
+    const f = seen.get(hits[0]!) ?? { n: 0, sk: 0, bare: 0, other: false };
+    if (c.outcome === "passed") { f.n++; total++; if (c.body.trim() === "") f.bare++; else f.other = true; }
+    else if (c.outcome === "skipped") f.sk++;
+    else f.other = true;
+    seen.set(hits[0]!, f);
+  }
+  return total === n ? new Map([...seen].filter(([, f]) => f.bare > 0 && !f.other).map(([p, f]) => [p, { n: f.n, sk: f.sk }])) : none;
+}
+export async function runPytestBatches(ctx: RunContext, tests: TestRef[], api: ProjectApi | null, signal: AbortSignal, onCheck: (c: VerifyCheck) => void): Promise<Map<string, VerifyCheck>> {
+  const got = new Map<string, VerifyCheck>(), groups = new Map<string, { t: TestRef; tc: ReturnType<typeof commandFor> }[]>();
+  for (const t of tests) { const tc = commandFor(t, ctx.repoDir, api); if (!pytestFileCmd(t, tc)) continue; const k = JSON.stringify([tc.cwd, tc.cmd, ...tc.args.slice(0, -1)]); groups.set(k, [...(groups.get(k) ?? []), { t, tc }]); }
+  for (const g of groups.values()) {
+    if (g.length < BATCH_MIN || signal.aborted) continue;
+    const { cwd, cmd } = g[0]!.tc, rel = (x: (typeof g)[number]): string => x.tc.args[x.tc.args.length - 1]!, paths = g.map(rel);
+    const dir = mkdtempSync(join(tmpdir(), "loki-pybatch-")), file = join(dir, "report.xml");
+    try {
+      if (ctx.runDir) sweepRunBytecode(ctx.repoDir, ctx.runDir, ctx.baseSha, true); // as before a per-file run
+      const args = [...g[0]!.tc.args.slice(0, -1), ...paths, "-o", "junit_family=xunit1", `--junitxml=${file}`];
+      const a = await runOnce(cmd, args, cwd, signal, { timeoutMs: batchTimeoutMs(g.length) });
+      const c = await corroboratePass(classifyCheck({ kind: "test", ok: a.ok, cut: a.cut, missing: a.missing, out: a.out }), a.out, cmd, args, { cwd, env: plainTestEnv(), signal });
+      // A non-strict xpass is a bare case in the report and only the printed summary names it. A coverage threshold (pytest-cov) judges the files that ran
+      // together, not each one. Such a run vouches for nothing.
+      if (c.result !== "pass" || /\b\d+ xpassed\b|Required test coverage of/.test(a.out) || !existsSync(file)) continue;
+      const files = pytestFiles(readFileSync(file, "utf8"), paths, c.n ?? 0);
+      for (const x of g) {
+        const own = files.get(rel(x)); if (!own) continue;
+        const check: VerifyCheck = { name: testCheckName(x.t), cmd: x.tc.argv.join(" "), ...invocation(ctx.repoDir, cwd, x.tc.argv), result: "pass", n: own.n, sk: own.sk, ...(x.tc.interpreter ? { interpreter: x.tc.interpreter } : {}) };
+        got.set(check.name, check); ctx.emit("test.result", "verify", { ...check }); onCheck(check);
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   }
   return got;
 }
@@ -842,18 +903,19 @@ async function tscOnBase(ctx: RunContext, groupCwd: string, signal: AbortSignal,
     try { git(["worktree", "prune"]); } catch { /* best effort */ }
   }
 }
+/** NOT-STARTED: a failed check whose tool cannot even print its own version, and that names no file of the repository, checked nothing: it is not run, with the tool named and how to install it, never a failure of the
+ *  change. It holds the label, whatever else passes: what the tool would have found, nothing else may see (false-verified.sh X_noTsc*, X_noEslint*, X_noRuff*). */
+export const notStartedCheck = (ctx: RunContext, changed: readonly string[], signal: AbortSignal, opts: RunOpts) => (tool: string, cmd: string, lead: string[], cwd: string, version: string[] = ["--version"]): RunOpts["notStarted"] => async (out) => {
+  const files = new Set([...safeGit(ctx.repoDir, ["-c", "core.quotePath=false", "ls-files", "-co", "--exclude-standard", "-z"], { maxBuffer: 64 << 20 }).split("\0").filter(Boolean), ...changed]);
+  if (namesRepoFile(out, ctx.repoDir, cwd, files)) return null;
+  const tmo = opts.timeoutMs ?? checkTimeoutMs(), v = await runOnce(cmd, [...lead, ...version], cwd, Number.isFinite(tmo) ? AbortSignal.any([signal, AbortSignal.timeout(tmo)]) : signal, opts);
+  return v.ok || v.cut ? null : `${tool} did not start, so it checked nothing${installHint(tool)}`;
+};
 export async function runLintChecks(
   ctx: RunContext, changed: string[], signal: AbortSignal, checks: VerifyCheck[], opts: RunOpts & { api?: ProjectApi | null; keep?: ReadonlySet<string>; untouched?: string[]; base?: () => { dir: string; link: (cwd: string) => boolean } | null } = {},
 ): Promise<string[]> {
   const { api, keep, untouched, base, ...runOpts } = opts; opts = runOpts; const pre: string[] = []; // check names whose static diagnostics are all pre-existing
-  // NOT-STARTED: a failed check whose tool cannot even print its own version, and that names no file of the repository, checked nothing: it is not run, with the tool named and how to install it, never a failure of the
-  // change. It holds the label, whatever else passes: what the tool would have found, nothing else may see (false-verified.sh X_noTsc*, X_noEslint*, X_noRuff*).
-  const notStarted = (tool: string, cmd: string, lead: string[], cwd: string): RunOpts["notStarted"] => async (out) => {
-    const files = new Set([...safeGit(ctx.repoDir, ["-c", "core.quotePath=false", "ls-files", "-co", "--exclude-standard", "-z"], { maxBuffer: 64 << 20 }).split("\0").filter(Boolean), ...changed]);
-    if (namesRepoFile(out, ctx.repoDir, cwd, files)) return null;
-    const tmo = opts.timeoutMs ?? checkTimeoutMs(), v = await runOnce(cmd, [...lead, "--version"], cwd, Number.isFinite(tmo) ? AbortSignal.any([signal, AbortSignal.timeout(tmo)]) : signal, opts);
-    return v.ok || v.cut ? null : `${tool} did not start, so it checked nothing${installHint(tool)}`;
-  };
+  const notStarted = notStartedCheck(ctx, changed, signal, opts);
   const py = changed.filter((f) => f.endsWith(".py"));
   const [ruffCmd, interpreter, uvPre] = py.length ? resolveTool(ctx.repoDir, "ruff", "ruff") : ["ruff", "system", []] as ReturnType<typeof resolveTool>; // E-98a: same project-first resolution as pytest
   if (py.length && (interpreter !== "system" || Bun.which("ruff", { PATH: process.env["PATH"] ?? "" }) || projectDeclaresRuff(ctx.repoDir))) { // FC-LINT-TOOL-NEVER-USED-BY-PROJECT: a repo that neither declares ruff nor has one installed has no lint to run
@@ -1188,6 +1250,12 @@ export function stepClock(now: () => number = Date.now): { lap: (step: string) =
   const t0 = now(), r1 = (ms: number): number => Math.round(ms / 100) / 10, steps: { step: string; at_s: number; seconds: number }[] = []; let at = t0;
   return { steps, total: () => r1(now() - t0), lap: (step) => { const n = now(); steps.push({ step, at_s: r1(at - t0), seconds: r1(n - at) }); at = n; } };
 }
+/** Checklist items whose cmd is cut (stale dependencies) still have their forbid_added rule read; a cut item that did not fail on it reads not run, never passed. */
+export function cutChecklist<T extends { id: string; check: { cmd?: string; forbid_added?: string } }>(fired: T[], why: (cmd: string) => string | null): { go: T[]; settle: (ran: ChecklistResult[]) => ChecklistResult[] } {
+  const cut = fired.flatMap((it) => { const detail = it.check.cmd === undefined ? null : why(it.check.cmd); return detail === null ? [] : [{ id: it.id, result: "not_run" as const, detail }]; }), isCut = (id: string): boolean => cut.some((k) => k.id === id);
+  const go = fired.flatMap((it) => !isCut(it.id) ? [it] : it.check.forbid_added !== undefined ? [{ ...it, check: { ...it.check, cmd: undefined } }] : []);
+  return { go, settle: (ran) => [...ran.filter((r) => r.result === "fail" || !isCut(r.id)), ...cut.filter((k) => !ran.some((r) => r.id === k.id && r.result === "fail"))] };
+}
 export const verifyStage: Stage = {
   name: "verify",
   targetS: STAGE_BUDGETS.verify.targetS,
@@ -1289,10 +1357,14 @@ async function runVerify(ctx: RunContext, signal: AbortSignal, bt: BaseTree): Pr
       const list = all.filter((t) => !byName.has(testCheckName(t)));
       const alone = async (l: TestRef[]): Promise<void> => { (await mapPool(l, verifyJobs(), async (t) => { const tc = commandFor(t, ctx.repoDir, api), slot: VerifyCheck[] = [], line = [tc.cmd, ...tc.args].join(" "), cwdRel = tc.pkgRoot !== "." ? relative(ctx.repoDir, tc.cwd) || "." : ".", hit = staleTest(t) ? null : reusedPass(testCheckName(t), line, cwdRel, [tc.cmd, ...tc.args]); if (hit) { slot.push(hit); ctx.emit("test.result", "verify", { ...hit }); } else { await runCheck(ctx, testCheckName(t), tc.cmd, tc.args, signal, slot, { ...(tc.interpreter ? { interpreter: tc.interpreter } : {}), protect: [...wallTests, ...relevant].includes(t), changedTest: changed.includes(t.path), ...(tc.pkgRoot !== "." ? { cwd: tc.cwd } : {}) }); if (slot.length === 1) keepPass(slot[0], line, cwdRel); } done.push(...slot); publish(); return slot; }, () => signal.aborted)).forEach((sl, i) => { if (sl) byName.set(testCheckName(l[i]!), sl); }); };
       const goPart = (t: TestRef): boolean => !staleTest(t) && goBatchable(t, targets0, changed); // Wall, task-named and edited go test files keep their own per-file run (the fail-then-pass proof); only untouched files batch
-      await alone(list.filter((t) => !batchable(t) && !goPart(t)));
+      const pyPart = (t: TestRef): boolean => !staleTest(t) && pytestBatchable(t, targets0, changed); // same members rule for pytest
+      await alone(list.filter((t) => !batchable(t) && !goPart(t) && !pyPart(t)));
       const goB = await runGoBatches(ctx, list.filter(goPart), api, signal, (c) => { done.push(c); publish(); });
       for (const [n, c] of goB) byName.set(n, [c]);
       await alone(list.filter((t) => goPart(t) && !goB.has(testCheckName(t))));
+      const pyB = await runPytestBatches(ctx, list.filter(pyPart), api, signal, (c) => { done.push(c); publish(); });
+      for (const [n, c] of pyB) byName.set(n, [c]);
+      await alone(list.filter((t) => pyPart(t) && !pyB.has(testCheckName(t))));
       for (const part of [list.filter((t) => batchable(t) && targets0.has(testCheckName(t))), list.filter((t) => batchable(t) && !targets0.has(testCheckName(t)))]) {
         for (const [n, c] of await runVitestBatches(ctx, part, api, signal, (c) => { done.push(c); publish(); })) byName.set(n, [c]);
       }
@@ -1427,16 +1499,20 @@ async function runVerify(ctx: RunContext, signal: AbortSignal, bt: BaseTree): Pr
     // (it lost its dependencies: the environment gate; FireLater#24), only when its head error lines (`errors`) equal the ones the suite recorded on base, while the dependency
     // dirs themselves are as intake left them (depsAsIntake). Matching ids alone never excuse: a check the rerun did run, and showed passing, red by other ids or red with
     // another error (attribute's `rerun`), or one whose error differs from the suite's record, blocks; with a dependency dir changed the suite is not read at all.
-    const suiteOf = (name: string): string | undefined => { const t = tests.find((x) => testCheckName(x) === name), pkg = t ? api?.packageOf(t.path) : null; return pkg?.commands.test ? `full suite: ${pkg.name}` : undefined; };
+    const suiteOf = (name: string): string | undefined => { const t = tests.find((x) => testCheckName(x) === name); return t ? suiteOfPath(api, t.path) : undefined; };
     const attr = attribute(ctx.repoDir, ctx.baseSha, checks.filter((c) => c.result === "fail" && !preRed.names.includes(c.name)).map((c) => ({ name: c.name, ids: c.ids, eligible: !targetNames.has(c.name) && !changed.includes(c.name.slice(c.name.indexOf(":") + 1)), ...(suiteOf(c.name) && (preRed.compared.includes(c.name) || depsAsIntake(c.name.slice(c.name.indexOf(":") + 1))) ? { suite: suiteOf(c.name)!, ...(headErrors.get(c) ? { errors: headErrors.get(c)! } : {}), ...(preRed.sameError.includes(c.name) ? { rerun: "same" as const } : preRed.compared.includes(c.name) ? { rerun: "differs" as const } : {}) } : {}) })));
     attr.introducedChecks = [...new Set(attr.introducedChecks.map((n) => (isHoldoutCheck(n) ? "holdout" : n)))]; preRed.names.push(...attr.preExistingChecks); preRed.ids.push(...attr.preExistingIds);
     partialPre = { names: [...preRed.names], ids: [...preRed.ids] }; publish();
     vs?.lap("base suite records and attribution");
     const lintUntouchedNames: string[] = []; // LINT-UNTOUCHED: filled by runLintChecks below
+    let kindNa: string[] = []; // what runKindChecks did not check, listed in not_applicable
     if (!signal.aborted) {
       // Lint/typecheck of changed files only (ENGINE.md section 4's named tool per language).
       const lintUntouched = lintUntouchedNames;
-      const lintPre = await runLintChecks(ctx, complete || [...(qs?.blocking ?? [])].some((n) => n.startsWith("lint:")) ? changed : changed.filter((f) => qs?.since.includes(f)), signal, checks, { api, wall: wallPaths, keep: new Set([...changed, ...named]), untouched: lintUntouched, ...(baseOnDemandOn() ? { base: () => { const d = bt.get(changed, zg0); return d ? { dir: d, link: bt.link } : null; } } : {}) }); // L025: a quick verify lints only what changed since, unless a lint check blocked last time
+      const lintList = complete || [...(qs?.blocking ?? [])].some((n) => n.startsWith("lint:")) ? changed : changed.filter((f) => qs?.since.includes(f)); // L025: a quick verify lints only what changed since, unless a lint check blocked last time
+      const lintOpts = { api, wall: wallPaths, keep: new Set([...changed, ...named]), untouched: lintUntouched, ...(baseOnDemandOn() ? { base: () => { const d = bt.get(changed, zg0); return d ? { dir: d, link: bt.link } : null; } } : {}) };
+      const lintPre = await runLintChecks(ctx, lintList, signal, checks, lintOpts);
+      kindNa = (await runKindChecks(ctx, lintList, signal, checks, { ...lintOpts, all: changed })).na; // checks by kind of file, for what runLintChecks does not cover
       preRed.names.push(...lintPre); // TEN-QUALITY-03: the same pre-existing path tests use
       if (lintPre.length) attr.line = [attr.line, `baseline: ${lintPre.join(", ")} static diagnostics already on base (not blocking)`].filter(Boolean).join("; ");
       preRed.names.push(...lintUntouched); // LINT-UNTOUCHED: disclosed on the baseline line, never a cap or fix-round input
@@ -1465,11 +1541,12 @@ async function runVerify(ctx: RunContext, signal: AbortSignal, bt: BaseTree): Pr
         return a;
       };
       const fired = firedItems(rc.items, ownFiles, (f) => addedOf(f).lines);
-      const cut = fired.flatMap((it) => { const b = it.check.cmd === undefined ? null : staleDeps("checklist", ".", it.check.cmd); return b ? [{ id: it.id, result: "not_run" as const, detail: depsCheckReason(b) }] : []; }), go = fired.filter((it) => !cut.some((k) => k.id === it.id));
+      const { go, settle: settleCuts } = cutChecklist(fired, (cmd) => { const b = staleDeps("checklist", ".", cmd); return b ? depsCheckReason(b) : null; });
       if (go.length) cl = await runChecklist(go, (f) => addedOf(f).lines, { changed: ownFiles, lineNo: (f, i) => addedOf(f).nos[i], run: (cmd) => runOnce("bash", ["-c", cmd], ctx.repoDir, signal, {}),
         runBase: async (cmd) => { if (signal.aborted || (deadline !== undefined && Date.now() > deadline - SUITE_MARGIN_MS)) return null; const dir = bt.get(changed, zg0); if (!dir) return null; bt.link(dir); return runOnce("bash", ["-c", cmd], dir, signal, {}); } });
-      cl = [...cl, ...cut];
-      for (const r of cl.filter((x) => x.result === "fail")) { const k: VerifyCheck = { name: "checklist", cmd: ".loki-checklist.json", result: "fail", reason: `${r.id}: ${r.detail}` }; checks.push(k); }
+      cl = settleCuts(cl);
+      for (const r of cl.filter((x) => x.result === "fail")) { const k: VerifyCheck = { name: "checklist", cmd: ".loki-checklist.json", result: "fail", reason: `${r.id}: ${r.detail}` }; checks.push(k); ctx.emit("test.result", "verify", { ...k }); }
+      if (cl.length && !cl.some((x) => x.result === "fail")) ctx.emit("test.result", "verify", { name: "checklist", cmd: ".loki-checklist.json", result: cl.every((x) => x.result === "pass") ? "pass" : "not_run" }); // the newest line by name must not stay an earlier round's fail
     }
     vs?.lap("checklist");
     const notExcused: string[] = []; const fullSeen: DeepCheck[] = []; const fullNotProven = new Set<string>(); // no-runner entries are dropped at not_proven: nothing ran, and the risk record keeps the full test command deferred
@@ -1663,7 +1740,7 @@ async function runVerify(ctx: RunContext, signal: AbortSignal, bt: BaseTree): Pr
     if (touchedExcused.length) attr.line = [attr.line, ...touchedExcused.map((n) => `${TOUCHED_RED}: ${n}`)].filter(Boolean).join("; ") || null; // TOUCHED-BASE-RED disclosure (the receipt's baseline line)
     { const cr = collateralRerun.filter((n) => !quickReused.includes(n)), qr = quickReused.filter((n) => preRed.names.includes(n) && !collateralRed.includes(n)); if (cr.length || qr.length) attr.line = [attr.line, ...cr.map((n) => `${COLLATERAL_RERUN_LINE}: ${n}`), ...qr.map((n) => `${QUICK_PRE_RED_LINE}: ${n}`)].filter(Boolean).join("; ") || null; } // COLLATERAL-RERUN and QUICK-PRE-RED-REUSE disclosure (the receipt's baseline line)
     if (vs) { vs.lap("final record"); ctx.emit("verify.steps", "verify", { seconds: vs.total(), steps: vs.steps }); }
-    return { status: "completed", data: { checks: pub, flaky, ...(depsNow.needed ? { deps_fresh: { needed: depsNow.needed, fresh: depsNow.fresh, ok: depsNow.ok, roots: depsNow.roots } } : {}), ...(vs ? { verify_steps: vs.steps } : {}), verify_scope: whole ? "complete" : "round", ...(mark ? { bytecode_mark: mark } : {}), ...(nowTree ? { tree: nowTree } : {}), ...(roundAllWhy ? { round_all_because: roundAllWhy } : {}), ...(headRerun.length ? { head_rerun: headRerun } : {}), ...couldNotOut, ...(preRed.compared.length ? { base_compared: [...new Set(preRed.compared)] } : {}), ...(ntf ? { no_test_fallback: true } : {}), ...(uncaused.length ? { uncaused_reds: uncaused } : {}), ...(lintUntouchedNames.length ? { lint_untouched: lintUntouchedNames } : {}), ...(ownLintNames.length ? { own_lint: ownLintNames } : {}), independent_fail: independentFail || carry.indep.length > 0, ...(independentReds.length || carry.indep.length ? { independent_reds: [...independentReds, ...carry.indep] } : {}), fix_gate: fixGateOf({ independent_fail: independentFail || carry.indep.length > 0, independent_reds: [...independentReds, ...carry.indep] }, `${String(ctx.outputs().implement?.model ?? "")} ${ctx.model}`, failuresGrouped.length > 0), file_hashes: hashes, blocking_checks: blockingNames, ...(wallFailTail ? { wall_failure_tail: wallFailTail, wall_failed_checks: wallFailed.length } : {}), ...(wallPassed === undefined ? {} : { wall_passed: wallPassed }), failures_grouped: failuresGrouped, holdout_failed: holdoutFailed, changed_files: changed, ...(depNames.size ? { dependent_checks: [...depNames] } : {}), not_proven: notProven, ...(fullNotProven.size || depsNotes.na.length ? { not_applicable: [...[...fullNotProven].filter(naNote).map(naText), ...depsNotes.na] } : {}), pre_red: [...preRed.ids, ...carry.preRedIds], pre_red_checks: [...preRed.names, ...carry.preRed], ...(notExcused.length ? { not_excused: notExcused } : {}), ...(Object.keys(exoAttr).length ? { exogenous_attribution: exoAttr } : {}), ...(Object.keys(carry.exo).length ? { exogenous_attribution: { ...carry.exo, ...exoAttr } } : {}), ...(preRed.knownRed.length ? { known_red_checks: preRed.knownRed } : {}), ...(preRed.sameError.length ? { known_red_same_error: preRed.sameError } : {}), ...(baseRed.length ? { base_red_checks: baseRed } : {}), skipped_on_base: preRed.zero, ...(collateralSame.length && fixRounds === 0 ? { collateral_same_error: collateralSame } : {}), ...(attr.line ? { baseline_line: attr.line, introduced_checks: attr.introducedChecks } : {}), test_counts: testCounts, uncovered_changed: uncoveredChanged, target_checks: checks.filter((c) => c.result === "pass" && targetNames.has(c.name)).map((c) => (isHold(c) ? "holdout" : c.name)), risk,
+    return { status: "completed", data: { checks: pub, flaky, ...(depsNow.needed ? { deps_fresh: { needed: depsNow.needed, fresh: depsNow.fresh, ok: depsNow.ok, roots: depsNow.roots } } : {}), ...(vs ? { verify_steps: vs.steps } : {}), verify_scope: whole ? "complete" : "round", ...(mark ? { bytecode_mark: mark } : {}), ...(nowTree ? { tree: nowTree } : {}), ...(roundAllWhy ? { round_all_because: roundAllWhy } : {}), ...(headRerun.length ? { head_rerun: headRerun } : {}), ...couldNotOut, ...(preRed.compared.length ? { base_compared: [...new Set(preRed.compared)] } : {}), ...(ntf ? { no_test_fallback: true } : {}), ...(uncaused.length ? { uncaused_reds: uncaused } : {}), ...(lintUntouchedNames.length ? { lint_untouched: lintUntouchedNames } : {}), ...(ownLintNames.length ? { own_lint: ownLintNames } : {}), independent_fail: independentFail || carry.indep.length > 0, ...(independentReds.length || carry.indep.length ? { independent_reds: [...independentReds, ...carry.indep] } : {}), fix_gate: fixGateOf({ independent_fail: independentFail || carry.indep.length > 0, independent_reds: [...independentReds, ...carry.indep] }, `${String(ctx.outputs().implement?.model ?? "")} ${ctx.model}`, failuresGrouped.length > 0), file_hashes: hashes, blocking_checks: blockingNames, ...(wallFailTail ? { wall_failure_tail: wallFailTail, wall_failed_checks: wallFailed.length } : {}), ...(wallPassed === undefined ? {} : { wall_passed: wallPassed }), failures_grouped: failuresGrouped, holdout_failed: holdoutFailed, changed_files: changed, ...(depNames.size ? { dependent_checks: [...depNames] } : {}), not_proven: notProven, ...(fullNotProven.size || depsNotes.na.length || kindNa.length ? { not_applicable: [...[...fullNotProven].filter(naNote).map(naText), ...depsNotes.na, ...kindNa] } : {}), pre_red: [...preRed.ids, ...carry.preRedIds], pre_red_checks: [...preRed.names, ...carry.preRed], ...(notExcused.length ? { not_excused: notExcused } : {}), ...(Object.keys(exoAttr).length ? { exogenous_attribution: exoAttr } : {}), ...(Object.keys(carry.exo).length ? { exogenous_attribution: { ...carry.exo, ...exoAttr } } : {}), ...(preRed.knownRed.length ? { known_red_checks: preRed.knownRed } : {}), ...(preRed.sameError.length ? { known_red_same_error: preRed.sameError } : {}), ...(baseRed.length ? { base_red_checks: baseRed } : {}), skipped_on_base: preRed.zero, ...(collateralSame.length && fixRounds === 0 ? { collateral_same_error: collateralSame } : {}), ...(attr.line ? { baseline_line: attr.line, introduced_checks: attr.introducedChecks } : {}), test_counts: testCounts, uncovered_changed: uncoveredChanged, target_checks: checks.filter((c) => c.result === "pass" && targetNames.has(c.name)).map((c) => (isHold(c) ? "holdout" : c.name)), risk,
       ...(structuredResultsMode() !== "off" ? { structured_results: structuredSummary(checks) } : {}), // VERIFY-PLAN V5 observe: never read by the label
       own_checks: [...new Set([...targetNames].map((n) => (isHoldoutCheck(n) ? "holdout" : n)))], // VERIFY-PLAN V2: the Wall and task-named test checks, whatever their result
       ...(noIdCompared.length ? { no_id_compared: noIdCompared } : {}), // VERIFY-PLAN V2

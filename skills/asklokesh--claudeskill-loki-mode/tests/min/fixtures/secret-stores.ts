@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Driver for the secrets broker's stores (#1007: loki-ts/src/ship/secret_stores.ts, secrets.ts testValues, the masking seam in engine10/stages/prove.ts).
 // New file: six lanes write their legs at once and tests/min/fixtures/ship.ts has one owner. Hermetic: a throwaway HOME, stand-in programs on the PATH
 // (a vault script, a kubectl), no real account. Every pass of a stand-in is named "stand-in". Prints "PASS <leg>", "FAIL <leg>: <why>" or "SKIP <leg>: <why>".
@@ -101,6 +102,13 @@ await leg("S1 the file store conforms and keeps the layout and modes of the old 
   const f = secrets.storeFile(box(dir));
   eq([f.startsWith(join(HOME, ".loki", "secrets")), statSync(f).mode & 0o777, statSync(join(f, "..")).mode & 0o777, read(f).includes(VALUE)], [true, 0o600, 0o700, false], "layout");
   eq(secrets.secretsFor(box(dir), "tests"), { API_KEY: VALUE }, "the broker reads it back through the store");
+});
+await leg("S1b LOKI_SECRET_HOME moves the file store and its sealing key together, and a new HOME still reads them (A4-2)", () => {
+  const dir = mkRepo(), vol = fresh();
+  const env = { ...process.env, LOKI_SECRET_HOME: vol } as NodeJS.ProcessEnv;
+  secrets.putSecret(box(dir), { name: "API_KEY", value: VALUE, steps: ["tests"], by: "Dana", lifetime_s: null }, env);
+  eq([secrets.storeFile(box(dir), env).startsWith(join(vol, "secrets")), statSync(join(vol, "keys", "secrets.key")).mode & 0o777], [true, 0o600], "both on the volume");
+  eq(secrets.secretsFor(box(dir), "tests", { ...env, HOME: fresh() }), { API_KEY: VALUE }, "a replaced pod reads it back");
 });
 await leg("S2 the command store (stand-in vault) conforms, retries a failing call, and fails closed with one sentence", () => {
   const d = fresh();
@@ -239,7 +247,7 @@ await leg("S13 stored test values that cannot be read are named in the run's not
   yes(r.notes.some((x) => x.startsWith("prove: the test values stored for this repository could not be read")), `the notes: ${JSON.stringify(r.notes)}`);
 });
 
-await leg("S10 a value a server writes as it is stopped is masked too", async () => {
+const stoppedServer = async (): Promise<void> => {
   const { runPass } = await import(src("engine10/stages/prove.ts"));
   const dir = mkRepo(), proof = join(T, `proof-${++n}`), out = join(T, `out-${n}`);
   mkdirSync(proof, { recursive: true });
@@ -250,6 +258,18 @@ await leg("S10 a value a server writes as it is stopped is masked too", async ()
   const r = await runPass(dir, proof, out, ["q1"], new AbortController().signal, { values: { SERVICE_TOKEN: VALUE }, scriptS: 20, passS: 60, runDir: proof });
   eq([r.setup.exit, r.asks["q1"].exit], [0, 0], "the pass");
   eq(read(join(proof, "server.log")), "up\nbye [SERVICE_TOKEN]\n", "what the server wrote as it stopped");
+};
+await leg("S10 a value a server writes as it is stopped is masked too", stoppedServer);
+// A clock correction moves `ps lstart` by a second for a process that did not change. The stand-in dates every single-process reading differently from the list.
+const corrected = "S10b the server is still stopped, and its last words masked, when ps dates it differently the second time";
+if (!existsSync("/proc/self/stat")) lines.push(`SKIP ${corrected}: there is no /proc here, so the ps date is all there is to compare`);
+else await leg(corrected, async () => {
+  const bin = join(T, "clock-bin"), real = spawnSync("sh", ["-c", "command -v ps"], { encoding: "utf8" }).stdout.trim(), path = process.env["PATH"];
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "ps"), `#!/bin/sh\ncase "$*" in "-o lstart= -p "*) "${real}" "$@" | sed 's/[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/00:00:00/' ;; *) exec "${real}" "$@" ;; esac\n`);
+  chmodSync(join(bin, "ps"), 0o755);
+  process.env["PATH"] = `${bin}:${path}`;
+  try { await stoppedServer(); } finally { process.env["PATH"] = path; }
 });
 
 await leg("S11 a Secret the team named is read through kubectl (stand-in), its value is in no output and no command line, and a stored value wins", async () => {

@@ -6,19 +6,29 @@ import { spawn } from "node:child_process";
 import type { AdapterResult, ClosedRow, GitHubQueueState, HostAsk, HostCall, HostCan, HostRemark, Listed, SourceControlAdapter, PipelineAdapter } from "./adapter.ts";
 import { HOST_CALLS, githubAppId, originRefusal, signedBy } from "./adapter.ts";
 import { DEFAULT_PUSH_SH, runPrReady, runPushPr, runReceiptStatus } from "../engine10/stages/pr.ts";
-import { ghHost, loginCommand, slugOnHost } from "../util/code_host.ts";
+import { cleanHost, ghHost, linkLocal, loginCommand, slugOnHost } from "../util/code_host.ts";
+import { parseOnce } from "../util/receipt_signer.ts";
 
 /** One gh call: fixed argv, no shell. Everything gh returns is data. */
-export type GhExec = (argv: string[], env?: NodeJS.ProcessEnv, timeoutMs?: number) => Promise<{ code: number; stdout: string; stderr: string }>;
+export type GhExec = (argv: string[], env?: NodeJS.ProcessEnv, timeoutMs?: number, maxBytes?: number) => Promise<{ code: number; stdout: string; stderr: string }>;
 /** The real gh: spawned with an argv list, never through a shell. */
 /** The exit code given for a gh that a signal ended. */
 const KILLED = 137;
-export const realGh: GhExec = (argv, env, timeoutMs) => new Promise((res) => {
+export const realGh: GhExec = (argv, env, timeoutMs, maxBytes) => new Promise((res) => {
   let stdout = "", stderr = "", done = false;
   const fin = (code: number): void => { if (!done) { done = true; res({ code, stdout, stderr }); } };
   let child: ReturnType<typeof spawn>;
   try { child = spawn("gh", argv, { env: { ...(env ?? process.env), GH_PROMPT_DISABLED: "1" }, stdio: ["ignore", "pipe", "pipe"], ...(timeoutMs ? { timeout: timeoutMs } : {}) }); } catch { fin(127); return; }
-  child.stdout?.on("data", (d) => { stdout += String(d); }); child.stderr?.on("data", (d) => { stderr += String(d); });
+  let bytes = 0;
+  const read = (data: Buffer, output: boolean) => {
+    if (done) return;
+    bytes += data.length;
+    if (maxBytes !== undefined && bytes > maxBytes) { child.kill(); fin(KILLED); return; }
+    if (output) stdout += String(data);
+    else stderr += String(data);
+  };
+  child.stdout?.on("data", d => read(d, true));
+  child.stderr?.on("data", d => read(d, false));
   child.on("error", () => fin(127)); child.on("close", (c) => fin(c ?? KILLED));
 });
 
@@ -95,6 +105,102 @@ export async function observeMergeQueue(host: Pick<SourceControlAdapter, "branch
   return report("queue_configured", "Queue and check rules found. Confirm the trusted App, pull request and combined revision separately. No merge requested.");
 }
 
+function readQueueObservation(payload: unknown, slug: string, a: { change: string; head: string; base: string }, repositoryId?: number): GitHubQueueState | null {
+  const response = payload as { errors?: unknown; data?: { repository?: { nameWithOwner?: unknown; databaseId?: unknown; pullRequest?: QueuePull } } } | null;
+  const repo = response?.data?.repository, pr = repo?.pullRequest;
+  if (response?.errors !== undefined || typeof repo?.nameWithOwner !== "string" ||
+      repo.nameWithOwner.toLowerCase() !== slug.toLowerCase() || (repositoryId !== undefined && repo.databaseId !== repositoryId) ||
+      !pr || !queueId(pr.id) ||
+      pr.number !== Number(a.change) || pr.headRefOid !== a.head || pr.baseRefName !== a.base ||
+      pr.baseRef?.name !== a.base || !queueOid(pr.baseRef.target?.oid) ||
+      typeof pr.isDraft !== "boolean" || pr.isCrossRepository !== false ||
+      (pr.reviewDecision !== null && pr.reviewDecision !== "APPROVED" && pr.reviewDecision !== "REVIEW_REQUIRED" && pr.reviewDecision !== "CHANGES_REQUESTED") ||
+      (pr.state !== "OPEN" && pr.state !== "MERGED" && pr.state !== "CLOSED")) return null;
+  const entry = pr.mergeQueueEntry;
+  if (repositoryId !== undefined && pr.autoMergeRequest !== null) {
+    const auto = pr.autoMergeRequest as { enabledAt?: unknown } | undefined;
+    if (typeof auto?.enabledAt !== "string" || !Number.isFinite(Date.parse(auto.enabledAt))) return null;
+  }
+  if (typeof pr.isInMergeQueue !== "boolean" || pr.isInMergeQueue !== !!entry ||
+      (pr.state === "OPEN" && !queueId(pr.mergeQueue?.id)) || (pr.state !== "OPEN" && entry !== null) ||
+      (pr.state === "MERGED" ? !queueOid(pr.mergeCommit?.oid) : pr.mergeCommit !== null)) return null;
+  const value: GitHubQueueState = {
+    autoMerge: pr.autoMergeRequest === null ? false : pr.autoMergeRequest ? true : null,
+    pullRequestId: pr.id, state: pr.state === "OPEN" ? "open" : pr.state === "MERGED" ? "merged" : "closed",
+    head: a.head, base: a.base, branchTip: pr.baseRef.target.oid, draft: pr.isDraft, reviewDecision: pr.reviewDecision,
+    entry: null, entryHead: null, entryBase: null, entryState: null,
+    mergeCommit: pr.state === "MERGED" && queueOid(pr.mergeCommit?.oid) ? pr.mergeCommit.oid : null,
+  };
+  if (entry === null) return value;
+  if (!entry || !queueId(entry.id) || entry.pullRequest?.id !== pr.id ||
+      (entry.state !== "AWAITING_CHECKS" && entry.state !== "LOCKED" && entry.state !== "MERGEABLE" &&
+       entry.state !== "QUEUED" && entry.state !== "UNMERGEABLE") ||
+      (entry.headCommit !== null && !queueOid(entry.headCommit?.oid)) ||
+      (entry.baseCommit !== null && !queueOid(entry.baseCommit?.oid))) return null;
+  return { ...value, entry: entry.id, entryState: entry.state,
+    entryHead: queueOid(entry.headCommit?.oid) ? entry.headCommit.oid : null,
+    entryBase: queueOid(entry.baseCommit?.oid) ? entry.baseCommit.oid : null };
+}
+
+type EnterpriseQueueObservation = HostAsk & { host: string; branch: string; repositoryId: number; pr?: { change: string; head: string } };
+
+/** One deliberately read-only call path. Existing queue methods and their
+ * mutation authority stay on GitHub.com. */
+export async function observeEnterpriseMergeQueue(a: EnterpriseQueueObservation, context: string, gh: GhExec = realGh) {
+  const env = a.env ?? process.env, host = ghHost(env);
+  const reading = { observation_only: true as const, may_merge: false as const };
+  const unknown = (say: string) => ({ ...reading, state: "unknown", say });
+  try {
+    const origin = new URL(a.pinnedOrigin);
+    const slug = slugOnHost(a.pinnedOrigin, env);
+    if (!host || host === "github.com" || host.endsWith(".ghe.com") || linkLocal(host) ||
+        cleanHost(a.host) !== a.host || a.host !== host || origin.protocol !== "https:" || origin.host !== host ||
+        origin.username || origin.password || origin.search || origin.hash || !slug || !SLUG.test(slug) ||
+        originRefusal(a.repoDir, a.pinnedOrigin) || !BRANCH.test(a.branch) ||
+        !Number.isSafeInteger(a.repositoryId) || a.repositoryId < 1 ||
+        (a.pr && (!/^[1-9]\d{0,8}$/.test(a.pr.change) || !queueOid(a.pr.head))))
+      return unknown("Use the exact enrolled enterprise HTTPS origin, GH_HOST, repository ID and optional full PR head.");
+    const [owner, name] = slug.split("/");
+    const childEnv = { ...env, GH_HOST: host, GH_TOKEN: undefined, GITHUB_TOKEN: undefined };
+    const repoPath = `repos/${slug}`;
+    const rulesPath = repoPath + `/rules/branches/${a.branch}`;
+    const encodedRules = repoPath + `/rules/branches/${encodeURIComponent(a.branch)}`;
+    const read = (args: string[]) => gh(["api", "--hostname", host, ...args], childEnv, 15_000, 262_144);
+    const opened = (result: Awaited<ReturnType<GhExec>>): unknown =>
+      result.code === 0 && Buffer.byteLength(result.stdout) <= 262_144 ? parseOnce(result.stdout, "enterprise queue evidence") : null;
+    const matches = (payload: unknown) => {
+      const row = payload as { id?: unknown; full_name?: unknown } | null;
+      return row?.id === a.repositoryId && typeof row.full_name === "string" && row.full_name.toLowerCase() === slug.toLowerCase();
+    };
+    if (!matches(opened(await read([repoPath]))))
+      return unknown("The enterprise server did not confirm the exact repository ID and name.");
+    const observer = githubAdapter({ gh: async argv => {
+      if (argv[0] !== "api" || argv.length !== 2 || (argv[1] !== repoPath && argv[1] !== rulesPath))
+        return { code: 1, stdout: "", stderr: "" };
+      const response = await read([argv[1] === rulesPath ? encodedRules : repoPath]);
+      const payload = opened(response);
+      if (payload === null || (argv[1] === repoPath && !matches(payload))) return { code: 1, stdout: "", stderr: "" };
+      return response;
+    } });
+    const rules = await observeMergeQueue(observer, a, context);
+    if (rules.state === "unknown") return unknown("The enterprise server did not confirm complete branch rules for this repository.");
+    let pull: GitHubQueueState | undefined;
+    if (a.pr) {
+      const payload = opened(await read(["graphql", "-f", `query=${QUEUE_READ.replace("nameWithOwner", "nameWithOwner databaseId")}`,
+        "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${a.pr.change}`]));
+      pull = readQueueObservation(payload, slug, { ...a.pr, base: a.branch }, a.repositoryId) ?? undefined;
+      if (!pull || pull.autoMerge === null)
+        return unknown("The enterprise server did not confirm that exact pull request and queue state. Queue fields may be unavailable on this server.");
+    }
+    if (!matches(opened(await read([repoPath]))) || originRefusal(a.repoDir, a.pinnedOrigin))
+      return unknown("The repository identity changed during observation. Check the origin and repository ID before retrying.");
+    return { ...rules, host, repo: slug.toLowerCase(), repository_id: a.repositoryId,
+      ...(pull ? { pull: { number: Number(a.pr!.change), ...pull } } : {}) };
+  } catch {
+    return unknown("Enterprise queue evidence was unavailable or incomplete. Check access and the server's supported API.");
+  }
+}
+
 /** scriptPath: the push script (tests inject a stub). gh: the one gh runner (tests inject a stub). Failures are final for the call (the script's own exit
  *  reason); a caller that wants retries spools them. The three calls that exist are the push child's, unchanged and made async; the others use gh with a fixed argv. */
 export function githubAdapter(o: { scriptPath?: string; gh?: GhExec } = {}): SourceControlAdapter {
@@ -121,6 +227,16 @@ export function githubAdapter(o: { scriptPath?: string; gh?: GhExec } = {}): Sou
     const limited = /rate limit|HTTP 429|secondary rate/i.test(r.stderr);
     return fail(`${what} failed (${limited ? "GitHub rate limit" : `gh exit ${r.code}`})`, limited || r.code !== 1);
   };
+  /** A queued change has no auto-merge request and merges all the same, so this is asked for on its own. No answer is never "not queued". */
+  const queued = async (t: { slug: string; env: NodeJS.ProcessEnv }, change: string): Promise<{ ok: true; value: boolean } | { ok: false; reason: string; retryable: boolean; unsure?: true }> => {
+    const [owner, name] = t.slug.split("/");
+    const r = await gh(["api", "graphql", "-f", "query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){isInMergeQueue}}}",
+      "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${change}`], t.env);
+    if (r.code !== 0 && /isInMergeQueue.{0,20}doesn't exist/.test(r.stderr + r.stdout)) return { ok: true, value: false }; // a server with no merge queues
+    let value: unknown;
+    try { value = r.code === 0 ? JSON.parse(r.stdout)?.data?.repository?.pullRequest?.isInMergeQueue : undefined; } catch { value = undefined; }
+    return typeof value === "boolean" ? { ok: true, value } : { ok: false, reason: "GitHub did not say whether this change is in a merge queue", retryable: true, unsure: true };
+  };
   const queueState: NonNullable<SourceControlAdapter["queueState"]> = async (a) => {
     const t = target(a);
     if ("err" in t) return fail(t.err);
@@ -132,35 +248,8 @@ export function githubAdapter(o: { scriptPath?: string; gh?: GhExec } = {}): Sou
       const read = await run(["api", "--hostname", "github.com", "graphql", "-f", `query=${QUEUE_READ}`,
         "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${a.change}`], t.env, "reading the merge queue", 15_000);
       if (!read.ok) return read;
-      const response = read.json as { errors?: unknown; data?: { repository?: { nameWithOwner?: unknown; pullRequest?: QueuePull } } } | null;
-      const repo = response?.data?.repository, pr = repo?.pullRequest;
-      if (response?.errors !== undefined || typeof repo?.nameWithOwner !== "string" ||
-          repo.nameWithOwner.toLowerCase() !== t.slug.toLowerCase() || !pr || !queueId(pr.id) ||
-          pr.number !== Number(a.change) || pr.headRefOid !== a.head || pr.baseRefName !== a.base ||
-          pr.baseRef?.name !== a.base || !queueOid(pr.baseRef.target?.oid) ||
-          typeof pr.isDraft !== "boolean" || pr.isCrossRepository !== false ||
-          (pr.reviewDecision !== null && pr.reviewDecision !== "APPROVED" && pr.reviewDecision !== "REVIEW_REQUIRED" && pr.reviewDecision !== "CHANGES_REQUESTED") ||
-          (pr.state !== "OPEN" && pr.state !== "MERGED" && pr.state !== "CLOSED")) return unknown();
-      const entry = pr.mergeQueueEntry;
-      if (typeof pr.isInMergeQueue !== "boolean" || pr.isInMergeQueue !== !!entry ||
-          (pr.state === "OPEN" && !queueId(pr.mergeQueue?.id)) || (pr.state !== "OPEN" && entry !== null) ||
-          (pr.state === "MERGED" ? !queueOid(pr.mergeCommit?.oid) : pr.mergeCommit !== null)) return unknown();
-      const value: GitHubQueueState = {
-        autoMerge: pr.autoMergeRequest === null ? false : pr.autoMergeRequest ? true : null,
-        pullRequestId: pr.id, state: pr.state === "OPEN" ? "open" : pr.state === "MERGED" ? "merged" : "closed",
-        head: a.head, base: a.base, branchTip: pr.baseRef.target.oid, draft: pr.isDraft, reviewDecision: pr.reviewDecision,
-        entry: null, entryHead: null, entryBase: null, entryState: null,
-        mergeCommit: pr.state === "MERGED" && queueOid(pr.mergeCommit?.oid) ? pr.mergeCommit.oid : null,
-      };
-      if (entry === null) return { ok: true, value };
-      if (!entry || !queueId(entry.id) || entry.pullRequest?.id !== pr.id ||
-          (entry.state !== "AWAITING_CHECKS" && entry.state !== "LOCKED" && entry.state !== "MERGEABLE" &&
-           entry.state !== "QUEUED" && entry.state !== "UNMERGEABLE") ||
-          (entry.headCommit !== null && !queueOid(entry.headCommit?.oid)) ||
-          (entry.baseCommit !== null && !queueOid(entry.baseCommit?.oid))) return unknown();
-      return { ok: true, value: { ...value, entry: entry.id, entryState: entry.state,
-        entryHead: queueOid(entry.headCommit?.oid) ? entry.headCommit.oid : null,
-        entryBase: queueOid(entry.baseCommit?.oid) ? entry.baseCommit.oid : null } };
+      const value = readQueueObservation(read.json, t.slug, a);
+      return value ? { ok: true, value } : unknown();
     } catch { return unknown(); }
   };
   /** Every review thread of a pull request, page by page, with its head. host: the server of the address asked about; none leaves gh's own.
@@ -228,7 +317,7 @@ export function githubAdapter(o: { scriptPath?: string; gh?: GhExec } = {}): Sou
     standIn: false,
     owns: (remote) => slugOnHost(remote, process.env) !== null,
     async can(remote, env = process.env): Promise<HostCan> {
-      const signed = slugOnHost(remote, env) !== null && (await gh(["auth", "status"], env)).code === 0;
+      const signed = slugOnHost(remote, env) !== null && (await gh(["auth", "status", "--hostname", ghHost(env)!], env)).code === 0; // only this server: another's expired sign-in is not ours
       return Object.fromEntries(HOST_CALLS.map((c: HostCall) => [c, c === "event" || signed ? true : NO_GH])) as HostCan;
     },
     async readIssue(a) {
@@ -307,23 +396,36 @@ export function githubAdapter(o: { scriptPath?: string; gh?: GhExec } = {}): Sou
       if (!CHANGE.test(a.change)) return fail("the change number is not in a form Loki will send");
       const r = await run(["pr", "view", a.change, "--repo", t.slug, "--json", "reviews"], t.env, "gh pr view");
       if (!r.ok) return r;
-      const list = (r.json as { reviews?: { author?: { login?: unknown }; state?: unknown; body?: unknown }[] } | null)?.reviews;
+      const list = (r.json as { reviews?: { id?: unknown; author?: { login?: unknown }; state?: unknown; body?: unknown }[] } | null)?.reviews;
       if (!Array.isArray(list) || list.some((v) => !v || typeof v.state !== "string" || !/^(APPROVED|CHANGES_REQUESTED|COMMENTED|PENDING|DISMISSED)$/.test(v.state) || ((v.state === "APPROVED" || v.state === "CHANGES_REQUESTED") && !text(v.author?.login, 100)))) return { ok: false, reason: "gh pr view returned an incomplete review list", retryable: true, unsure: true };
-      return { ok: true, value: list.map((v) => ({ by: text(v.author?.login, 100), state: v.state === "APPROVED" ? "approved" as const : v.state === "CHANGES_REQUESTED" ? "changes" as const : "comment" as const, body: text(v.body, 20_000) })) };
+      const rows = list.map((v) => ({ by: text(v.author?.login, 100), state: v.state === "APPROVED" ? "approved" as const : v.state === "CHANGES_REQUESTED" ? "changes" as const : "comment" as const, body: text(v.body, 20_000), ...(typeof v.id === "string" ? { id: text(v.id, 100) } : {}) }));
+      if (!a.writers) return { ok: true, value: rows };
+      const { canWrite } = await import("../util/pr_lessons.ts"), seen = new Map<string, boolean>(), value: ((typeof rows)[number] & { writes?: boolean })[] = [];
+      for (const v of rows) value.push(v.state !== "changes" ? v : { ...v, writes: !/\[bot\]$/i.test(v.by) && (await canWrite((args) => gh(args, t.env), t.slug, v.by, seen)) });
+      return { ok: true, value };
     },
     async mergeState(a) {
       const t = target(a); if ("err" in t) return fail(t.err);
       if (!CHANGE.test(a.change)) return fail("the change number is not in a form Loki will send");
-      const r = await run(["pr", "view", a.change, "--repo", t.slug, "--json", "state,headRefOid,baseRefName,mergeCommit,mergedBy,autoMergeRequest,isDraft,isCrossRepository"], t.env, "gh pr view");
+      const r = await run(["pr", "view", a.change, "--repo", t.slug, "--json", "state,headRefOid,baseRefName,mergeCommit,mergedBy,autoMergeRequest,isDraft,isCrossRepository,mergeable,mergeStateStatus"], t.env, "gh pr view");
       if (!r.ok) return r;
-      const j = (r.json ?? {}) as { state?: unknown; headRefOid?: unknown; baseRefName?: unknown; mergeCommit?: { oid?: unknown } | null; mergedBy?: { login?: unknown } | null; autoMergeRequest?: unknown; isDraft?: unknown; isCrossRepository?: unknown }, st = String(j.state ?? "").toUpperCase();
+      const j = (r.json ?? {}) as { state?: unknown; headRefOid?: unknown; baseRefName?: unknown; mergeCommit?: { oid?: unknown } | null; mergedBy?: { login?: unknown } | null; autoMergeRequest?: unknown; isDraft?: unknown; isCrossRepository?: unknown; mergeable?: unknown; mergeStateStatus?: unknown }, st = String(j.state ?? "").toUpperCase();
       if (st !== "OPEN" && st !== "MERGED" && st !== "CLOSED") return { ok: false, reason: "gh pr view gave a state Loki does not know", retryable: false, unsure: true };
       if (st === "OPEN" && j.autoMergeRequest !== null && (typeof j.autoMergeRequest !== "object" || Array.isArray(j.autoMergeRequest)))
         return { ok: false, reason: "gh pr view did not confirm the auto-merge state", retryable: true, unsure: true };
+      let armed = j.autoMergeRequest !== null && typeof j.autoMergeRequest === "object";
+      if (st === "OPEN" && !armed) {
+        const q = await queued(t, a.change);
+        if (!q.ok) return q;
+        armed = q.value;
+      }
+      // Only an open one can still be merged; a word GitHub gives that says neither leaves conflicts unknown.
+      const open = st === "OPEN", conflicts = open && (j.mergeable === "CONFLICTING" || j.mergeStateStatus === "DIRTY") ? true : open && j.mergeable === "MERGEABLE" ? false : undefined;
       return { ok: true, value: { state: st === "OPEN" ? "open" : st === "MERGED" ? "merged" : "closed", head: typeof j.headRefOid === "string" && COMMIT.test(j.headRefOid) ? j.headRefOid : null,
         merge_commit: typeof j.mergeCommit?.oid === "string" && COMMIT.test(j.mergeCommit.oid) ? j.mergeCommit.oid : null,
+        ...(conflicts === undefined ? {} : { conflicts }), ...(open && j.mergeStateStatus === "BEHIND" ? { behind: true } : {}),
         ...(typeof j.isDraft === "boolean" ? { draft: j.isDraft } : {}), ...(typeof j.isCrossRepository === "boolean" ? { fork: j.isCrossRepository } : {}),
-        merged_by: text(j.mergedBy?.login, 100) || null, armed: j.autoMergeRequest !== null && typeof j.autoMergeRequest === "object", base: typeof j.baseRefName === "string" && BRANCH.test(j.baseRefName) ? j.baseRefName : null } };
+        merged_by: text(j.mergedBy?.login, 100) || null, armed, base: typeof j.baseRefName === "string" && BRANCH.test(j.baseRefName) ? j.baseRefName : null } };
     },
     /** The rules GitHub applies to the branch, and whether the repository allows auto-merge. Anything that cannot be read is unsure, never "no rules". */
     async branchRules(a) {
@@ -364,7 +466,8 @@ export function githubAdapter(o: { scriptPath?: string; gh?: GhExec } = {}): Sou
           if (fresh === true) strict.add(c.context);
         }
       }
-      return { ok: true, value: { branch: a.branch, required_statuses: [...statuses], strict_statuses: [...strict], status_sources: sources, pull_request: pull, required_reviews: reviews, auto_merge: allow, merge_queue: queue, review_gate: gate, unexamined_rules: other } };
+      return { ok: true, value: { branch: a.branch, required_statuses: [...statuses], strict_statuses: [...strict], status_sources: sources, pull_request: pull, required_reviews: reviews, auto_merge: allow, merge_queue: queue, review_gate: gate, unexamined_rules: other,
+        ...(typeof (repo.json as { node_id?: unknown }).node_id === "string" ? { host_repo_id: (repo.json as { node_id: string }).node_id } : {}) } };
     },
     queueState,
     async queuePolicyStatus(a) {
@@ -400,12 +503,17 @@ export function githubAdapter(o: { scriptPath?: string; gh?: GhExec } = {}): Sou
       try {
         // A skipped or neutral job can satisfy a host requirement. Only a
         // unique success from the signed producer counts as proof here.
-        const checks = await read(`commits/${a.revision}/check-runs?check_name=Loki%20verify&filter=latest&per_page=100`) as
-          { total_count?: unknown; check_runs?: unknown } | null;
-        if (checks?.total_count !== 1 || !Array.isArray(checks.check_runs) || checks.check_runs.length !== 1) return unknown();
-        const [c] = checks.check_runs;
-        if (c?.name !== "Loki verify" || c.app?.id !== a.app || c.head_sha !== a.revision ||
-            c.status !== "completed" || c.conclusion !== "success") return unknown();
+        const successfulCheck = async (): Promise<number | null> => {
+          const checks = await read(`commits/${a.revision}/check-runs?check_name=Loki%20verify&filter=latest&per_page=100`) as
+            { total_count?: unknown; check_runs?: unknown } | null;
+          if (checks?.total_count !== 1 || !Array.isArray(checks.check_runs) || checks.check_runs.length !== 1) return null;
+          const [c] = checks.check_runs;
+          return c?.name === "Loki verify" && c.app?.id === a.app && c.head_sha === a.revision &&
+            c.status === "completed" && c.conclusion === "success" && Number.isSafeInteger(c.id) && c.id > 0
+            ? c.id : null;
+        };
+        const check = await successfulCheck();
+        if (check === null) return unknown();
         if (a.member) {
           const { head, base } = a.member;
           if (!queueOid(head) || !queueOid(base) || head === base || head === a.revision || base === a.revision) return unknown();
@@ -424,6 +532,9 @@ export function githubAdapter(o: { scriptPath?: string; gh?: GhExec } = {}): Sou
           const [group, final] = await Promise.all([tree(a.revision), tree(a.final)]);
           if (!group || group !== final) return unknown();
         }
+        // A rerun or revoked result can supersede the check while reading
+        // Git objects. Accept only the same successful run at both reads.
+        if ((a.member || a.final && a.final !== a.revision) && await successfulCheck() !== check) return unknown();
         return { ok: true, value: true };
       } catch { return unknown(); }
     },
@@ -469,11 +580,21 @@ export function githubAdapter(o: { scriptPath?: string; gh?: GhExec } = {}): Sou
       const t = target(a); if ("err" in t) return fail(t.err);
       if (!CHANGE.test(a.change)) return fail("the change number is not in a form Loki will send");
       const r = await act(["pr", "merge", a.change, "--repo", t.slug, "--disable-auto"], t.env, "disarming the merge with gh");
-      if (r.ok) return { ok: true, value: { armed: false } };
-      // An open change with no auto-merge request is already what was asked for.
+      // gh's exit code does not decide: the pull request is read back, after a command that failed too (it may have had no auto-merge request).
+      // The queue is read before the pull request, so a queue that merges between the reads shows as merged.
+      const before = await queued(t, a.change);
       const seen = await run(["pr", "view", a.change, "--repo", t.slug, "--json", "state,autoMergeRequest"], t.env, "gh pr view");
-      const j = seen.ok ? (seen.json as { state?: unknown; autoMergeRequest?: unknown }) : null;
-      return j && j.state === "OPEN" && j.autoMergeRequest === null ? { ok: true, value: { armed: false } } : r;
+      const j = seen.ok ? (seen.json as { state?: unknown; autoMergeRequest?: unknown } | null) : null;
+      const off = j?.state === "OPEN" && j.autoMergeRequest === null;
+      // and again after it, for a change that entered the queue meanwhile
+      const q = before.ok && !before.value ? await queued(t, a.change) : before;
+      if (!q.ok) return off ? { ...q, reason: "auto-merge is already off for this change, but GitHub did not say whether it is in a merge queue. Check the queue on GitHub" } : q;
+      if (q.value) return { ok: false, reason: "this change is in the merge queue, which Loki cannot take it out of. Remove it from the queue on GitHub", retryable: true };
+      if (off) return { ok: true, value: { armed: false } };
+      if (!r.ok) return r;
+      if (!seen.ok) return { ok: false, reason: `gh took the command to disarm, but the pull request could not be read back: ${seen.reason}`, retryable: true, unsure: true };
+      if (j?.state === "MERGED" || j?.state === "CLOSED") return { ok: false, reason: `this change is ${j.state.toLowerCase()} already, so there was no merge to disarm`, retryable: false };
+      return { ok: false, reason: "gh took the command to disarm, but GitHub does not show auto-merge as off", retryable: true, unsure: true };
     },
     async listChanges(a) {
       const t = target(a); if ("err" in t) return fail(t.err);
@@ -612,11 +733,12 @@ export function githubActionsObserver(gh: GhExec, workflow: string): PipelineAda
       const oid = typeof pr.mergeCommit?.oid === "string" && /^[0-9a-f]{40}$/.test(pr.mergeCommit.oid) ? pr.mergeCommit.oid : "";
       const merged = String(pr.state ?? "").toUpperCase() === "MERGED" && oid !== "";
       if (!merged) return { ok: true, value: { merged: false, mergeCommit: "", run: null } };
-      const l = await gh(["run", "list", "--repo", a.repo, "--workflow", workflow, "--commit", oid, "--limit", "5", "--json", "databaseId,status,conclusion,url,createdAt,headSha"]);
+      const l = await gh(["run", "list", "--repo", a.repo, "--workflow", workflow, "--commit", oid, "--limit", "100", "--json", "databaseId,status,conclusion,url,createdAt,headSha"]);
       if (l.code !== 0) return ghFailure("gh run list", l);
       let runs: unknown;
       try { runs = JSON.parse(l.stdout.slice(0, 500_000)); } catch { return { ok: false, reason: "gh run list returned unreadable output", retryable: true }; }
-      const first = Array.isArray(runs) ? (runs as Array<Record<string, unknown>>).find((r) => r && r.headSha === oid && (typeof r.databaseId === "number" || (typeof r.databaseId === "string" && /^\d{1,20}$/.test(r.databaseId)))) : undefined;
+      // a skipped run did no deploying: it is neither a success nor a failure
+      const first = Array.isArray(runs) ? (runs as Array<Record<string, unknown>>).find((r) => r && r.headSha === oid && String(r.conclusion ?? "").toLowerCase() !== "skipped" && (typeof r.databaseId === "number" || (typeof r.databaseId === "string" && /^\d{1,20}$/.test(r.databaseId)))) : undefined;
       if (!first) return { ok: true, value: { merged: true, mergeCommit: oid, run: null } };
       const id = String(first.databaseId);
       const st = String(first.status ?? "").toLowerCase(), con = String(first.conclusion ?? "").toLowerCase();

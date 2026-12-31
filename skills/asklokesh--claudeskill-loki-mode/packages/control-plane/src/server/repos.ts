@@ -12,7 +12,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { coveredIssues, draftHolds, OPEN_PR_LIMIT } from "../../../../loki-ts/src/commands/issues_run.ts";
 import { findRun, keptRun, listRuns as listRecordRuns, parseRemote, readIssue, readLease, recordDir, repoId } from "../../../../loki-ts/src/util/repo_record.ts";
 import { sourceId as shipSourceId } from "../shipper/ship.ts";
-import { appsDir, NEW_APP, registryRepos } from "./spawn.ts";
+import { appsDir, childEnv, NEW_APP, registryRepos } from "./spawn.ts";
 import { audit } from "./audit.ts";
 import { safeGitRun } from "../../../../loki-ts/src/util/safe_git.ts";
 import { credArgs } from "../../../../loki-ts/src/util/code_host.ts";
@@ -31,7 +31,8 @@ import { originSlug } from "./routes/workspace.ts";
 import { originOk } from "./routes/start.ts";
 import { CodeIndex } from "../../../../loki-ts/src/knowledge/code_index.ts";
 import { headOf } from "../../../../loki-ts/src/knowledge/facts.ts";
-import { Knowledge } from "../../../../loki-ts/src/knowledge/knowledge.ts";
+import { disconnectedCheckout, Knowledge } from "../../../../loki-ts/src/knowledge/knowledge.ts";
+import { codeHostAccess, NARROW_HOW } from "../../../../loki-ts/src/runner/github_token.ts";
 import { knowledgeDir, KnowledgeStore } from "../../../../loki-ts/src/knowledge/store.ts";
 import { actorLabel } from "./actor.ts";
 import { readOriginUrl } from "../../../../loki-ts/src/util/engine_origin.ts";
@@ -53,10 +54,11 @@ export function ownCheckout(dir: string): boolean {
 /** The one rule for which rows of local_repos are repositories of this computer to list: the folder is the top of a checkout of its own, is not the home folder and is
  *  not a throwaway path (LOKI_CONTROL_ALLOW_TMP=1 lifts that, as for discovery); or it has runs that name no origin_repo, whose folder name is the only name that work has
  *  (runs with an origin are listed by that origin, reposWithRuns). A throwaway path is never listed. */
-export function listedRepos(db: Db, env: NodeJS.ProcessEnv = process.env): RepoRow[] {
-  const unnamed = new Set(db.selectDistinct({ s: runs.sourceId }).from(runs).where(isNull(runs.originRepo)).all().map((x) => x.s));
+export function listedRepos(db: Db, env: NodeJS.ProcessEnv = process.env, unnamed: ReadonlySet<string> = unnamedSources(db)): RepoRow[] {
   return db.select({ sourceId: localRepos.sourceId, realpath: localRepos.realpath, name: localRepos.name }).from(localRepos).all().filter((r) => isListed(r, unnamed, env));
 }
+/** The sources with a run that names no repository. */
+const unnamedSources = (db: Db): Set<string> => new Set(db.selectDistinct({ s: runs.sourceId }).from(runs).where(isNull(runs.originRepo)).all().map((x) => x.s));
 const isListed = (r: RepoRow, unnamed: ReadonlySet<string>, env: NodeJS.ProcessEnv): boolean => {
   if (env["LOKI_CONTROL_ALLOW_TMP"] !== "1" && isThrowawayPath(r.realpath)) return false;
   if (unnamed.has(r.sourceId)) return true;
@@ -119,7 +121,7 @@ export function knownToKnowledge(db: Db, k: Knowledge, o: { only?: readonly stri
       if (want && !want.has(real)) continue;
       if (!realDir(real) || headOf(real) === null) continue; // a folder that is gone, or no checkout with a commit, is not a repository to read
       out.known++;
-      if (have.has(real)) continue;
+      if (have.has(real) || k.disconnected(real)) continue; // a person's disconnect holds until a person adds it again
       try {
         const s = k.connect(real);
         out.connected++;
@@ -140,6 +142,8 @@ function layerOf(db: Db, env: NodeJS.ProcessEnv): { k: Knowledge; close: () => v
   const index = new CodeIndex(knowledgeDir(env), env);
   return { k: new Knowledge(new KnowledgeStore(sqlite, knowledgeDir(env), ownerOrg(db) ?? "", undefined, actorLabel), index, { env }), close: () => index.close() };
 }
+/** The folders a clone is writing now, each with its owner/name: a half-written one already names its origin, so it must not read as a repository. */
+const cloning = new Map<string, string>();
 /** POST /v1/repos/add: gh repo clone owner/name into <apps folder>/<name>, then record the folder so GET /v1/repos lists it and a start can use it. */
 export async function addRepo(db: Db, gh: GhRunner, repo: string, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: true; repo: string; folder: string; searchable: boolean } | { ok: false; status: 400 | 409; error: string }> {
   const r = repo.trim(), parts = r.split("/"), name = parts[1] ?? "";
@@ -147,21 +151,58 @@ export async function addRepo(db: Db, gh: GhRunner, repo: string, env: NodeJS.Pr
   const dest = join(appsDir(env), name);
   // a folder of that name is this repository only when its own origin says so: another owner's repository may have the same name
   const here = (dir: string): boolean => { try { return repoId(dir).key.toLowerCase().endsWith(`/${r.toLowerCase()}`); } catch { return false; } };
-  if ([dest, ...repoPathsByName(db, name)].some((d) => existsSync(d) && here(d))) return { ok: false, status: 409, error: "This repository is already on this machine." };
-  if (existsSync(dest)) return { ok: false, status: 409, error: `Another folder called ${name} is already in Loki's apps folder. Rename or remove it, then press Add again.` };
+  // Add is a person's act: it ends an earlier disconnect of this folder, then the folder is read for search. A layer that cannot read it never fails the add.
+  const read = async (real: string, onlyDisconnected: boolean): Promise<boolean | null> => {
+    const layer = layerOf(db, env);
+    if (!layer) return null;
+    try {
+      if (onlyDisconnected && !layer.k.disconnected(real)) return null;
+      layer.k.allowAgain(real);
+      const got = await knownToKnowledge(db, layer.k, { only: [real] });
+      return got.known > 0 && got.unread.length === 0; // nothing read (a clone with no commit) is not searchable
+    } catch { return false; } finally { layer.close(); }
+  };
+  const busy = cloning.get(dest);
+  if (busy !== undefined) return { ok: false, status: 409, error: busy.toLowerCase() === r.toLowerCase() ? "Loki is still cloning this repository. Wait a minute, then press Add again." : `Another repository called ${name} is being cloned into Loki's apps folder.` };
+  // GitHub ignores case in a name and a folder may be called anything, so a known folder whose origin is exactly this GitHub repository counts too
+  const exact = (dir: string): boolean => { try { return repoId(dir).key.toLowerCase() === `${env["GH_HOST"]?.trim() || "github.com"}/${r}`.toLowerCase(); } catch { return false; } };
+  const there = [dest, ...repoPathsByName(db, name)].find((d) => existsSync(d) && here(d))
+    ?? db.select({ p: localRepos.realpath }).from(localRepos).all().map((x) => x.p).find((d) => existsSync(d) && !managedWorktree(d) && exact(d));
+  if (there) {
+    const real = realDir(there);
+    // a clone that ran past its time may have finished after the answer: remember it, once git has written its commit and its index
+    if (real && !db.select().from(localRepos).where(eq(localRepos.realpath, real)).get()) {
+      if (headOf(real) === null || (existsSync(join(real, ".git", "HEAD")) && !existsSync(join(real, ".git", "index")))) return { ok: false, status: 409, error: `The copy of this repository in Loki's apps folder is not finished. Wait a minute, then press Add again. If this stays, remove the folder called ${name}. The folder is ${real}.` };
+      rememberRepo(db, real);
+      return { ok: true, repo: r, folder: real, searchable: (await read(real, false)) === true };
+    }
+    const again = real ? await read(real, true) : null;
+    if (real && again !== null) { rememberRepo(db, real); return { ok: true, repo: r, folder: real, searchable: again }; }
+    return { ok: false, status: 409, error: "This repository is already on this machine." };
+  }
+  if (existsSync(dest)) return { ok: false, status: 409, error: `Another folder called ${name} is already in Loki's apps folder, at ${dest}. Rename or remove it, then press Add again.` };
   try { mkdirSync(appsDir(env), { recursive: true }); } catch { return { ok: false, status: 409, error: "Loki could not make its apps folder. Check that it can be written, then press Add again." }; }
-  const out = await gh(["repo", "clone", r, dest]);
+  cloning.set(dest, r);
+  let out: Awaited<ReturnType<GhRunner>>;
+  try { out = await gh(["repo", "clone", r, dest]); } finally { cloning.delete(dest); }
   if (out.code !== 0) return { ok: false, status: 409, error: ghTrouble(out.stderr, out.code, "this repository") };
   const real = realDir(dest);
   if (!real) return { ok: false, status: 409, error: "gh finished, but the folder is not there. Press Add again." };
   rememberRepo(db, real);
-  // the same folder is read for search, so the next wide change finds it; a layer that cannot read it never fails the add
-  let searchable = false;
-  const layer = layerOf(db, env);
-  if (layer) {
-    try { const got = await knownToKnowledge(db, layer.k, { only: [real] }); searchable = got.unread.length === 0; } catch { searchable = false; } finally { layer.close(); }
+  // the same folder is read for search, so the next wide change finds it
+  return { ok: true, repo: r, folder: real, searchable: (await read(real, false)) === true };
+}
+/** How far the sign-in that copied a repository reaches, read from the host after the add; null when the host did not say. Nothing is refused here. */
+export async function accessOf(gh: GhRunner, repo: string): Promise<{ say: string; wider: string[]; narrow: string } | null> {
+  // codeHostAccess asks one question at a time and takes no promise: each is fetched when it is first asked, then it is read again
+  const seen = new Map<string, { ok: boolean; out: string; err: string }>();
+  for (;;) {
+    let ask: string[] | undefined;
+    const got = codeHostAccess(repo, (args) => seen.get(JSON.stringify(args)) ?? (ask = args, { ok: false, out: "", err: "" }));
+    if (!ask) return got ? { say: got.say, wider: got.wider, narrow: got.wider.length ? NARROW_HOW : "" } : null;
+    const out = await gh(ask);
+    seen.set(JSON.stringify(ask), { ok: out.code === 0, out: out.stdout, err: out.stderr });
   }
-  return { ok: true, repo: r, folder: real, searchable };
 }
 /** The address a person opens for an origin, with any sign-in in the address removed. */
 export const webUrl = (origin: string): string => origin.replace(/^git@([^:/]+):/, "https://$1/").replace(/^ssh:\/\/git@/, "https://").replace(/\/\/[^/@]*@/, "//").replace(/\.git$/, "");
@@ -243,9 +284,17 @@ export async function makeRemote(db: Db, gh: GhRunner, folder: string, name: str
     return no(502, "host_refused", words(out.stderr) || "The code host's tool did not make the repository.");
   } finally { makingRemote.delete(folder); }
 }
-/** Display names only, sorted and de-duplicated. */
+/** Display names only, sorted and de-duplicated, without a checkout a person disconnected, unless runs name no other than its folder. Only the shown list
+ *  leaves it out: stop, withdraw and delivery still reach every folder of listedRepos. */
 export function repoNames(db: Db, env: NodeJS.ProcessEnv = process.env): string[] {
-  return [...new Set(listedRepos(db, env).map((r) => r.name))].sort();
+  const sqlite = (db as unknown as { $client?: import("bun:sqlite").Database }).$client;
+  // with the layer off, Add could not end a disconnect, so none is applied
+  const off = /^(0|off|false|no)$/i.test((env["LOKI_KNOWLEDGE"] ?? "").trim());
+  const store = sqlite && !off ? new KnowledgeStore(sqlite, knowledgeDir(env), ownerOrg(db) ?? "") : null;
+  // what cannot be read is not taken as a disconnect: the folder stays listed
+  const gone = (dir: string): boolean => { try { return !!store && disconnectedCheckout(store, dir); } catch { return false; } };
+  const unnamed = unnamedSources(db);
+  return [...new Set(listedRepos(db, env, unnamed).filter((r) => unnamed.has(r.sourceId) || !gone(r.realpath)).map((r) => r.name))].sort();
 }
 
 /** GET /v1/repos. `act` is the loopback-only router; `peerIsLoopback` checks the real socket address. */
@@ -271,6 +320,18 @@ export const defaultGh: GhRunner = ghRunner();
 /** gh for a clone: it may take longer than the 15 seconds a listing is given. */
 export const cloneGh: GhRunner = ghRunner("gh", 180_000);
 const OWNER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
+
+/** owner/name of the repositories Add a repository copied into Loki's apps folder, so Pull request checks can offer one before its first run. */
+export function addedRepos(db: Db, env: NodeJS.ProcessEnv = process.env): string[] {
+  const apps = realDir(appsDir(env)), host = `${env["GH_HOST"]?.trim() || "github.com"}/`.toLowerCase(), out = new Set<string>();
+  if (!apps) return [];
+  const listed = new Set(repoNames(db, env));
+  for (const r of db.select().from(localRepos).all()) {
+    if (!listed.has(r.name) || !r.realpath.startsWith(apps + sep) || !existsSync(r.realpath)) continue;
+    try { const k = repoId(r.realpath).key; if (k.toLowerCase().startsWith(host) && OWNER_NAME.test(k.slice(host.length))) out.add(k.slice(host.length)); } catch { /* no origin: nothing to name it by */ }
+  }
+  return [...out].sort();
+}
 
 /** owner/name of a registered repo (by display name), from the origin_repo its runs recorded. Null when the name is not registered or has no known origin. */
 export function registeredOwnerName(db: Db, name: string): string | null {
@@ -424,9 +485,10 @@ export async function observeDeploys(db: Db, gh: GhRunner, env: NodeJS.ProcessEn
     if (!obs.ok) { process.stderr.write(`loki-control: pipeline watch stopped for this pass: ${repo}#${m[3]}: ${obs.reason}; previous values kept\n`); break; }
     const run = obs.value?.run;
     if (!obs.value || !run) continue;
-    const same = db.select({ n: sql<number>`count(*)` }).from(events).where(and(eq(events.sourceId, OBSERVED_SOURCE_ID), eq(events.type, "deploy.recorded"),
-      sql`json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.change_id') = ${r.id} and json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.pipeline_run_id') = ${run.id} and json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.status') = ${run.status}`)).get()?.n ?? 0;
-    if (same > 0) continue;
+    // the last status stored for this run, not any: a re-run keeps its id and can return to a status recorded before
+    const last = db.select({ status: sql<string | null>`json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.status')` }).from(events).where(and(eq(events.sourceId, OBSERVED_SOURCE_ID), eq(events.type, "deploy.recorded"),
+      sql`json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.change_id') = ${r.id} and json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.pipeline_run_id') = ${run.id}`)).orderBy(desc(events.seq)).limit(1).get();
+    if (last?.status === run.status) continue;
     const seq = (db.select({ m: sql<number | null>`max(${events.seq})` }).from(events).where(and(eq(events.sourceId, OBSERVED_SOURCE_ID), eq(events.runId, OBSERVED_RUN))).get()?.m ?? -1) + 1;
     const ts = new Date().toISOString().replace(/\.\d+Z$/, "Z");
     const res = ingest(db, { source: OBSERVED_SOURCE_ID, run_id: OBSERVED_RUN, events: [{ v: 1, seq, ts, run: OBSERVED_RUN, type: "deploy.recorded", stage: null, data: {
@@ -756,7 +818,7 @@ function changedRevisions(text: unknown, head: string, base: string | null): boo
   } catch { return false; }
 }
 
-/** The rows of one repository from gh's GraphQL answer; the newest "Loki verify" run of each head commit (a rerun adds one). Null when the answer is not the expected shape. */
+/** The rows of one repository from gh's GraphQL answer; one "Loki verify" run of each head commit: the newest with our kind, else the newest. Null when the answer is not the expected shape. */
 export function parseChecks(stdout: string, proofSource = false): { prs: VerifyPr[]; truncated: boolean } | null {
   let j: any;
   try { j = JSON.parse(stdout); } catch { return null; }
@@ -767,8 +829,10 @@ export function parseChecks(stdout: string, proofSource = false): { prs: VerifyP
     if (!n || !Number.isSafeInteger(n.number) || typeof n.title !== "string" || typeof n.url !== "string") continue;
     const runs: any[] = [];
     for (const s of n.commits?.nodes?.[0]?.commit?.checkSuites?.nodes ?? []) for (const r of s?.checkRuns?.nodes ?? []) if (r && r.name === "Loki verify") runs.push(r);
-    // newest first: a run still going (no completedAt) is the newest of all
-    runs.sort((a, b) => (str(b.completedAt) ?? "9").localeCompare(str(a.completedAt) ?? "9"));
+    // Any workflow job can be named "Loki verify", so a run that carries our kind wins over one that does not.
+    // Then newest first: a run still going (no completedAt) is the newest of all.
+    const ours = (x: any): number => (kindOfExternalId(x.externalId) ? 1 : 0);
+    runs.sort((a, b) => ours(b) - ours(a) || (str(b.completedAt) ?? "9").localeCompare(str(a.completedAt) ?? "9"));
     const r = runs[0], head = str(n.headRefOid) ?? "", base = str(n.baseRef?.target?.oid);
     const stale = r && (changedRevisions(r.text, head, base) || ("baseRef" in n && !base && !!r.conclusion));
     prs.push({
@@ -805,6 +869,34 @@ const CALLER_PATH = ".github/workflows/loki-verify.yml", FIT_FILES_MAX = 20_000;
 type VerifyRes = { status: 200 | 502; body: Record<string, unknown> };
 const execFileP = (bin: string, args: string[], o: { cwd?: string; timeout: number; maxBuffer: number }): Promise<string> => new Promise((ok, no) => { execFile(bin, args, { ...o, encoding: "utf8", shell: false }, (e, out) => (e ? no(e) : ok(String(out)))); });
 const GH_AT_ONCE = 4, MEMO_MAX = 50, FAIL_MS = 5_000, REFRESH_MIN_MS = 2_000;
+// The Hub's planted-versions routes run `loki verify-pr --history planted ...` in the repository's clone. plantedCli is an object so a fixture can
+// replace run. A status that is not zero keeps stderr too (the command's own words); exit null means no status: not run, signalled, or past the buffer.
+const lokiBin = ["../../../bin/loki", "../../../../bin/loki"].map((p) => join(import.meta.dir, p)).find((p) => existsSync(p)) ?? "loki"; // as serve.ts
+export const plantedCli = {
+  run: (argv: string[], cwd: string): Promise<{ exit: number | null; out: string }> => new Promise((done) => {
+    execFile(lokiBin, argv, { cwd, env: { ...childEnv(), GH_HOST: "github.com" }, encoding: "utf8", shell: false, maxBuffer: 64 * 1024 * 1024 }, (e, stdout, stderr) => {
+      if (!e) return done({ exit: 0, out: String(stdout) });
+      const code: unknown = e.code;
+      if (typeof code === "number") return done({ exit: code, out: `${stdout}${stderr}` });
+      done({ exit: null, out: code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "The command printed more than the Hub can hold, so no answer is shown." : "The loki command could not be run, or it was stopped before it finished." });
+    });
+  }),
+};
+const PLANTED_STATES = new Set(["none", "running", "stopping", "stopped", "done"]);
+const PLANTED_KEYS = ["repo", "state", "sentence", "prs", "prs_done", "not_made", "rows", "per_version_s"];
+/** A loki from before the planted command answers with a usage text that does not name it. */
+const noPlanted = (r: { exit: number | null; out: string }): boolean => r.exit !== 0 && /^Usage:|unknown (command|option)/im.test(r.out) && !/\bplanted\b/.test(r.out);
+const UPDATE_LOKI = "This copy of loki cannot plant versions yet. Update Loki on this machine.";
+function plantedStatus(r: { exit: number | null; out: string }): Record<string, unknown> | null {
+  if (r.exit !== 0) return null;
+  try {
+    const j: unknown = JSON.parse(r.out);
+    if (!j || typeof j !== "object" || Array.isArray(j)) return null;
+    const o = j as Record<string, unknown>;
+    return PLANTED_KEYS.every((k) => k in o) && typeof o.repo === "string" && typeof o.sentence === "string" && PLANTED_STATES.has(o.state as string) ? o : null;
+  } catch { return null; }
+}
+
 /** The folder of this machine that is a clone of github.com owner/name, found by its origin (the folder may be named anything). Null without one. */
 async function checkoutOf(db: Db, repo: string): Promise<string | null> {
   const want = repo.toLowerCase();
@@ -932,7 +1024,8 @@ export function mountVerifyPr(act: Hono, db: Db, peerIsLoopback: (c: Context) =>
     active++;
     try { return await ghRaw(argv); } finally { active--; waiting.shift()?.(); }
   };
-  const repoArg = (c: Context): string | null => { const r = (c.req.query("repo") ?? "").trim(); return OWNER_NAME.test(r) && r.split("/").length === 2 ? r : null; };
+  const repoName = (v: unknown): string | null => { const r = typeof v === "string" ? v.trim() : ""; return OWNER_NAME.test(r) && r.split("/").length === 2 ? r : null; };
+  const repoArg = (c: Context): string | null => repoName(c.req.query("repo"));
   const BAD = { error: "give repo as owner/name, for example asklokesh/loki-mode" };
   // Plain GETs, so any web page the person has open could start gh here: a browser that says the request came from another site is refused, and the
   // answers are kept (a failure for a few seconds, an answer for CHECKS_TTL_MS) and shared while one is on its way.
@@ -960,6 +1053,45 @@ export function mountVerifyPr(act: Hono, db: Db, peerIsLoopback: (c: Context) =>
   // One-use selection references live only in this Hub. They confer no access
   // without the same owner check and a fresh read of both revisions.
   const handoffs = new Map<string, { id: string; expires: number; pins: string; retried?: boolean; busy?: boolean }>();
+  const NO_CLONE = { state: "no_checkout", say: "Add this repository to this machine to plant versions in it." };
+  act.get("/v1/verify-pr/planted", async (c) => {
+    const no = refuse(c); if (no) return no;
+    c.header("Cache-Control", "no-store");
+    const repo = repoArg(c);
+    if (!repo) return c.json(BAD, 400);
+    const actor = currentActor();
+    if (actor && actor.kind !== "owner" && actor.repos && !actor.repos.includes(repo.toLowerCase())) return c.json({ error: "Repository access denied." }, 403);
+    const dir = await checkoutOf(db, repo);
+    if (!dir) return c.json(NO_CLONE);
+    const r = await plantedCli.run(["verify-pr", "--history", "planted", "status", repo, "--json"], dir);
+    const status = plantedStatus(r);
+    if (status) return c.json(status);
+    return c.json({ error: noPlanted(r) ? UPDATE_LOKI : r.exit === null ? r.out : "Loki could not report the planted versions of this repository." }, 502);
+  });
+  // Start and stop. Nothing here posts to a code host; every request that reaches the handler leaves one audit row.
+  const plantedPost = (stop: boolean) => async (c: Context): Promise<Response> => {
+    let target = "";
+    const answer = (status: 200 | 400 | 403 | 502, body: Record<string, unknown>, result: string): Response => {
+      audit(db, { kind: "verify.planted", target, result, detail: `${stop ? "stop: " : "start: "}${String(body.said ?? body.say ?? body.error ?? "")}`.slice(0, 500) });
+      return c.json(body, status);
+    };
+    const no = refuse(c);
+    if (no) { answer(403, {}, "refused"); return no; }
+    if (currentActor()?.kind !== "owner") return answer(403, { error: "A local owner must do this on this machine." }, "refused");
+    const body = await c.req.json().catch(() => null) as { repo?: unknown; n?: unknown } | null;
+    const repo = repoName(body?.repo), n = stop ? undefined : body?.n;
+    if (!repo) return answer(400, BAD, "refused");
+    target = repo;
+    if (n !== undefined && !(typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 200)) return answer(400, { error: "give n as a whole number from 1 to 200" }, "refused");
+    const dir = await checkoutOf(db, repo);
+    if (!dir) return answer(200, NO_CLONE, "refused");
+    const r = await plantedCli.run(["verify-pr", "--history", "planted", ...(stop ? ["stop"] : n === undefined ? [] : [String(n)]), repo], dir);
+    if (noPlanted(r)) return answer(502, { error: UPDATE_LOKI }, "failed");
+    if (r.exit === null) return answer(502, { error: r.out }, "failed");
+    return answer(200, { ok: r.exit === 0, said: r.out }, r.exit !== 0 ? "refused" : stop ? "stopped" : "started");
+  };
+  act.post("/v1/verify-pr/planted", plantedPost(false));
+  act.post("/v1/verify-pr/planted/stop", plantedPost(true));
   // Match verify-pr's pinned read. The PR's base.sha is not necessarily the live target tip.
   act.get("/v1/verify-pr/preview", async (c) => {
     const no = refuse(c); if (no) return no;
@@ -1170,7 +1302,7 @@ export function mountRepos(act: Hono, db: Db, peerIsLoopback: (c: Context) => bo
   });
   // default_repo is the folder name of the directory the service was launched from (what a run with no repo chip uses); the path itself is never sent.
   const defaultRepo = repoDir ? basename(resolve(repoDir)) || null : null;
-  act.get("/v1/repos", (c) => peerIsLoopback(c) ? c.json({ repos: repoNames(db), default_repo: defaultRepo }) : c.json({ error: "loopback only" }, 403));
+  act.get("/v1/repos", (c) => { if (!peerIsLoopback(c)) return c.json({ error: "loopback only" }, 403); const added = addedRepos(db); return c.json({ repos: repoNames(db), default_repo: defaultRepo, ...(added.length ? { added } : {}) }); });
 }
 
 // ---- D3 accuracy ledger: what later happened to each pull request a Change opened (pr_outcomes, migration 0013) ----

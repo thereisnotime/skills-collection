@@ -62,7 +62,7 @@ optional  update check        [on]  disable: LOKI_AIRGAP=true or export LOKI_NO_
 ```
 
 It judges the provider `loki start` would use (the project's saved
-`loki provider set` choice, else `LOKI_PROVIDER`), and runs on both the default
+`loki config set provider` choice, else `LOKI_PROVIDER`), and runs on both the default
 route and `LOKI_LEGACY_BASH=1`. `--json` gives the same inventory for scripts.
 It covers the egress the engine configures, and names what it does not audit
 because it depends on the project: package installs (the app runner's npm, pip
@@ -72,18 +72,16 @@ pre-install them, since a failed `npx` fetch fails that gate) and the delegate
 PR (`git push` and `gh pr create` after a successful run when `gh` is
 installed; `LOKI_DELEGATE_PR=0` turns it off).
 
-With a non-claude provider selected, `loki start` on the default (bash) route
-and `loki quickstart` never prompt the `claude` CLI, even when one is
-installed: PRD enrichment, done recognition, the council voters, the USAGE.md
-refresh and the quickstart intent check fall back to their deterministic
-paths.
-`LOKI_ALLOW_CLAUDE_SIDECALLS=1` restores those claude calls, and the audit then lists them as REQUIRED egress, so it cannot read air-gap ready.
+With a non-claude provider selected, engine side-calls never prompt the
+`claude` CLI, even when one is installed.
+`LOKI_ALLOW_CLAUDE_SIDECALLS=1` restores those calls, and the audit then lists them as REQUIRED egress, so it cannot read air-gap ready.
 
 **We cannot run a build with no model at all.** Nobody can. What we can do is
 let you point at a model you host. Only a local-weights provider clears the
 required line: opencode with an `ollama/` or `lmstudio/` model
 id in its own variable (for example
-`LOKI_OPENCODE_MODEL=ollama/qwen2.5-coder`). An Ollama cloud model (a `:cloud`
+`LOKI_OPENCODE_MODEL=ollama/qwen2.5-coder`), or Loki's own loop pointed at a
+server on this machine. An Ollama cloud model (a `:cloud`
 or `-cloud` tag) runs on ollama.com and is still reported as required. The
 verdict comes from the model id; the audit does not read where your Ollama or
 LM Studio endpoint listens, so confirm that yourself. Loki's own loop needs no agent program and no opencode settings: point it at your
@@ -118,8 +116,8 @@ The audit also lists the outside hosts that Loki's code names itself, under
 "Hosts written into Loki's code" (`fixed_hosts` in `--json`): what each is for,
 how to switch it off, and whether this environment has switched it off. A host
 is called only when its feature is used. `LOKI_AIRGAP=true` stops the update
-check, telemetry (the command line, the loki-seal hook and
-the welcome page; crash reports are still written on the machine), the public hole lookups and the Sigstore key fetch. It does
+check, telemetry (the command line and the loki-seal hook;
+crash reports are still written on the machine), the public hole lookups and the Sigstore key fetch. It does
 not block the rest:
 
 - Code host reads and writes (`gh`, `git`) are listed, not blocked, because a
@@ -167,6 +165,9 @@ The profile runs one Control Plane on a SQLite file, persistence on. Sign-in thr
 identity provider inside your network works there; a Postgres store and several
 Control Planes are set up with the Hub chart (docs/control-plane-container.md).
 
+To carry the images and the chart in, and to check the cluster before installing, use
+`deploy/helm/cluster.py` ([how](../deploy/helm/README.md#install-with-no-network)).
+
 `deploy/helm/autonomi/values-airgap.yaml`, layered on `values-enterprise.yaml`,
 installs the Control Plane only (no worker). Every outbound reach we found at
 install or start, and what the profile does about each:
@@ -187,7 +188,7 @@ install or start, and what the profile does about each:
 | OTEL (`config.otelEndpoint`) | only when configured | the render refuses a host not in `airgap.allowedHosts` (exception: `profile.allow.unlistedHosts`) |
 | Slack, Teams, Jira, syslog, webhooks | only when configured through `extraEnv` | not checked by the render (env names vary); `loki doctor --airgap` names each one that is set |
 | Delegate PR, issue mode, app runner, quality-gate `npx`, dashboard venv | worker builds | not in this profile (no worker); switches as listed above: `LOKI_DELEGATE_PR=0`, `LOKI_APP_RUNNER=false`, `LOKI_DASHBOARD=false`. Issue mode (`owner/repo#N`) needs GitHub |
-| Compose: the `autonomi` image `${LOKI_IMAGE:-asklokesh/loki-mode:latest}` | `docker compose up` | pulled from Docker Hub by the `latest` tag unless `LOKI_IMAGE` names your registry image by digest |
+| Compose: the `autonomi` image `asklokesh/loki-mode:latest` | `docker compose up` | pulled from Docker Hub by the `latest` tag. Add `-f docker-compose.yml -f docker-compose.enterprise.yml` and set `LOKI_IMAGE` to your registry image by digest; the base file alone ignores `LOKI_IMAGE` |
 | Compose: the base file's `build:` section (context `../..`, `docker/Dockerfile`) | `docker compose up` when the image is not present, or `docker compose build` | builds the image, which fetches from the hosts in the next row; pull or load the mirrored image first so no build runs |
 | Compose: the `observability` profile images `otel/opentelemetry-collector-contrib:0.96.0` and `jaegertracing/all-in-one:1.54` | `docker compose --profile observability up` | pulled from Docker Hub; not used by the enterprise override. Mirror them or leave the profile off |
 | Image build (`docker/Dockerfile` fetches from NodeSource, GitHub, bun.sh, claude.ai, PyPI, npm) | build, not install or start | build the image where it can reach those, then mirror it into your registry |

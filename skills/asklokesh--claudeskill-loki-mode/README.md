@@ -9,7 +9,7 @@
 
 <p align="center">by <a href="https://www.autonomi.dev/">Autonomi</a></p>
 
-<p align="center"><b>The verifiable software factory. Give it an issue. Get back a pull request, with a signed record of what was checked.</b></p>
+<p align="center"><b>Issue in, pull request out. Give it an issue. Get back a pull request, with a signed record of what was checked.</b></p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/loki-mode"><img src="https://img.shields.io/npm/v/loki-mode?style=flat-square&color=6D3AE8&labelColor=0E0E0E&label=npm" alt="npm version"></a>
@@ -44,10 +44,6 @@ loki tour
 
 A sample receipt that passes, and an altered copy that gets caught. No account, no key, no cost.
 
-Want to see a change reach a test store? Run `loki tour --delivery`. Watch three local pull requests merge in order,
-check the stock shown to shoppers, then watch both test environments roll back. The coding replies and host are
-simulated. [Requirements and what the tour proves](docs/DEPLOYMENT.md#try-the-whole-flow-locally).
-
 **3. Go to your project and say what you want**
 
 ```bash
@@ -58,6 +54,10 @@ loki start "add a dark mode switch to the settings page"
 That is all. Loki plans the change, builds it on a branch of its own, runs the checks and opens a pull request for you to read. It uses the [Claude Code](https://docs.claude.com/en/docs/claude-code) login you already have. If something is missing, `loki doctor --fix` tells you what.
 
 Start with a small issue whose answer you know. NOT PROVEN is common and does not mean the change is wrong: Loki names what is missing.
+
+## When it stops
+
+Each run ends with one block: what is done, what is left, whose turn it is and the one next step. To find it again, run `loki` or `loki status` in your project. If Loki asked a question, answer with `loki start --answer "..."`. If something on your computer is missing, `loki doctor` names the fix.
 
 ## Start from what you have
 
@@ -99,7 +99,7 @@ Use **Work** to read a change alongside the workstream. Open **Live** to check w
 
 **A result you can check.** Use `loki verify` to check the saved receipt offline. A missing or unreadable signing key can leave a receipt `UNSIGNED`. A valid signature authenticates the record. Read the outcome separately to see what passed. Use `loki receipt card` to share a picture or PDF.
 
-**A way back.** `loki undo` takes a run back.
+**A way back.** `LOKI_UNDO=1 loki undo <run-id>` takes a run back. `--plan` previews it.
 
 ## How it works
 
@@ -118,6 +118,8 @@ Use **Work** to read a change alongside the workstream. Open **Live** to check w
 
 ## Everyday commands
 
+In a terminal you only need `loki` and your own words: `loki fix the login bug`, `loki "how do refunds work?"`, `loki check my changes`. `loki` alone says what needs you now and the next step. `loki --why fix the login bug` says what it would do and why, and starts nothing.
+
 | Command | What it does |
 |---|---|
 | `loki start` | Start work |
@@ -125,11 +127,11 @@ Use **Work** to read a change alongside the workstream. Open **Live** to check w
 | `loki dashboard` | Open the Hub |
 | `loki chat` | Talk it through, then build |
 | `loki stop` | Stop the work |
-| `loki undo` | Take a run back |
+| `loki undo` | Plan or apply an undo of a run (applying needs `LOKI_UNDO=1`) |
 | `loki verify` | Check a result again |
 | `loki start --answer "..."` | Answer a question Loki asked |
 
-`loki help` shows the rest, and every command is in the [reference](docs/CLI-REFERENCE.md).
+`loki help all` shows the rest, and every command is in the [reference](docs/CLI-REFERENCE.md).
 
 With `loki start`, `--no-pr` leaves pull requests unopened. The run can still use a model provider. With `--max-cost 5`, Loki stops starting more work once it detects five dollars of reported spend. In-flight charges can take the bill above that amount. See [cost controls](docs/cost-controls.md).
 
@@ -203,7 +205,7 @@ What was shown to work with each one is on the [coding agents page](docs/coding-
 
 <br>
 
-- **MCP server** offers up to [41 tools](docs/dev/mcp-capabilities.md). Install it with `loki mcp install --client claude`, or `cursor`, `vscode`, `windsurf`. One click: [Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=loki-mode&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxva2ktbW9kZSIsIm1jcCJdfQ==), [VS Code](vscode:mcp/install?%7B%22name%22%3A%22loki-mode%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22loki-mode%22%2C%22mcp%22%5D%7D).
+- **MCP server** offers up to [46 tools](docs/dev/mcp-capabilities.md). Install it with `loki mcp install --client claude`, or `cursor`, `vscode`, `windsurf`. One click: [Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=loki-mode&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxva2ktbW9kZSIsIm1jcCJdfQ==), [VS Code](vscode:mcp/install?%7B%22name%22%3A%22loki-mode%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22loki-mode%22%2C%22mcp%22%5D%7D).
 - **Claude Code plugin**: `claude plugin marketplace add asklokesh/loki-mode`, then `claude plugin install loki-mode@loki-mode`.
 - **[loki-seal](packages/loki-seal/README.md)**, from the same marketplace: refuses "done" while tests are red, in Claude Code.
 

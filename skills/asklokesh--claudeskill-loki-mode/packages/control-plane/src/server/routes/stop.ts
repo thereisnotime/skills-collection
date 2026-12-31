@@ -1,12 +1,15 @@
 // POST /v1/stop, GET /v1/stop, POST /v1/stop/:id/lift (13.4.0 contract section 6). New file: no route owned a Hub-wide stop. Registered by the hub lane
 // in routes/index.ts; auth.ts declares the scopes (fleet:stop, runs:read, org:admin). The handlers refuse again themselves, so a missing scope row is never
 // the only wall: an agent's credential, a token of another organisation, scope all for a non-owner, and a lift by anything but a person.
+// Also GET /v1/programs/:id/reach and /if-stopped, read-only, asked before a goal is launched or stopped: the goal read's own walls (this machine, the
+// same origin, the owner, the folder found as routes/programs.ts finds it), so they answer nobody that read would refuse.
 import { userInfo } from "node:os";
 import type { Context } from "hono";
 import { personOf } from "../../../../../loki-ts/src/ship/ledger.ts";
 import { tenantOf } from "../../db/tenancy.ts";
 import { actorLabel, currentActor } from "../actor.ts";
 import { isAgentActor } from "../agent_actor.ts";
+import { goalReach, goalStopEffects, type ReadGoal } from "../goal_reach.ts";
 import { reposToStop, stopDelivery } from "../follow.ts";
 import { runCollect } from "../spawn.ts";
 import type { RouteCtx } from "./index.ts";
@@ -15,11 +18,14 @@ import { endLooks } from "./looks.ts";
 import { endChecks } from "./proof_page.ts";
 import { stopScans } from "./org_ready.ts";
 import { endPractices } from "./practice.ts";
+import { locate } from "./programs.ts";
 import { sameOrigin } from "./session_control.ts";
 import { liftStop, listStops, openStopOf, StopConflict, stopNow, type StopDriver, type StopKind } from "../stopper.ts";
 
 const MAX_BODY = 4_000;
 const ID_RE = /^stp_[0-9a-f]{16}$/;
+// The lift route alone also takes the UUID form: `loki control restore` and the failed-over-database stop wrote it, and a Hub holding one must still be able to lift it.
+const LIFT_ID_RE = /^(stp_[0-9a-f]{16}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 const TARGET_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 
 /** The box driver of this Hub, or null. A test sets one with setStopDriver; otherwise the box lane's openDriver reads the environment. */
@@ -143,6 +149,18 @@ export function mount(ctx: RouteCtx): void {
     }
   });
 
+  // the owner's, as the goal read is (auth.ts "machine"), and refused here again
+  for (const [path, answer] of [["reach", goalReach], ["if-stopped", goalStopEffects]] as const) ctx.act.get(`/v1/programs/:id/${path}`, (c) => {
+    if (!ctx.peerIsLoopback(c)) return refuse(c, 403, "Goals are read from the folders on the machine that serves the Hub, so open the Hub there.", "loopback_only");
+    const no = prelude(c, false); if (no) return no;
+    const a = currentActor();
+    if (a && a.kind !== "owner") return refuse(c, 403, "a goal is read by the Hub's owner", "owner_only");
+    const id = c.req.param("id") ?? "", f = locate(ctx.db, ctx.repoDir, id, c.req.query("repo"));
+    if ("error" in f) return refuse(c, f.status as 404 | 409, f.error, f.code);
+    c.header("Cache-Control", "no-store");
+    return c.json(answer(ctx, id, f as ReadGoal), 200);
+  });
+
   app.get("/v1/stop", (c) => {
     const no = prelude(c, false); if (no) return no;
     const a = currentActor();
@@ -157,7 +175,7 @@ export function mount(ctx: RouteCtx): void {
     const person = !a || a.kind === "owner" || (a.kind === "user" && !isAgentActor(a) && a.scopes.includes("org:admin"));
     if (!person) return c.json({ error: "only a person lifts a stop", code: "person_only" }, 403);
     const id = c.req.param("id");
-    if (!ID_RE.test(id)) return refuse(c, 404, "no such stop", "not_found");
+    if (!LIFT_ID_RE.test(id)) return refuse(c, 404, "no such stop", "not_found");
     const row = sqlite.query("select org_id o, kind k from stops where id = ?").get(id) as { o: string | null; k: string } | null;
     if (!row) return refuse(c, 404, "no such stop", "not_found");
     const own = a && a.kind !== "owner" ? a.orgId : null;

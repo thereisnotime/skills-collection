@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Montrics through the real Hub app: 25 runs made by hand in three organisations, then the page, its rows, its split and its settings asked as each person would ask.
 // What each leg holds to (a leg turns red only on its own plant):
 //   M1 every figure the page shows has n equal to the total of the rows its address lists, for the owner and for each of the three organisations
@@ -380,6 +381,12 @@ for (const [who, token] of askers) {
   for (const [id, evs] of Object.entries(logs)) { const d = join(repo, ".loki/runs", id); mkdirSync(d, { recursive: true }); writeFileSync(join(d, "events.jsonl"), `${evs.map((e) => JSON.stringify(e)).join("\n")}\n`); await ingest(l, "src-local", id, evs); }
   const here = local.localFacts(repo, NOW), there = mf.factsOf(l.db, undefined, NOW), MS = ["waiting", "not_delivered", "finished_no_pr", "sessions", "spent"];
   say("M7 this checkout with no Hub counts the same logs as the Hub", MS.every((m) => JSON.stringify(ids(here, m)) === JSON.stringify(ids(there, m))) && ids(here, "waiting").length > 0 && !ids(here, "sessions").includes("cmd"), MS.map((m) => [m, ids(here, m), ids(there, m)]));
+  // a long goal's part run names its goal only in its change id. Plant: local.ts without goalOfChange: null.
+  const goalDir = join(scratch, "goal-checkout"), part = join(goalDir, ".loki/runs/part-l"), goal = "cd".repeat(8);
+  mkdirSync(part, { recursive: true });
+  writeFileSync(join(part, "events.jsonl"), `${eventsOf("part-l", "red/api", "failed", 2, { change_id: `program-${goal}` }).map((e) => JSON.stringify(e)).join("\n")}\n`);
+  const parts = local.localFacts(goalDir, NOW).pieces;
+  say("M7 with no Hub a long goal's part run is counted under its goal", parts.length === 1 && parts[0].goal_id === goal, parts.map((p: any) => p.goal_id));
   // a run that arrives shows at once, in Needs you and here
   const waitsNow = async (): Promise<[number, number]> => [(await call(h, "GET", "/v1/montrics", "owner-token")).body.six[2].n, (await call(h, "GET", "/v1/needs", "owner-token")).body.total];
   const w0 = await waitsNow(); await ingest(h, "src-new", "new-1", eventsOf("new-1", "red/api", "failed", 1)); const w1 = await waitsNow();
@@ -438,10 +445,11 @@ for (const [who, token] of askers) {
   const here = (repo: string): { dir: string; rec: string } => { const dir = join(scratch, `ship-${repo.replace("/", "-")}`); mkdirSync(dir, { recursive: true }); git(dir, "init", "-q"); git(dir, "remote", "add", "origin", `https://github.com/${repo}.git`); return { dir, rec: rr.repoRecord(dir, { env: process.env }).dir }; };
   const red = here("red/api"), blue = here("blue/api"), C = ["a", "b", "c", "d", "e"].map((x) => x.repeat(40)), tid = "cd".repeat(16);
   let k = 0;
-  const put = (rec: string, kind: string, commit: string, when: string, environment: string, end: string, now: { commit: string; state: string } | null, more: Record<string, unknown> = {}): void =>
-    void ledger.appendShip(rec, { id: `ship-${++k}`, kind, at: when, target: "web", environment, commit, by: null, data: { end, now: now ? { ...now, healthy: true, url: null } : null, ids: { goal: null, work: null, run: null, session: null }, trace_id: null, ...more } });
+  const put = (rec: string, kind: string, commit: string, when: string, environment: string, end: string, now: { commit: string; state: string } | null, more: Record<string, unknown> = {}, exact?: string): void =>
+    void ledger.appendShip(rec, { id: `ship-${++k}`, ...(exact ? { id: exact } : {}), kind, at: when, target: "web", environment, commit, by: null, data: { end, now: now ? { ...now, healthy: true, url: null } : null, ids: { goal: null, work: null, run: null, session: null }, trace_id: null, ...more } });
   const live = (c: string) => ({ commit: c, state: "live" }), held = (c: string) => ({ commit: c, state: "held" });
-  put(red.rec, "deploy", C[0]!, at(9), "production", "accepted", live(C[0]!), { ids: { goal: null, work: null, run: "ship-run", session: null }, trace_id: tid });
+  const exact = "ship-20300101T000000Z-001234";
+  put(red.rec, "deploy", C[0]!, at(9), "production", "accepted", live(C[0]!), { ids: { goal: null, work: null, run: "ship-run", session: null }, trace_id: tid }, exact);
   put(red.rec, "deploy", C[1]!, at(8), "production", "rolled back", live(C[0]!), { rolled_back: { ok: true } });
   put(red.rec, "deploy", C[2]!, at(7), "production", "accepted", live(C[2]!)); put(red.rec, "rollback", C[2]!, at(6), "production", "rolled back", live(C[0]!));
   put(red.rec, "deploy", C[3]!, at(5), "staging", "held", held(C[3]!)); put(red.rec, "deploy", C[4]!, at(4), "staging", "held", held(C[4]!));
@@ -450,13 +458,18 @@ for (const [who, token] of askers) {
   put(blue.rec, "deploy", C[0]!, at(5), "production", "accepted", live(C[0]!));
   const { a: h, tokens: t } = hub({ repoDir: red.dir }); rr.registerCheckout(blue.rec, blue.dir, "user");
   await ingest(h, "src-ship", "ship-run", eventsOf("ship-run", "red/api", "verified_no_pr", 10, { trace_id: tid }));
-  // the same two acts told to a Change, as delivery recording does: the deploy of another machine is one more, the take-back already known is not
+  // Change projections without independent scope stay unclassified, including
+  // a timestamp-only match and a report on a known local preview.
   const told = (changeId: string, deployStatus: string, deployAt: string) => ({ changeId, orgId: "red", repo: "red/api", status: "deployed", runCount: 1, tampered: 0, partialUsd: 0, measuredSessions: 0, totalSessions: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, decisionCount: 0, approvalCount: 0, deployStatus, deployEnv: "production", deployAt });
-  h.db.insert(schema.changes).values([told("chg-known", "rolled_back", at(6)), told("chg-far", "succeeded", at(1))]).run();
+  h.db.insert(schema.changes).values([told("chg-known", "rolled_back", at(6)), told("chg-far", "succeeded", at(1)),
+    { ...told("chg-local-preview", "succeeded", at(3)), deployEnv: "preview" }]).run();
   const page = async (tok: string): Promise<any> => (await call(h, "GET", "/v1/montrics", tok)).body.deploys, red1 = await page(t.ann!), n = (d: any) => [d.made.n, d.taken_back.n, d.held.n];
-  say("M9 deploys, take-backs and held ones are counted once each from the ship record and the Changes; a rehearsal and a program's own line are none", JSON.stringify(n(red1)) === JSON.stringify([6, 2, 1]), red1);
+  say("M9 only confirmed deployment records count as deploys, take-backs and holds", JSON.stringify(n(red1)) === JSON.stringify([5, 2, 1]), red1);
   const rows = (await call(h, "GET", red1.made.rows, t.ann!)).body, of = (r: string) => rows.rows.filter((x: any) => x.result === r).length, back = (await call(h, "GET", red1.taken_back.rows, t.ann!)).body, wait = (await call(h, "GET", red1.held.rows, t.ann!)).body;
-  say("M9 each number is its rows, with what became of each, and the deploy of a run opens that run and its trace", rows.total === 6 && back.total === 2 && wait.total === 1 && of("live") === 2 && of("taken back") === 2 && of("held for a yes") === 1 && of("replaced") === 1 && rows.rows.some((x: any) => x.run_id === "ship-run" && x.trace_id === tid), rows);
+  say("M9 each number is its rows, with what became of each, and the deploy of a run opens that run and its trace", rows.total === 5 && back.total === 2 && wait.total === 1 && of("accepted") === 1 && of("taken back") === 2 && of("held for a yes") === 1 && of("replaced") === 1 && rows.rows.some((x: any) => x.run_id === "ship-run" && x.trace_id === tid), rows);
+  say("M9 scoped signed deployment exposes exact history identity, while a legacy Change cannot impersonate it or promote rehearsal",
+    JSON.stringify(rows.rows.find((x: any) => x.id === exact)?.deployment) === JSON.stringify({ repo: "github.com/red/api", environment: "production", id: exact }) &&
+      !rows.rows.some((x: any) => x.id === "chg-far" || x.id === "chg-local-preview"), rows);
   const cat = await page(t.cat!), dan = await page(t.dan!);
   say("M9 an organisation counts only its own, and one with nothing held says 0 only where a record was read", JSON.stringify(n(cat)) === JSON.stringify([1, 0, 0]) && !JSON.stringify((await call(h, "GET", cat.made.rows, t.cat!)).body).includes("red/api") && dan.made.n === 0, [n(cat), n(dan)]);
   const tr = (await call(h, "GET", "/v1/runs/src-ship/ship-run/trace", t.ann!)).body;
@@ -466,6 +479,128 @@ for (const [who, token] of askers) {
   say("M9 the trace reports event continuity separately from tool coverage", tr.recording?.sequence === "continuous" && tr.recording.ended && tr.recording.tool_source === "none" && tr.recording.tools_reported === null, tr.recording);
   const local = await import(`${root}/loki-ts/src/measures/local.ts`), comp = await import(`${root}/loki-ts/src/measures/compute.ts`), lf = local.localFacts(red.dir, NOW), per = { from: at(30), to: at(-1) };
   say("M9 this checkout with no Hub counts the same ship record", JSON.stringify(["deploys", "rollbacks", "deploys_held"].map((x) => comp.rowsOf(x, lf, {}, per).length)) === JSON.stringify([5, 2, 1]), lf.deploys);
+  await ingest(h, "foreign-ship", "ship-run", eventsOf("ship-run", "blue/api", "verified_no_pr", 2, { trace_id: tid }));
+  const owned = await page("owner-token"), ownedRows = (await call(h, "GET", owned.made.rows, "owner-token")).body.rows;
+  const redMove = ownedRows.find((row: { id: string }) => row.id === exact);
+  say("M9 identical foreign run and trace identifiers cannot take over a signed public deployment",
+    redMove?.repo === "red/api" && redMove.source_id === "src-ship" && redMove.run_id === "ship-run", redMove);
+  say("M9 unclassified Change reports preserve their scoped count and exact date range outside signed counts",
+    red1.coverage?.state === "partial" && red1.coverage.reasons.includes("change_unconfirmed") && red1.made.change === null &&
+    red1.coverage.signed === 5 && red1.coverage.attributed_legacy === 0 &&
+    JSON.stringify(red1.coverage.unclassified) === JSON.stringify({ count: 3, first_at: at(6), last_at: at(1), reason: "change_unconfirmed" }), red1);
+  const reader = await page(t.bob!);
+  say("M9 admin and ordinary member see unclassified history separately from signed deployments and only in scope",
+    reader.coverage?.signed === 5 && reader.coverage.unclassified?.count === 3 && !cat.coverage?.unclassified, reader);
+  const csv = await call(h, "GET", "/v1/montrics.csv", t.ann!);
+  say("M9 CSV preserves the dated unclassified summary without adding any deployment rows",
+    csv.status === 200 && typeof csv.body === "string" && csv.body.includes(`unclassified_change_activity,Unclassified Change reports,3,Excluded from deployment and recovery counts,${at(6)},${at(1)},`) &&
+      csv.body.includes("deploys,Deploys,5,5 recorded,"), csv.body);
+
+  // Read the same production record and its subsequent rollback through both projections.
+  const { newRecord, projectDeliveryFacts, writeRecord } = await import(`${root}/loki-ts/src/ship/deliver.ts`);
+  const { shipRecords } = await import(`${cp}/server/routes/ship.ts`);
+  const repo = "release/clock", clock = here(repo), run = "clock-run", commit = C[0]!;
+  const events = eventsOf(run, repo, "merged_old", 5, { trace_id: tid });
+  const url = String(events.find(e => e.type === "pr.opened")!.data.url);
+  const folder = join(clock.dir, ".loki/runs", run);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "events.jsonl"), events.map(e => JSON.stringify(e)).join("\n") + "\n");
+  rr.appendOutcome(clock.rec, { v: 1, run_id: run, pr_url: url, read_at: at(1), verdict: "VERIFIED", state: "merged",
+    merged_at: at(4), delivered_head: commit, final_head: commit, reverted: false, checks: null, later_fix: false,
+    edit: { kind: "as-delivered", commits: 0, base_merges: 0, files: 0, added: 0, deleted: 0, names: [] },
+    review: { others: 1, approvals: 1, asked: 0, rounds: 0, own: 0, open_minutes: 60 } });
+  const ids = { goal: null, work: "clock-work", run, session: null }, pins = { ids, trace_id: tid };
+  const delivery = newRecord({ repo: "github.com/" + repo, change: url.split("/").pop(), pr_url: url, branch: "feature", base: "main",
+    title: "Clock", head: commit, run_id: run, ...pins, targets: ["web", "api"], now: new Date(at(5)) });
+  const liveRecord = { ...delivery, state: "taken_back", merged_at: at(4), merge_commit: commit, live_at: at(4, 20),
+    ended_at: at(4, 25), done: [`deploy_production:web:${commit}`] };
+  const uncertain = (minutes: number, target = "web", environment = "production", build = commit, link = pins) =>
+    ledger.appendShip(clock.rec, { id: "gitops-clock-" + minutes, kind: "deploy", at: at(4, minutes), target, environment,
+      commit: build, by: null, data: { ...link, provider: "gitops", end: "held", checks: {}, now: held(build) } });
+  uncertain(-1);
+  uncertain(1, "api");
+  uncertain(2, "web", "staging");
+  uncertain(3, "web", "production", C[1]!);
+  uncertain(4, "web", "production", commit, { ...pins, trace_id: "77".repeat(16) });
+  uncertain(6, "web", "production", commit, { ...pins, ids: { ...ids, work: "other-work" } });
+  put(clock.rec, "deploy", commit, at(4, 20), "production", "accepted", live(commit), pins, "clock-original");
+  put(clock.rec, "rollback", commit, at(4, 25), "production", "rolled back", live(C[1]!), { ...pins, rolled_back_deploy: "clock-original" });
+  uncertain(30);
+  const observe = () => ({
+    fact: shipRecords().find((s: { repo: string | null }) => s.repo === repo)?.delivered[0],
+    stage: local.localStages(clock.dir, 30, NOW).rows.find((s: { key: string }) => s.key === "merged_to_live"),
+  });
+  const manual = observe();
+  say("M9 a manual acceptance retains its first-live time after rollback without a delivery record",
+    !manual.fact && manual.stage?.median_ms === 20 * 60_000, manual);
+  writeRecord(clock.rec, { ...liveRecord, production_attempts: undefined });
+  const prior = observe();
+  say("M9 unrelated GitOps attempts preserve production acceptance time and rollback in the same run",
+    prior.fact?.live_at === at(4, 20) && prior.fact.taken_back && prior.stage?.median_ms === 20 * 60_000, prior);
+  const legacy = { ...liveRecord, production_attempts: undefined };
+  const retained = (rows: typeof legacy[]) => projectDeliveryFacts(legacy.repo, rows, ledger.readShipJournal(clock.rec).lines)
+    .map((fact: { live_at: string | null; taken_back: boolean }) => [fact.live_at, fact.taken_back]);
+  const second = { ...legacy, change: "second" };
+  const ambiguous = retained([legacy, second]);
+  const partial = retained([legacy, { ...second, done: [...second.done, `deploy_production:api:${commit}`] }]);
+  const foreign = retained([legacy, { ...second, repo: "github.com/foreign/api" }]);
+  const heldPair = [[null, true], [null, true]];
+  say("M9 one legacy deployment cannot satisfy two overlapping delivery records even with an unproved sibling target",
+    JSON.stringify(ambiguous) === JSON.stringify(heldPair) && JSON.stringify(partial) === JSON.stringify(heldPair) &&
+      JSON.stringify(foreign) === JSON.stringify([[legacy.live_at, true], [null, true]]), [ambiguous, partial, foreign]);
+  // A late journal entry describes an earlier uncertain attempt on this exact build and target.
+  uncertain(5);
+  const uncertainFirst = observe();
+  say("M9 a matching earlier GitOps attempt withholds first-live timing without erasing the known rollback",
+    uncertainFirst.fact?.live_at === null && uncertainFirst.fact.taken_back && uncertainFirst.stage?.n === 0 &&
+    uncertainFirst.stage.median_ms === null, uncertainFirst);
+
+  // A frozen attempt selects one journal chain, even among same-build attempts.
+  const pin = (n: number, minute: number, target = "web") => ({ target, commit,
+    attempt: `12345678-1234-4abc-abcd-${String(n).padStart(12, "0")}`, deploy: ledger.newShipId(new Date(at(4, minute))) });
+  type Pin = ReturnType<typeof pin>;
+  const append = (p: Pin, minute: number, end: "started" | "accepted", provider = "command", extra: Record<string, unknown> = {}) =>
+    ledger.appendShip(clock.rec, { id: p.deploy, kind: "deploy", at: at(4, minute), target: p.target,
+      environment: "production", commit, by: "operator", data: { ...pins, provider, rehearsal: false,
+        target_sha256: "e".repeat(64), delivery_attempt: p.attempt, end, ...extra,
+        now: { commit, state: end === "accepted" ? "live" : "unknown", healthy: end === "accepted", url: null } } });
+  const check = (name: string, attempts: Pin[], expectLive: number | false = false, both = false, observedAt = liveRecord.live_at) => {
+    writeRecord(clock.rec, { ...liveRecord, live_at: observedAt, production_attempts: attempts,
+      done: both ? [...liveRecord.done, `deploy_production:api:${commit}`] : liveRecord.done });
+    const seen = observe();
+    say("M9 production attempt " + name, seen.fact?.taken_back === true &&
+      seen.fact.live_at === (expectLive === false ? null : at(4, expectLive)) &&
+      seen.stage?.median_ms === (expectLive === false ? null : expectLive * 60_000), seen);
+  };
+  const original = pin(1, 10), reported = pin(2, 12), newer = pin(3, 31), peer = pin(4, 13, "api");
+  append(original, 10, "started");
+  append(reported, 12, "started", "gitops"); append(reported, 14, "accepted", "gitops");
+  append(newer, 31, "started"); append(newer, 32, "accepted");
+  check("missing terminal cannot borrow another deployment", [original]);
+  check("an accepted GitOps label alone is unconfirmed", [reported]);
+  check("a later verified deployment cannot move first-live backwards", [newer]);
+  append(original, 15, "started"); append(original, 18, "accepted");
+  check("exact signed placement survives independent attempts and rollback", [original], 18);
+  check("delayed worker discovery retains the original signed acceptance time", [original], 18, false, at(4, 45));
+  const pinned = { ...liveRecord, production_attempts: [original] };
+  const modernConflict = retained([pinned, { ...pinned, change: second.change }]);
+  const modernAndLegacy = retained([pinned, second]);
+  say("M9 modern placements require unique pins and cannot be borrowed by legacy delivery",
+    JSON.stringify(modernConflict) === JSON.stringify(heldPair) &&
+    JSON.stringify(modernAndLegacy) === JSON.stringify([[at(4, 18), true], [null, true]]),
+    [modernConflict, modernAndLegacy]);
+  check("empty pins cannot fall back to ordinary history", []);
+  check("a swapped deployment cannot inherit an accepted attempt", [{ ...original, deploy: newer.deploy }]);
+  check("a changed merge cannot inherit the original proof", [{ ...original, commit: C[1]! }]);
+  const changed = pin(5, 11);
+  append(changed, 11, "started"); append(changed, 18, "accepted", "command", { target_sha256: "1".repeat(64) });
+  check("changed target policy cannot corroborate the start", [changed]);
+  check("all production targets need proof", [original], false, true);
+  append(peer, 13, "started"); append(peer, 19, "accepted");
+  check("a different target cannot reuse the web placement", [{ ...original, target: "api" }, { ...peer, target: "web" }], false, true);
+  check("both original production placements corroborate first-live", [original, peer], 19, true);
+  append(original, 19, "accepted");
+  check("duplicate signed terminal leaves the outcome unknown", [original]);
 }
 
 // Two isolated team histories. Use the existing signed ship fixture and seed
@@ -490,20 +625,50 @@ for (const [who, token] of askers) {
       h.db.$client.query("update runs set attested=1, sig_checked=1 where source_id=? and run_id=?").run(source, id);
       const commit = (i ? "a" : "b").repeat(40), bad = i === failure;
       ledger.appendShip(rec, { id: org + "-deploy-" + i, at: at(day, lead[i]!), kind: "deploy", target: "web", environment: "production",
-        commit, by: null, data: { end: bad ? "held" : "accepted", verified: true, ids: { run: id },
-          now: { commit, state: bad ? "held" : "live", healthy: !bad, url: null } } });
+        commit, by: null, data: { end: "accepted", verified: true, ids: { run: id },
+          now: { commit, state: "live", healthy: true, url: null } } });
+      if (bad) {
+        const observed = at(day, lead[i]! + 2);
+        ledger.appendShip(rec, { id: org + "-incident-" + i, at: observed, kind: "journey", target: "web", environment: "production",
+          commit, by: null, data: { act: "reported", deploy: org + "-deploy-" + i, observed_at: observed, boundary_sha256: "1".repeat(64), sha256: "2".repeat(64),
+            payment_failure: { team, orders: ["3".repeat(64)] } } });
+        if (org === "blue") {
+          const later = at(day, lead[i]! + 3);
+          ledger.appendShip(rec, { id: org + "-second-incident-" + i, at: later, kind: "journey", target: "web", environment: "production",
+            commit, by: null, data: { act: "reported", deploy: org + "-deploy-" + i, observed_at: later,
+              boundary_sha256: "4".repeat(64), sha256: "5".repeat(64), payment_failure: { team, orders: ["6".repeat(64)] } } });
+        }
+      }
     }
+    return rec;
   };
-  await put("red", "alpha", [45, 15], 0);
-  await put("blue", "beta", [15, 45], 1);
+  const redRecord = await put("red", "alpha", [45, 15], 0);
+  const blueRecord = await put("blue", "beta", [15, 45], 1);
+  ledger.appendShip(blueRecord, { id: "synthetic-blue-move", at: at(4), kind: "deploy", target: "web", environment: "production",
+    commit: "a".repeat(40), by: null, data: { end: "accepted", scope: "offline_simulation", verified: true, ids: { run: "blue-run-1" } } });
   const read = async (team: string, token: string) => (await call(h, "GET",
     `/v1/montrics?team=${team}&from=${at(10)}&to=${at(1)}`, token)).body.delivery_baseline;
   const a = (await read("alpha", tokens.ann!))?.comparisons[0], b = (await read("beta", tokens.cat!))?.comparisons[0];
   say("team baseline keeps opposite trends separate", a?.delta?.delivery_minutes === -30 && b?.delta?.delivery_minutes === 30 &&
     a?.cohort.repo === "red/baseline" && b?.cohort.repo === "blue/baseline", [a, b]);
-  say("an unfinished incident supplies no recovery time", b?.current.recovery_minutes.missing === 1 &&
+  say("two signed open incidents on one accepted deployment count as one failed deployment", b?.current.failures.n === 1 && b?.current.failures.value === 1, b);
+  say("a rehearsal scope cannot add to the real deployment cohort even without a rehearsal flag", b?.current.deployments === 1, b);
+  say("unfinished incidents supply no recovery time", b?.current.recovery_minutes.missing === 1 &&
     b?.current.recovery_minutes.value === null && b?.delta?.recovery_minutes === null, b);
   say("no foreign comparison", await read("beta", tokens.ann!) === null && await read("alpha", tokens.bob!) === null);
+  const peerCheckout = join(scratch, "same-slug-enterprise");
+  mkdirSync(peerCheckout, { recursive: true });
+  execFileSync("git", ["-C", peerCheckout, "init", "-q"]);
+  execFileSync("git", ["-C", peerCheckout, "remote", "add", "origin", "https://github.enterprise.test/red/baseline.git"]);
+  rr.registerCheckout(redRecord, peerCheckout, "user");
+  const collisionOnly = await read("alpha", tokens.ann!);
+  say("a known same-slug enterprise checkout invalidates hostless comparison even without its own ship record",
+    collisionOnly?.partial && collisionOnly.missing.history === 1 && collisionOnly.comparisons.length === 0, collisionOnly);
+  const generalCollision = (await call(h, "GET", "/v1/montrics?repo=red%2Fbaseline", tokens.ann!)).body.deploys;
+  say("an ambiguous same-slug deployment rollup is explicitly unmeasured even without an enterprise ship journal",
+    generalCollision?.coverage?.state === "unavailable" && generalCollision.coverage.reasons.includes("repository_scope") &&
+    generalCollision.made.n === 0 && generalCollision.made.value === null, generalCollision);
+  execFileSync("git", ["-C", peerCheckout, "remote", "set-url", "origin", "https://github.com/red/baseline.git"]);
   const collision = await ingest(h, "blue-worker", "blue-run-0",
     [ev("blue-run-0", 1, at(15, 1), "stage.completed", { title: "Different intake" }, "intake")]);
   const conflicted = await read("beta", tokens.cat!);
@@ -513,7 +678,96 @@ for (const [who, token] of askers) {
   h.db.$client.query("update runs set sig_checked=0 where run_id='red-run-0'").run();
   const partial = await read("alpha", tokens.ann!);
   say("no inference from an unchecked baseline", partial?.missing.links === 1 && partial.comparisons[0]?.delta === null, partial);
+  ledger.appendShip(redRecord, { id: "wrong-host-deploy", at: at(4), kind: "deploy", target: "web", environment: "production",
+    commit: "a".repeat(40), by: null, data: { end: "accepted", verified: true,
+      incident_scope: { enrollment_id: "enterprise", host: "github.enterprise.test", repo: "red/baseline", org: "red",
+        team: "alpha", project: "project", app_id: 1, installation_id: 2, account_id: 3, repository_id: 4 } } });
+  const mixed = await read("alpha", tokens.ann!);
+  say("enrolled evidence in a public journal cannot silently become a healthy hostless comparison",
+    mixed?.partial && mixed.missing.history === 1 && mixed.comparisons.length === 0, mixed);
+  const generalMixed = (await call(h, "GET", "/v1/montrics?repo=red%2Fbaseline", tokens.ann!)).body.deploys;
+  say("general deployment rollup keeps enrolled lines out of the hostless public counts",
+    generalMixed?.coverage?.state === "unavailable" && generalMixed.made.value === null, generalMixed);
+  const appendBlue = (id: string, target: string, extra = {}) => ledger.appendShip(blueRecord, { id, at: at(4), kind: "deploy", target,
+    environment: "production", commit: "a".repeat(40), by: null, data: { end: "accepted", verified: true,
+      ids: { run: "blue-run-1" }, now: { commit: "a".repeat(40), state: "live", healthy: true, url: null }, ...extra } });
+  appendBlue("blue-foreign-trace", "web", { trace_id: "9".repeat(32) });
+  const wrongTrace = await read("beta", tokens.cat!);
+  say("a signed deployment naming a different trace cannot borrow the verified run of the same ID",
+    wrongTrace?.missing.links === 2 && wrongTrace.comparisons[0]?.current.deployments === 1, wrongTrace);
+  const forBlue = async () => (await call(h, "GET", `/v1/montrics?repo=blue%2Fbaseline&from=${at(19)}&to=${at(1)}`, tokens.cat!)).body.deploys;
+  const beforeDuplicate = await forBlue();
+  appendBlue("ambiguous-blue-move", "first-target");
+  appendBlue("ambiguous-blue-move", "second-target");
+  const duplicateBaseline = await read("beta", tokens.cat!), duplicateRollup = await forBlue();
+  say("duplicate signed terminal identity withdraws both target claims without hiding other deployments",
+    duplicateBaseline?.missing.history === 1 && duplicateBaseline.comparisons.length === 1 &&
+    duplicateRollup?.coverage?.reasons.includes("journal_unconfirmed") && duplicateRollup.made.n === beforeDuplicate?.made.n,
+    [duplicateBaseline, duplicateRollup]);
   h.close();
+}
+
+// Enterprise rollups use the same enrolled viewer and exact repository as the
+// incident reader; the provider seam answers only with a synthetic identity.
+{
+  const ledger = await import(`${root}/loki-ts/src/ship/ledger.ts`), rr = await import(`${root}/loki-ts/src/util/repo_record.ts`);
+  const dir = join(scratch, "enterprise-montrics"), repo = "red/payments", host = "github.enterprise.test";
+  const scope = { enrollment_id: "approved-read", org: "red", project: "payments", team: "billing", host, repo,
+    app_id: 1, installation_id: 2, account_id: 3, repository_id: 4 };
+  const key = `${host}/${repo}`;
+  mkdirSync(join(dir, ".loki"), { recursive: true });
+  execFileSync("git", ["-C", dir, "init", "-q"]);
+  execFileSync("git", ["-C", dir, "remote", "add", "origin", `https://${key}.git`]);
+  writeFileSync(join(dir, ".loki/policies.json"), JSON.stringify({ scope: { team: "billing" }, production: { targets: [] } }));
+  let revoked = false, changed = false, probes = 0;
+  const { a: h, tokens } = hub({ repoDir: dir, loopbackOnly: true,
+    incidentEnrollment: (viewer: { host: string; repo: string; org: string | null; user: string | null }) =>
+      !revoked && viewer.host === host && viewer.repo === repo &&
+      (viewer.org === null && viewer.user === null || viewer.org === "red" && ["ann", "bob"].includes(viewer.user ?? "")) ? scope : null,
+    incidentProvider: async (expected: typeof scope) => {
+      probes++;
+      return changed ? { ...expected, repository_id: expected.repository_id + 1 } : expected;
+    },
+  });
+  try {
+    tn.addProjectRepos(h.db, { orgId: scope.org, projectId: scope.project, repos: [repo] });
+    tn.createTeam(h.db, { orgId: scope.org, id: scope.team });
+    tn.addTeamRepos(h.db, { orgId: scope.org, teamId: scope.team, repos: [repo] });
+    tn.addTeamMember(h.db, { orgId: scope.org, teamId: scope.team, userId: "ann" });
+    tn.addTeamMember(h.db, { orgId: scope.org, teamId: scope.team, userId: "bob" });
+    const rootDir = rr.repoRecord(dir).dir, commit = "b".repeat(40);
+    const put = (when: string, enrollment: typeof scope, wrong = false) => {
+      const id = ledger.newShipId(new Date(when));
+      ledger.appendShip(rootDir, { kind: "deploy", id, at: when, target: "orders", environment: "staging", commit, by: null,
+        data: { end: "accepted", rehearsal: false, provider: "pipeline", statement: `deploys/${id}.json`, incident_scope: enrollment } });
+      ledger.writeStatement(rootDir, id, { kind: "deploy", id, end: "accepted", target: "orders", destination: "staging", head_sha: commit,
+        provider: "pipeline", rehearsal: false, finished_at: when, recorded_at: when,
+        incident_scope: wrong ? { ...enrollment, repository_id: enrollment.repository_id + 1 } : enrollment });
+    };
+    put(at(3), scope);
+    put(at(2), { ...scope, enrollment_id: "other-enrollment", repository_id: 40 });
+    const read = (token: string, requested = key) =>
+      call(h, "GET", `/v1/montrics/installation?repo=${encodeURIComponent(requested)}&from=${at(5)}&to=${at(1)}`, token);
+    const selected = await read(tokens.ann!), member = await read(tokens.bob!);
+    say("installation metrics report the same scoped signed count to an authorized administrator and member",
+      selected.status === 200 && member.status === 200 && selected.body.state === "recorded" && selected.body.counts.total === 1 &&
+      selected.body.counts.staging === 1 && JSON.stringify(selected.body) === JSON.stringify(member.body) &&
+      !JSON.stringify(selected.body).includes(scope.enrollment_id), selected.body);
+    const before = probes;
+    const foreign = await read(tokens.cat!), wrongHost = await read(tokens.ann!, "elsewhere.example.test/" + repo), hostless = await read(tokens.ann!, repo);
+    say("foreign tenant, different host and hostless selection cannot reveal installation counts or call the configured provider",
+      foreign.status === 403 && wrongHost.status === 403 && hostless.status === 400 && probes === before, [foreign.status, wrongHost.status, hostless.status]);
+    put(at(2, 1), scope, true);
+    const partial = await read(tokens.ann!);
+    say("a signed statement from another immutable repository does not qualify and explicitly limits coverage",
+      partial.status === 200 && partial.body.state === "partial" && partial.body.counts.total === 1, partial.body);
+    changed = true;
+    const providerChanged = await read(tokens.ann!);
+    changed = false; revoked = true;
+    const enrollmentRemoved = await read(tokens.ann!);
+    say("changed provider identity or withdrawn enrollment holds the same selection",
+      providerChanged.status === 403 && enrollmentRemoved.status === 403 && !providerChanged.body.counts && !enrollmentRemoved.body.counts);
+  } finally { h.close(); }
 }
 
 // ---- a removal is told in the period it happened in ----
@@ -549,6 +803,70 @@ for (const [who, token] of askers) {
   const { oneWait } = await import(`${root}/packages/control-plane/ui/src/components/Montrics.tsx`), text = "Loki delivered 4 pieces. 17 wait on people; the oldest has waited 29 hours. 5 were not delivered.";
   const all = oneWait(text, 23, false), some = oneWait(text, 23, true), none = oneWait("Nothing waits on people.", 2, false);
   say("patch 13.23.1: one number waits on people on Montrics", all.includes("23 wait on people; the oldest") && some.includes("17 wait on people in this choice") && none === "2 wait on people.", [all, some, none]);
+}
+// left behind on Montrics: a refusal drops the numbers, a small share is no percent, Remove only where the Hub allows it, and a printed copy says and shows the whole
+{
+  const m = await import(`${root}/packages/control-plane/ui/src/components/Montrics.tsx`);
+  const { renderToStaticMarkup } = await import(`${root}/packages/control-plane/ui/node_modules/react-dom/server.js`), { createElement } = await import(`${root}/packages/control-plane/ui/node_modules/react/index.js`);
+  const gone = [m.refused({ status: 404, code: "org_not_found" }), m.refused({ status: 403 }), m.refused({ status: 404 }), m.refused({ status: 500 })];
+  say("an organisation that left the company takes its numbers off the page", JSON.stringify(gone) === "[true,true,false,false]", gone);
+  const shares = [m.labelShare({ verified: 1, label_n: 2, label_rate: 0.5 }), m.labelShare({ verified: 5, label_n: 10, label_rate: 0.5 })];
+  say("a version's VERIFIED share of under 10 runs is no percent", JSON.stringify(shares) === JSON.stringify(["1 of 2 VERIFIED", "5 of 10 VERIFIED (50%)"]), shares);
+  const fig = (id: string) => ({ id, name: id, value: 1, n: 1, of: null, text: "1", note: "", change: null, rows: `/v1/montrics/rows?measure=${id}`, unmeasured: null });
+  const number = (org: string) => ({ org, goal: `g-${org}`, goal_name: null, metric: "sign-ups", source: "billing", value: 1, unit: "", measured_at: "2026-12-01T00:00:00Z", received_at: "2026-12-01T00:00:00Z", loki: null });
+  const page = { period: { from: "2026-11-22T00:00:00.000Z", to: "2026-12-22T00:00:00.000Z" }, days: 30, scope: { goal: "g-1" }, read_at: { now: "2026-12-21T12:00:00.000Z", runs: "2026-12-20T08:30:00.000Z", prs: null }, late: [], say: "",
+    six: ["delivered", "kept", "waiting", "not_delivered", "time_to_delivered", "spent"].map(fig), cost_per_delivered: "", cost_per_kept: "", activity: { sessions: fig("sessions"), pieces: 1, running: fig("running"), lost: fig("lost"), repositories: 1, people: 1 }, weeks: [],
+    causes: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ cause: `cause ${n}`, whose: "not known", n: 1, rows: "" })), waits: [], deploys: { made: fig("deploys"), taken_back: fig("rollbacks"), held: fig("held") }, time_buckets: [], removed: null,
+    check: { checked_at: null, differences: null, say: "" }, filters: { orgs: ["mine", "theirs"], teams: [], repos: [] }, people_names: false, definitions: [],
+    company: { rows: [number("mine"), number("theirs")], can: { remove: true } } };
+  const draw = (who: unknown): string => renderToStaticMarkup(createElement(m.MontricsView, { page, who, needs: null, asked: m.askedOf({}), q: m.questionOf(m.askedOf({})), here: {}, onOpen() {}, onFilter() {}, said: null, share() {}, csv() {} }));
+  const offers = (h: string): number => h.match(/>Remove<\/button>/g)?.length ?? 0;
+  const mine = draw({ kind: "user", org: "mine" }), owner = draw({ kind: "owner" }), one = offers(mine), all = offers(owner);
+  // a period with no work: the company's own numbers are still shown, under the words that say nothing happened; a choice with no number sent has no such table
+  const idle = { ...page, six: page.six.map((f: any) => ({ ...f, n: 0, value: 0, text: "0" })), activity: { ...page.activity, sessions: { ...fig("sessions"), n: 0, value: 0, text: "0" } } };
+  const quiet = (company: unknown): string => renderToStaticMarkup(createElement(m.MontricsView, { page: { ...idle, company }, needs: { count: 0, items: [] }, asked: m.askedOf({}), q: m.questionOf(m.askedOf({})), here: {}, onOpen() {}, onFilter() {}, said: null, share() {}, csv() {} }));
+  const shown = quiet(page.company), bare = quiet({ rows: [], can: { remove: true } });
+  say("with no work in the period the company's numbers are still shown", shown.includes("No work activity in this period") && shown.includes('data-testid="montrics-company"') && shown.includes("sign-ups: 1") && bare.includes("No work activity in this period") && !bare.includes('data-testid="montrics-company"'), [shown.includes("No work activity"), shown.includes("montrics-company"), bare.includes("montrics-company")]);
+  say("Remove is offered to an organisation's admin for its own numbers only", one > 0 && all === one * 2 && offers(draw({ kind: "user", org: "else" })) === 0, [one, all]);
+  say("a number whose goal this Hub does not know says so", mine.includes("Goal not on this Hub"));
+  say("the printed copy names the goal filter and the newest run data", m.printLine(page).includes(", one goal or wide change") && mine.includes("Newest run data 2026-12-20 08:30 UTC."), m.printLine(page));
+  const none = renderToStaticMarkup(createElement(m.MontricsView, { page: { ...page, read_at: { ...page.read_at, runs: page.read_at.now } }, needs: null, asked: m.askedOf({}), q: m.questionOf(m.askedOf({})), here: {}, onOpen() {}, onFilter() {}, said: null, share() {}, csv() {} }));
+  say("with no run data the time of the read is not called the newest run data", !none.includes("Newest run data"));
+  say("five causes of seven are called the top five", mine.includes("Top 5 of 7 causes."));
+  const blocks = [{ open: false }, { open: false }], shut = m.openForPrint({ querySelectorAll: () => blocks });
+  const during = blocks.map((b) => b.open); shut();
+  say("printing opens the folded sections and closes them after", during.every(Boolean) && blocks.every((b) => !b.open), [during, blocks]);
+}
+
+// Metrics by the week: the bounds, the five answers and the order of people.
+{
+  const m = await import(`${root}/packages/control-plane/ui/src/components/Montrics.tsx`);
+  const week = (a: Record<string, string>, iso: string): string[] => Object.values(m.periodOf(m.askedOf(a), Date.parse(iso))).map((x: any) => x.slice(0, 10));
+  say("week bounds: a Sunday night is still the week of its Monday, and Monday starts the next", JSON.stringify([week({ period: "week" }, "2026-12-27T23:59:59Z"), week({ period: "week" }, "2026-12-28T00:00:00Z")]) === JSON.stringify([["2026-12-21", "2026-12-28"], ["2026-12-28", "2027-01-04"]]), week({ period: "week" }, "2026-12-27T23:59:59Z"));
+  const bad = ["2026-12-15", "2026-13-01", "last", "2027-02-01"].map((w) => week({ period: "week", week: w }, "2026-12-30T12:00:00Z")[0]);
+  say("a week that is no Monday, no date or later than now is this week, and an earlier Monday is kept", bad.every((d) => d === "2026-12-28") && week({ period: "week", week: "2026-12-14" }, "2026-12-30T12:00:00Z")[0] === "2026-12-14" && m.askedOf({ period: "week", week: "2026-12-15" }).week === undefined, bad);
+  say("an old period=7 link still reads 7 days", JSON.stringify(week({ period: "7" }, "2026-12-30T12:00:00Z")) === JSON.stringify(["2026-12-24", "2026-12-31"]), week({ period: "7" }, "2026-12-30T12:00:00Z"));
+  const fig = (id: string, value: number | null, text: string, change: string | null = null) => ({ id, name: id, value, n: value ?? 0, of: null, text, note: "", change, rows: `/v1/montrics/rows?measure=${id}`, unmeasured: null });
+  const page = { six: [fig("delivered", 4, "4", "2 more"), fig("kept", 1, "1"), fig("waiting", 0, "0"), fig("not_delivered", 0, "0"), fig("time_to_delivered", null, "Not measured"), fig("spent", null, "$0.00")], cost_per_kept: "Not measured", activity: { sessions: fig("sessions", 7, "7 sessions"), pieces: 6 }, causes: [], waits: [] };
+  const rows = m.weekRows(page, { needs: null, filtered: false, soFar: false }), text = m.weekText(rows);
+  say("with no account the first answer is Worked on, from the sessions", rows.length === 5 && rows[0].q === "Worked on" && text.startsWith("Worked on 7 sessions. Started on 6 pieces of work."), text);
+  say("a null spend reads Not measured, never a zero", text.includes("What did it cost? Not measured.") && !text.includes("$0.00"), text);
+  say("a week in progress prints no change", m.weekText(rows).includes("2 more") && !m.weekText(m.weekRows(page, { needs: null, filtered: false, soFar: true })).includes("2 more"));
+  const part = m.weekText(m.weekRows({ ...page, six: page.six.map((f: any) => (f.id === "spent" ? { ...f, value: 4, text: "$4.00", note: "failed work included; 2 without a full price", unmeasured: "What these sessions cost beyond their known part." } : f)) }, { needs: null, filtered: false, soFar: false }));
+  say("a spend with sessions left out reads as at least that much, with how many", part.includes("What did it cost? at least $4.00. Failed work included; 2 without a full price."), part);
+  const none = m.weekText(m.weekRows({ ...page, six: page.six.map((f: any) => (f.id === "spent" ? { ...f, unmeasured: "Sessions with no price are in it only for their known part." } : f)) }, { needs: null, filtered: false, soFar: false }));
+  say("a spend with no total at all keeps the server's sentence as it is", none.includes("What did it cost? Not measured. Sessions with no price are in it only for their known part."), none);
+  const failedRead = m.weekText(m.weekRows(page, { cost: null, needs: null, filtered: false, soFar: false }));
+  say("an accepted cost that could not be read is not said as not measured", failedRead.includes("Cost per accepted change could not be read"), failedRead);
+  const waits = m.weekText(m.weekRows({ ...page, waits: [{ on: "answer", n: 1, oldest: "2026-12-29T00:00:00Z", rows: "" }, { on: "decide", n: 1, oldest: null, rows: "" }] }, { needs: null, filtered: false, soFar: false, now: Date.parse("2026-12-30T00:00:00Z") }));
+  say("with a wait of unknown age the oldest is only the oldest with a known start", waits.includes("The oldest with a known start began waiting"), waits);
+  const soFarSay = m.sayOfWeekSoFar("Loki delivered 4 pieces of work in the last 7 days, 2 more than the 7 days before. Nothing waits on people.", "2 more than the 7 days before");
+  say("the Hub's sentence for a week in progress compares with nothing", soFarSay === "Loki delivered 4 pieces of work in this week so far. Nothing waits on people.", soFarSay);
+  const counted = m.weekText(m.weekRows({ ...page, account: { asked: { ...fig("asked", 3, "3"), unmeasured: "Some starts are not recorded" }, stands: [], came_back: { ...fig("came_back", 1, "1"), note: "2 pull requests not read" } } }, { needs: null, filtered: false, soFar: false }));
+  say("the counts the Hub sends keep what was not read beside them, and waiting says it is counted now", counted.includes("Some starts are not recorded") && counted.includes("Came back: 1 (2 pull requests not read).") && counted.includes("Counted now, not over the period."), counted);
+  say("a copy of one goal's numbers says so", m.printLine({ period: { from: "2026-12-21T00:00:00Z", to: "2026-12-28T00:00:00Z" }, scope: { goal: "g1" }, read_at: { runs: "2026-12-30T00:00:00Z" } }).includes("one goal or wide change"));
+  const people = m.splitRows([{ key: "b", name: "Zed" }, { key: "a", name: "Amy" }], "person").map((r: any) => r.name);
+  say("people are listed by name", JSON.stringify(people) === JSON.stringify(["Amy", "Zed"]), people);
 }
 
 // ---- ends one-story: the page, the list and Montrics tell a piece of work by the same run ----
@@ -632,6 +950,11 @@ for (const [who, token] of askers) {
   say("9.5 one merge includes the earlier failure, one invoice and one review, with repair unpriced",
     result.accepted === 1 && result.tries === 2 && result.known_usd === 3.5 && result.missing === 1 &&
     result.total_usd === null && result.per_accepted_usd === null && result.stages.some((s: any) => s.stage === "Repair" && s.missing === 1), result);
+  a.db.$client.query("update runs set cost_usd=null, partial_usd=5 where source_id='src-cost' and run_id='retry'").run();
+  (await import(`${cp}/server/montrics_facts.ts`)).forgetFacts(a.db);
+  const period = (await call(a, "GET", `/v1/montrics?from=${at(7)}&to=${at(0)}`, tokens.ann!)).body;
+  say("9.5 incomplete period spend cannot quote full unit cost",
+    period.six.some((m: any) => m.id === "delivered" && m.n === 1) && period.cost_per_delivered === "Not measured in full", period.cost_per_delivered);
   const { a: isolated, tokens: users } = hub();
   const partial = eventsOf("partial", "red/api", "running", 3, issue);
   partial.push(
@@ -652,10 +975,159 @@ for (const [who, token] of askers) {
   say("a conflicting invoice contributes no trusted dollars and preserves the earlier attempt",
     collision === 409 && disputed.accepted === 1 && disputed.tries === 2 && disputed.known_usd === 0.5 &&
     disputed.missing === 1 && disputed.per_accepted_usd === null, [collision, disputed]);
+  {
+    // The disputed record is the earlier failed try: its money is unknown, so the Change has no full cost.
+    const { a: h, tokens: t } = hub();
+    const failed = eventsOf("first", "red/api", "failed", 10, issue);
+    await ingest(h, "src-cost", "first", failed);
+    const merged = eventsOf("later", "red/api", "merged_new", 3, issue);
+    await ingest(h, "src-cost", "later", merged);
+    h.db.insert(schema.prOutcomes).values({ prUrl: merged.find((e) => e.type === "pr.opened")!.data.url as string, repo: "red/api", state: "merged", mergedAt: at(2), checkedAt: at(1) }).run();
+    const clash = await ingest(h, "src-cost", "first", [{ ...failed[1]!, data: { title: "other", task: "other" } }]);
+    const after = (await call(h, "GET", path, t.ann!)).body;
+    say("9.5 a disputed earlier attempt stays in its Change and leaves no full cost",
+      clash === 409 && after.accepted === 1 && after.tries === 2 && after.missing === 1 && after.total_usd === null && after.per_accepted_usd === null, [clash, after]);
+  }
   const other = await read(tokens.cat!);
   say("9.5 costs stay inside the caller's organisation", other.accepted === 0 && other.known_usd === 0, other);
   const invalid = await call(a, "GET", "/v1/montrics/accepted-cost", tokens.ann!);
   say("9.5 a missing period is rejected", invalid.status === 400, invalid.body);
   const earlier = (await call(a, "GET", `/v1/montrics/accepted-cost?from=${at(12)}&to=${at(4)}`, tokens.ann!)).body;
   say("9.5 a period before the merge has no accepted work", earlier.accepted === 0 && earlier.per_accepted_usd === null, earlier);
+}
+
+{
+  const { a, tokens } = hub();
+  const pr = "https://github.com/red/api/pull/199", issue_ref = "red/api#199";
+  for (const [run, days, merge] of [["retry-a", 4, false], ["retry-b", 3, true]] as const) {
+    const own = eventsOf(run, "red/api", "running", days, { issue_ref });
+    own.push(
+      ev(run, 2, at(days, 2), "cost", { session_id: "build", invoice_id: "exact-provider-charge", usd: 2 }, "implement"),
+      ...(merge ? [ev(run, 3, at(days, 3), "receipt.sealed", { verdict: "VERIFIED", signed: false, receipt_sha256: "c".repeat(64), path: null, not_proven: [] }, "seal")] : []),
+      ev(run, merge ? 4 : 3, at(days, 4), "run.completed", { verdict: merge ? "VERIFIED" : "FAILED", cost_usd: 2, ...(merge ? { pr_url: pr } : {}) }),
+    );
+    await ingest(a, "src-cost", run, own);
+  }
+  a.db.insert(schema.prState).values({ prUrl: pr, state: "merged", draft: 0, mergedAt: at(2), checkedAt: at(1) }).run();
+  const perRun = await call(a, "GET", "/v1/cost/run?source=src-cost&run=retry-b", tokens.ann!);
+  const perChange = await call(a, "GET", `/v1/montrics/accepted-cost?from=${at(7)}&to=${at(0)}`, tokens.ann!);
+  say("9.5 the run detail and company metrics count an invoice once across two tries",
+    perRun.body.bought?.tries === 2 && perRun.body.bought?.per_merged_usd === 2 &&
+    perChange.body.tries === 2 && perChange.body.per_accepted_usd === 2, [perRun.body.bought, perChange.body]);
+  a.db.$client.query("update runs set cost_usd=null, partial_usd=0, measured_sessions=1 where source_id='src-cost' and run_id='retry-b'").run();
+  const missing = await call(a, "GET", "/v1/cost/run?source=src-cost&run=retry-b", tokens.ann!);
+  say("9.5 no retained subtotal does not become measured zero",
+    missing.body.spent_usd === null && missing.body.spend_coverage === "partial" && missing.body.bought?.per_merged_usd === null, missing.body);
+}
+
+// ---- A company's own numbers (PUT and DELETE /v1/montrics/business): removal, redaction, and who sees them ----
+{
+  const { a, tokens } = hub(), goal = "g-1";
+  const send = (who: string, metric: string, source: string, value: number, measured_at: string) => call(a, "PUT", "/v1/montrics/business", tokens[who]!, { source, numbers: [{ goal, metric, value, measured_at }] });
+  const seen = async (who: string) => ((await call(a, "GET", "/v1/montrics", tokens[who]!)).body.company?.rows ?? []) as { metric: string; source: string; value: number }[];
+  const drop = (who: string, metric: string, source: string) => call(a, "DELETE", "/v1/montrics/business", tokens[who]!, { goal, metric, source });
+  await send("ann", "signups", "crm", 1, "2026-01-01");
+  await send("ann", "signups", "crm", 2, "2026-01-02");
+  const gone = await drop("ann", "signups", "crm"), after = await seen("ann"), unknown = await drop("ann", "signups", "crm");
+  await send("ann", "signups", "crm", 3, "2026-01-01");
+  const again = await seen("ann");
+  say("numbers 1: a removal takes away every earlier send, a later send shows again, an unknown number is 404",
+    gone.status === 200 && after.length === 0 && unknown.status === 404 && again.length === 1 && again[0]!.value === 3, [gone, after, unknown, again]);
+  await drop("ann", "signups", "crm");
+  const secret = "ghp_" + "Z9".repeat(18), long = "x".repeat(84) + " token=a"; // 92 characters sent, 101 once redacted
+  await send("ann", long, `crm ${secret}`, 1, "2026-01-01");
+  const shown = (await seen("ann"))[0]!, kept = JSON.stringify(a.db.$client.query("select detail from actions").all());
+  const removed = await drop("ann", shown.metric, shown.source);
+  say("numbers 2: a secret in a metric or source is stored redacted, and the number can still be removed by what is shown",
+    !JSON.stringify(shown).includes(secret) && !kept.includes(secret) && shown.metric.includes("token=[REDACTED]") && removed.status === 200 && (await seen("ann")).length === 0, [shown, removed]);
+  const { createCompany, holdTo, placeOrg, setCompanyMember } = await import(`${cp}/db/company.ts`);
+  await send("ann", "mrr", "billing", 5, "2026-01-03");
+  await send("cat", "mrr", "billing", 9, "2026-01-03");
+  const values = async (who: string) => (await seen(who)).map((r) => r.value).sort();
+  const red = await values("ann"), blue = await values("cat");
+  createCompany(a.db, { id: "co" }); placeOrg(a.db, "red", "co"); placeOrg(a.db, "blue", "co");
+  setCompanyMember(a.db, { company: "co", userId: "ann", role: "viewer" });
+  const both = await values("ann");
+  holdTo(a.db, { org: "red", userId: "bob", teams: [], repos: ["red/api"], by: "ann" });
+  const heldPage = await call(a, "GET", "/v1/montrics", tokens.bob!);
+  say("numbers 3: one organisation reads no other's, a company reader reads each, a held person gets no company field",
+    JSON.stringify(red) === "[5]" && JSON.stringify(blue) === "[9]" && JSON.stringify(both) === "[5,9]" && heldPage.status === 200 && !("company" in heldPage.body), [red, blue, both, heldPage.status]);
+  const sendBatch = (source: string | undefined, numbers: unknown[]) => call(a, "PUT", "/v1/montrics/business", tokens.ann!, { source, numbers });
+  const good = { goal, metric: "batch", value: 1, measured_at: "2026-01-01" };
+  const bad = [{ ...good, measured_at: new Date(Date.now() + 86_400_000).toISOString() }, { ...good, measured_at: "2026-01-01T10:00:00" }, { ...good, value: "5" }, { ...good, goal: undefined }];
+  const answers = [await sendBatch(undefined, [good]), ...(await Promise.all(bad.map((n) => sendBatch("crm", [good, n]))))];
+  say("numbers 5: a batch with one bad number (future, no zone, not a number, no source, no goal) records nothing",
+    answers.every((r) => r.status === 400 && r.body.code === "bad_number") && !(await seen("ann")).some((r) => r.metric === "batch"), answers);
+  const order = async () => (await seen("ann")).filter((r) => r.metric === "order").map((r) => `${r.source} ${r.value}`).sort();
+  await send("ann", "order", "crm", 2, "2026-01-02");
+  await send("ann", "order", "crm", 1, "2026-01-01");
+  const older = await order();
+  await send("ann", "order", "crm", 3, "2026-01-02");
+  await send("ann", "order", "web", 4, "2026-01-01");
+  const equal = await order();
+  say("numbers 6: an older measured time sent later does not replace a newer one, an equal one takes the later send, and two sources are two rows",
+    JSON.stringify(older) === '["crm 2"]' && JSON.stringify(equal) === '["crm 3","web 4"]', [older, equal]);
+  const asGoal = await sendBatch("crm", [good, { ...good, goal: secret }]);
+  await sendBatch("crm", [{ ...good, metric: "unit", unit: secret }]);
+  const stored = (a.db.$client.query("select target, detail from actions where kind like 'montrics.%'").all() as { target: string; detail: string }[]).map((r) => `${r.target} ${r.detail}`).join("\n");
+  const worded = await sendBatch("crm", [{ ...good, goal: "risk-reduction-program-2026", metric: "worded" }]);
+  say("numbers 7b: a goal id whose words hold sk- is taken", worded.status === 200, [worded]);
+  say("numbers 7: the goal and unit of a sent number are checked before it is kept",
+    asGoal.status === 400 && !stored.includes(secret) && stored.includes('"unit":"[REDACTED') && !(await seen("ann")).some((r) => r.metric === "batch"), [asGoal, stored.includes(secret)]);
+}
+
+// ---- A goal's figures beside a company's number: a long goal (program- changes) and a wide change (wc-) count their work; an unknown goal has none ----
+{
+  const { a, tokens } = hub(), long = "0123456789abcdef", wide = "wc-0123456789ab";
+  for (const [i, change] of [`program-${long}`, `${wide}.ba9876543210`].entries()) await ingest(a, "src-goals", `goal-run-${i}`, eventsOf(`goal-run-${i}`, "red/api", "merged_new", 3, { change_id: change }));
+  for (const r of a.db.select().from(schema.runs).all()) if (r.prUrl) a.db.insert(schema.prState).values({ prUrl: r.prUrl, state: "merged", mergedAt: at(2), checkedAt: new Date(NOW).toISOString() }).onConflictDoNothing().run();
+  await call(a, "PUT", "/v1/montrics/business", tokens.ann!, { source: "crm", numbers: [long, wide, "0000000000000000"].map((goal) => ({ goal, metric: "signups", value: 1, measured_at: "2026-01-01" })) });
+  const got: unknown[] = [];
+  let same = true;
+  for (const who of [tokens.ann!, "owner-token"]) {
+    const rows = ((await call(a, "GET", "/v1/montrics", who)).body.company?.rows ?? []) as { goal: string; loki: Record<"delivered" | "spent", { n: number; value: number | null; rows: string }> | null }[];
+    for (const goal of [long, wide]) {
+      const loki = rows.find((r) => r.goal === goal)?.loki;
+      for (const f of loki ? [loki.delivered, loki.spent] : []) {
+        const listed = (await call(a, "GET", f.rows, who)).body.total;
+        got.push([goal, f.n, listed, f.rows]);
+        same &&= f.n > 0 && listed === f.n && f.rows.includes(`goal=${goal}`);
+      }
+      same &&= !!loki;
+    }
+    same &&= rows.find((r) => r.goal === "0000000000000000")?.loki === null;
+  }
+  say("numbers 4: delivered and spent per goal equal their rows, for a long goal and a wide change, asked by an admin and by the owner, and an unknown goal has none", same, got);
+}
+
+// Load (tests/night/load.ts times it at 10,000 runs): the facts behind every Montrics page are read in as many statements for 40 more
+// runs as for none, and events by run and type, and actions by kind and target, are read through their own index.
+{
+  const mf = await import(`${cp}/server/montrics_facts.ts`);
+  const { a } = hub(), client = a.db.$client as any;
+  const add = async (from: number, to: number) => { for (let i = from; i < to; i++) await ingest(a, "src-load", `load-${i}`, eventsOf(`load-${i}`, "red/api", "merged_new", 2)); };
+  const reads = (): number => {
+    mf.factsOf(a.db, undefined); // whatever the first read after a write brings up to date is not counted
+    mf.forgetFacts(a.db);
+    let n = 0;
+    const seen: { s: any; own: Record<string, unknown> }[] = [], real = { query: client.query, prepare: client.prepare };
+    for (const how of ["query", "prepare"] as const) client[how] = function (...args: unknown[]) {
+      const s = (real[how] as any).apply(client, args);
+      if (seen.some((x) => x.s === s)) return s;
+      const own: Record<string, unknown> = {};
+      for (const run of ["all", "get", "values"]) { const f = s[run]; own[run] = f; s[run] = (...p: unknown[]) => { n++; return f.apply(s, p); }; }
+      seen.push({ s, own });
+      return s;
+    };
+    try { mf.factsOf(a.db, undefined); } finally { Object.assign(client, real); for (const x of seen) Object.assign(x.s, x.own); }
+    return n;
+  };
+  await add(0, 5);
+  const few = reads();
+  await add(5, 45);
+  const many = reads();
+  say("load: the Montrics facts take no more statements for 45 runs than for 5", few > 0 && many <= few + 2, { few, many });
+  const plan = (sql: string): string => JSON.stringify(client.query(`explain query plan ${sql}`).all());
+  const byRun = plan("select data from events where run_id in ('a', 'b') and type = 'cost'"), byTarget = plan("select id from actions where kind = 'x' and target = 'y'");
+  say("load: events by run and type, and actions by kind and target, use their index", byRun.includes("events_run_type") && byTarget.includes("actions_kind_target"), { byRun, byTarget });
 }

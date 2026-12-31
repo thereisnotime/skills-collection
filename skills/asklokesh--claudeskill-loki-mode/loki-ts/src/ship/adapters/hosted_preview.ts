@@ -46,12 +46,16 @@ export interface PreviewHealth { status: "answers" | "asks for sign-in" | "does 
 export interface PreviewState {
   schema: typeof PREVIEW_SCHEMA; id: string; state: "creating" | "live" | "not answering" | "failed" | "partly removed" | "removed";
   label: string; proven: boolean; why: string; run_id: string; receipt_sha256: string; head_sha: string;
-  host: string; url: string; host_removed: boolean; health: PreviewHealth; link_page: string; database: PreviewDatabase | null;
+  host: string; url: string; host_removed: boolean; health: PreviewHealth;
+  /** Set from before the host is run until it ends with an error or gives an address: with no address, a deployment may still be there. */
+  publishing?: boolean; link_page: string; database: PreviewDatabase | null;
   steps: PreviewStep[]; created_at: string; removed_at: string | null; signature?: unknown;
   /** The safety list as it was read before the publish. */
   safety: SafetyResult | null;
   /** The lines of the run's app proof on the live link; null when that run has no app proof. */
   live_lines: { shown: number; of: number; reason: string } | null;
+  /** Whether the link served this commit's signed build record when it was made. Absent in older files: not confirmed. */
+  binding?: "VERIFIED" | "FAILED" | "unchecked";
   /** What a named person must answer for before this build goes to production (holds.ts). A preview does not wait for them. */
   before_production: string[];
 }
@@ -103,15 +107,15 @@ export function readsDatabase(dir: string, at = "HEAD"): boolean {
 
 /** Runs one provider command with the deploy credentials, and with the target's own values (`given`) when it is one of the allow list. Its output is shown with
  *  every value in `hide` and `given` and every secret shape taken out; stdout is returned. */
-async function runHost(dir: string, argv: readonly string[], hide: readonly string[], given: Record<string, string> = {}): Promise<{ rc: number; stdout: string }> {
+async function runHost(dir: string, argv: readonly string[], hide: readonly string[], given: Record<string, string> = {}): Promise<{ rc: number; stdout: string; cut?: boolean }> {
   return await new Promise((done) => {
     const child = spawn(argv[0]!, argv.slice(1), { cwd: dir, env: { ...providerEnv(), ...given }, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     const clean = (line: string): string => redactSecrets(hide.reduce((t, v) => (v ? t.split(v).join("***") : t), maskValues(line, given)));
     const show = (stream: NodeJS.ReadableStream, keep: boolean): Promise<void> => new Promise((ended) => {
       let rest = "";
-      stream.on("data", (b: Buffer) => {
-        const text = b.toString("utf8");
+      stream.setEncoding("utf8");
+      stream.on("data", (text: string) => {
         if (keep) stdout += text;
         const lines = (rest + text).split("\n");
         rest = lines.pop() ?? "";
@@ -121,7 +125,7 @@ async function runHost(dir: string, argv: readonly string[], hide: readonly stri
     });
     const shown = Promise.all([show(child.stdout, true), show(child.stderr, false)]);
     child.on("error", () => done({ rc: 127, stdout: "" }));
-    child.on("close", (code) => { void shown.then(() => done({ rc: code ?? 1, stdout })); });
+    child.on("close", (code) => { void shown.then(() => done({ rc: code ?? 1, stdout, cut: code === null })); });
   });
 }
 
@@ -130,7 +134,7 @@ function createDatabase(dir: string, cli: string, name: string): { db: PreviewDa
   const org = process.env["NEON_ORG_ID"];
   const argv = ["projects", "create", "--name", name, "--output", "json", ...(org ? ["--org-id", org] : [])];
   const r = spawnSync(cli, argv, { cwd: dir, env: providerEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
-  if (r.status !== 0) return { error: `${cli} projects create exited ${r.status ?? "without a code"}: ${redactSecrets(plain((r.stderr ?? "").trim().split("\n").pop())).slice(0, 300) || "it printed no reason"}` };
+  if (r.status !== 0) return { error: `${cli} projects create exited ${r.status ?? "without a code"}: ${redactSecrets(plain((r.stderr ?? "").trim().split("\n").pop())).slice(0, 300) || "it printed no reason"}${r.status === null ? `. If a project named ${name} is in your Neon account, delete it there` : ""}` };
   try {
     const j = JSON.parse(r.stdout) as { project?: { id?: unknown }; connection_uris?: Array<{ connection_uri?: unknown }> };
     const id = j.project?.id;
@@ -368,15 +372,31 @@ export async function createPreview(dir: string, type: string, o: DeployOpts, en
   const shown = `${HOST.cli} --yes${values.map(([k]) => ` -e ${k}=*** -b ${k}=***`).join("")}`;
   const startedAt = nowZ();
   out(`Running: ${shown}`);
+  state.publishing = true;
+  writeState(dir, state, env);
   const secrets = values.map(([, v]) => v).filter((v) => v.length >= 6);
   if (uri) { try { secrets.push(decodeURIComponent(new URL(uri).password)); } catch { /* the whole address is hidden */ } }
-  let deployed: { rc: number; stdout: string };
+  let deployed: { rc: number; stdout: string; cut?: boolean };
   try { deployed = await step("deploy", () => runHost(ship.app, [HOST.cli, "--yes", ...flags], secrets, to?.secrets)); } finally { rmSync(ship.root, { recursive: true, force: true }); }
   const url = [...deployed.stdout.matchAll(/https?:\/\/[^\s"'<>]+/g)].map((m) => m[0]).pop() ?? "";
+  if (deployed.rc !== 0 && !deployed.cut) delete state.publishing; // the host ended with an error of its own: nothing went live
+  if (state.publishing && !url) err(`${HOST.name} may still have made a deployment: check the project there.`);
   if (deployed.rc !== 0 || !url) return await undo(`${HOST.cli} ${deployed.rc !== 0 ? `exited ${deployed.rc}` : "printed no address"}`, deployed.rc || 4);
 
   state.url = url;
-  state.health = await step("check that it answers", () => lookAt(o.healthUrl || url, o.healthMatch, env));
+  delete state.publishing;
+  writeState(dir, state, env); // before the checks: `loki deploy down` needs the address if they are cut short
+  // --health-url names a path to ask for. Another host's answer says nothing about this link.
+  let probe = o.healthUrl || url;
+  try {
+    const asked = new URL(o.healthUrl);
+    if (asked.protocol === "http:" || asked.protocol === "https:") {
+      const other = asked.host !== new URL(url).host; // a query may hold a token meant for that other host
+      probe = url.replace(/\/$/, "") + asked.pathname + (other ? "" : asked.search);
+      if (other) out(`Only the path of --health-url is used for a preview: ${plain(probe)} is checked.`);
+    }
+  } catch { /* none, or not an address: asked for as given */ }
+  state.health = await step("check that it answers", () => lookAt(probe, o.healthMatch, env));
   state.state = state.health.status === "does not answer" ? "not answering" : "live";
   if (appProof && state.health.status === "answers") {
     const again = await step("run the app's lines on the link", () => rerunLive(runDir, url));
@@ -396,6 +416,7 @@ export async function createPreview(dir: string, type: string, o: DeployOpts, en
   state.link_page = served ? shipped : local;
   let binding = "unchecked";
   if (bound && state.health.status === "answers") binding = ({ 0: "VERIFIED", 1: "FAILED", 2: "unchecked" } as const)[await probeLiveBinding(dir, url, head, env)];
+  state.binding = binding as NonNullable<PreviewState["binding"]>;
   writeState(dir, state, env);
   writeFileSync(local, linkPage(state, url));
   chmodSync(local, 0o644);
@@ -405,9 +426,18 @@ export async function createPreview(dir: string, type: string, o: DeployOpts, en
   if (record) out(`Statement: ${record} (loki verify ${record})`);
   else err(`${RED}WARNING: the preview was made but its record could not be written.${NC}`);
   if (record) await recordOnChange(dir, record, env);
+  // A preview for a target is read by that target's move. A report only, read after the record is kept; it changes neither the label nor the state.
+  if (!to && state.health.status === "answers" && binding !== "FAILED") { // an older build's pages are not filed under this commit
+    const { untargetedPages } = await import("../after_deploy.ts");
+    for (const l of await untargetedPages({ repoDir: dir, where: `${HOST.name} preview`, live: url, proof: appProof ? { runDir, head } : null, build: binding === "VERIFIED" ? head : null, env })) out(l);
+  }
   const answers = state.state === "live" && binding !== "FAILED";
   return { rc: answers ? 0 : 4, url: answers ? url : "", proven: state.proven, state, record };
 }
+
+/** What the link itself said it serves. Answering, or passing the app's lines, does not name a build. */
+const bindingWords = (s: PreviewState): string => s.binding === "VERIFIED" ? `the link serves the signed build record of ${s.head_sha.slice(0, 12)}`
+  : s.binding === "FAILED" ? `the link serves a build record that is not for ${s.head_sha.slice(0, 12)}` : "not confirmed: the link returned no build record that was checked";
 
 /** The statement of a preview, one fact a line: what it is, where it is, whether it answers, and what it is not. */
 export function statement(s: PreviewState): string[] {
@@ -417,6 +447,7 @@ export function statement(s: PreviewState): string[] {
     s.state === "live" ? `${GREEN}Live preview:${NC} ${plain(s.url)}` : `${YELLOW}The preview was made but is not usable:${NC} ${plain(s.url)}`,
     `  Label: ${plain(s.label)}. ${plain(s.why)}`,
     `  Host: ${plain(s.host)}`,
+    `  Build on this link: ${bindingWords(s)}`,
     `  Health: ${HEALTH_WORDS[s.health.status]?.(plain(s.health.code)) ?? "not checked"}`,
     `  Database: ${plain(databaseWords(s.database))}`,
     `  Safety list: ${plain(safetyWords(s.safety))}${s.safety ? ` (${plain(s.safety.checked.map((c) => c.note).join("; "))})` : ""}`,
@@ -432,10 +463,11 @@ export function statement(s: PreviewState): string[] {
 function previewRecord(dir: string, s: PreviewState, f: { command: string; exitCode: number; startedAt: string; treeSha: string; envKeys: string[]; envSource: string; healthMatch: string; liveBinding: string; removed: boolean }, env: NodeJS.ProcessEnv): string {
   const facts: PreviewFacts = { id: s.id, label: s.label, proven: s.proven, why: s.why, host: s.host, database: s.database ? { provider: s.database.provider, project_id: s.database.project_id, name: s.database.name } : null, removed: f.removed, safety: safetyWords(s.safety), live_lines: s.live_lines ? `${s.live_lines.shown} of ${s.live_lines.of} shown` : null, before_production: s.before_production };
   const health = f.removed ? "unchecked" : s.health.status === "answers" ? "healthy" : s.health.status === "does not answer" ? "FAILED_HEALTH" : "unchecked";
+  const gone = f.removed || s.host_removed; // no link to state once the host took it down, though the database may remain
   return writeDeployRecord(dir, {
-    command: f.command, exitCode: f.exitCode, runId: s.run_id || "unknown", anchor: s.head_sha, healthStatus: health, healthUrl: f.removed ? "" : s.url, rollbackAttempted: false, rollbackExit: null,
+    command: f.command, exitCode: f.exitCode, runId: s.run_id || "unknown", anchor: s.head_sha, healthStatus: health, healthUrl: gone ? "" : s.url, rollbackAttempted: false, rollbackExit: null,
     receiptSha: s.receipt_sha256, startedAt: f.startedAt, finishedAt: nowZ(), target: HOST.cli, canary: false, postRollbackHealth: "unchecked", healthHttpCode: s.health.code, healthMatch: f.healthMatch,
-    treeSha: f.treeSha, destination: "preview", deployedUrl: f.removed ? "" : s.url, healthUrlSource: f.removed ? "" : "captured", envKeys: f.envKeys, envSource: f.envSource, domain: "", domainStatus: "",
+    treeSha: f.treeSha, destination: "preview", deployedUrl: gone ? "" : s.url, healthUrlSource: gone ? "" : "captured", envKeys: f.envKeys, envSource: f.envSource, domain: "", domainStatus: "",
     tlsStatus: "unchecked", tlsNotAfter: "", domainProvenance: "", liveBinding: f.liveBinding, preview: facts,
   }, env);
 }
@@ -470,14 +502,16 @@ export async function removePreview(dir: string, which: string, env: NodeJS.Proc
     out(`Removing its database: Neon project ${s.database.name}`);
     s.database.removed = removeDatabase(dir, s.database, env);
   }
-  const done = (!host || s.host_removed) && (!s.database || s.database.removed);
+  const unknownHost = !host && !s.host_removed && s.publishing === true;
+  const done = !unknownHost && (!host || s.host_removed) && (!s.database || s.database.removed);
   s.state = done ? "removed" : "partly removed";
   s.removed_at = done ? nowZ() : null;
   writeState(dir, s, env);
-  previewRecord(dir, s, { command: commands.map((c) => c.join(" ")).join("; "), exitCode: done ? 0 : 1, startedAt, treeSha: git(dir, ["rev-parse", `${s.head_sha}^{tree}`]), envKeys: [], envSource: "", healthMatch: "", liveBinding: "unchecked", removed: true }, env);
+  previewRecord(dir, done ? s : { ...s, health: { status: "not checked", code: "" } }, { command: commands.map((c) => c.join(" ")).join("; "), exitCode: done ? 0 : 1, startedAt, treeSha: git(dir, ["rev-parse", `${s.head_sha}^{tree}`]), envKeys: [], envSource: "", healthMatch: "", liveBinding: "unchecked", removed: done }, env);
   if (done) { out(`${GREEN}Preview ${s.id}${s.database ? " and its database are" : " is"} removed.${NC}`); return 0; }
   if (host && !s.host_removed) err(`${RED}${HOST.name} did not remove ${host}.${NC}`);
   if (s.database && !s.database.removed) err(`${RED}The database project ${s.database.name} was not removed.${NC}`);
-  err(`  Run loki deploy down ${s.id} again once the reason above is fixed.`);
+  if (unknownHost) err(`${RED}Loki does not know whether ${HOST.name} made a deployment: the publish gave no address. Check the project at ${HOST.name} and remove it there.${NC}`);
+  if ((host && !s.host_removed) || (s.database && !s.database.removed)) err(`  Run loki deploy down ${s.id} again once the reason above is fixed.`);
   return 1;
 }

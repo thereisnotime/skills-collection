@@ -20,6 +20,8 @@ function fixOf(name: string, status: DoctorStatus): { do: string | null; command
   if (name === "git") return { do: "Install git there, then press Check again.", command: false };
   if (name === "gh") return { do: "gh auth login", command: true };
   if (name === "Disk space") return { do: "Free some space there, then press Check again.", command: false };
+  if (name === "loki installs") return { do: "Run `which -a loki` there and remove or re-point every entry earlier than the one you want.", command: false };
+  if (name === "Selected provider") return { do: "Install that provider CLI there, or unset LOKI_PROVIDER, then press Check again.", command: false };
   return { do: "loki doctor --fix", command: true };
 }
 
@@ -74,6 +76,9 @@ export function mapDoctor(raw: string): DoctorCheck[] {
     const sev = typeof c.required === "string" ? c.required : "";
     const detail = c.found === false
       ? `not found${sev ? ` (${sev})` : ""}`
+      // there but its --version did not answer: the words `loki doctor` uses
+      : c.problem === "failed" ? "found, but did not answer --version"
+      : c.problem === "timeout" ? "did not answer --version in time, version unknown"
       : `${typeof c.version === "string" ? c.version : "found"}${c.status === "warn" && typeof c.min_version === "string" ? `, needs ${c.min_version} or newer` : ""}`;
     out.push({ name: c.name, status: c.status, detail, ...fixOf(c.name, c.status) });
   }
@@ -86,13 +91,13 @@ export function mapDoctor(raw: string): DoctorCheck[] {
 }
 
 export function mount(ctx: RouteCtx): void {
-  const cached = ttlCache<{ checks: DoctorCheck[]; missing: Missing | null }>();
+  const cached = ttlCache<{ checks: DoctorCheck[]; missing: Missing | null; checked_at: string }>();
   ctx.app.get("/v1/doctor", async (c) => {
     if (!probeAllowed(ctx, c)) return c.json({ error: "loopback only without a token" }, 403);
     try {
       return c.json(await cached("doctor", async () => {
         const checks = mapDoctor(await runDoctor(ctx.startBin ?? "loki"));
-        return { checks, missing: missingOf(checks) };
+        return { checks, missing: missingOf(checks), checked_at: new Date().toISOString() };
       }));
     } catch (e) {
       return c.json({ error: (e as Error).message }, 502);

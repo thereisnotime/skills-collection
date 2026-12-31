@@ -7,6 +7,9 @@ deployment does not answer for you. The pods are running, `/health` returns
 200, and nothing is happening. Three things can start a build, and you have to
 set up at least one of them deliberately.
 
+To choose between a laptop, a team server, Kubernetes and a disconnected site, see
+[deployment-modes.md](deployment-modes.md).
+
 - [The shape of a deployment](#the-shape-of-a-deployment)
 - [Path 1: a GitHub webhook](#path-1-a-github-webhook)
 - [Path 2: manual enqueue](#path-2-manual-enqueue)
@@ -166,7 +169,6 @@ Recent Deliveries** shows request and response for each one.
 | `503 webhook secret not configured` | The receiver has no secret. Step 1. |
 | `503 server busy, retry later` | Dispatch queue full; load shed on purpose. |
 | `200 {"status":"duplicate"}` | Redelivery of a delivery ID already seen. |
-| `200 skipped (action=...)` | Delivered fine, but not an action that fires. |
 
 Then watch the workers:
 
@@ -374,7 +376,25 @@ install profiles. For independent workers and a replicated Hub use the
 [enterprise PostgreSQL overlay](../deploy/helm/README.md#replicated-enterprise-hub).
 This differs from the worker HA preset, which keeps a single SQLite Hub. Use
 the same release for all Hubs and compatible workers. The operator supplies
-the database, backup policy, network and worker identities.
+the database, backup policy, network and worker identities. After loading a
+database dump, run `loki control restore --loaded` with every Hub stopped: it
+ends all sign-ins and tokens in the loaded store and holds the queue until a
+person lifts the stop. To back up, restore and remove an install, follow
+[the chart's steps](../deploy/helm/README.md#back-up-and-restore).
+
+**Before anything changes.** `deploy/helm/cluster.py check` says what is missing for an install or in the way of an upgrade, and changes nothing
+([how](../deploy/helm/README.md#check-before-an-install-or-an-upgrade)). For a cluster with no route out, `cluster.py images`, `bundle` and `load`
+carry the images and the chart across ([how](../deploy/helm/README.md#install-with-no-network)). Neither has been run against a cluster or a registry.
+
+**Regions.** Regions decide where work runs, not where the Hub keeps records: run records, logs and files from every region are stored by the one Hub and its database.
+
+To pin an organisation, first upgrade every Hub that uses the database: an earlier version does not know the pin. Start the Hub with
+`LOKI_HUB_REGION=REGION` (with Helm, through `controlplane.extraEnv`, or `extraEnv` in the Hub chart), then run `loki control tenancy org region ORG REGION`.
+A Hub that is elsewhere, or does not say where it is, refuses new run records and queued work of that organisation and starts none of its work. What is
+already stored stays where it is. `loki control copy` and `loki control restore` refuse to put a pinned organisation outside its region.
+
+After a Postgres failover to a copy that was behind, a running Hub stops everything until a person lifts the stop. A Hub that was restarted after the
+failover has no earlier reading and cannot tell.
 
 **The Hub's store.** By default the Hub keeps its store in one SQLite file with one writer, so the chart refuses more than one Hub replica unless `controlplane.database.existingSecret` names a Postgres database (`LOKI_CONTROL_DB` takes a `postgres://` URL). The one-file store stays the default. It could go only when all of these hold; none is promised:
 - every Hub read and write passes on Postgres as it does on the file (not measured);
@@ -549,6 +569,33 @@ A signed receipt can close only its matching item. The Hub reserves the
 account and receipt digest in the same transaction. The exporter must report
 actual settled funds. This check cannot detect omissions by that trusted source.
 
+**Replacing a missed production release**
+
+This is off for each repository until the Hub owner turns it on. No Hub screen offers it: use the API, from the Hub's
+own machine. `<id>` is the goal's program id; add `?repo=<path>` when the Hub serves more than one repository. Send
+`Authorization: Bearer <token>` and `Content-Type: application/json`. A person's token is the one their browser keeps
+after the company sign-in (local storage, `loki-control-token`). The owner's is the Hub's own token.
+
+| Who | Request | Body |
+| --- | --- | --- |
+| Hub owner | `POST /v1/programs/<id>/recovery` | `{"act":"switch","on":true}` |
+| Person who releases | `POST /v1/programs/<id>/recovery` | `{"act":"deploy","composite_sha256":"<digest>","target":"<name>"}` |
+| Administrator | `GET /v1/programs/<id>/recovery` | none: lists the waiting requests and their builds |
+| Administrator | `POST /v1/programs/<id>/recovery` | `{"act":"allow","digest":"<request digest>"}` |
+
+The first `deploy` answers 409 with `"waiting":"approval"` and the request digest. After the approval, a person who is
+not the approver sends the same `deploy` again. The approval is for that exact build, target and missed outcome, is used
+once, and is refused when a moved service is not live on the missed release or on the approved build. A result that is
+unknown stops there; nothing is retried. `{"act":"switch","on":false}` (the owner or an administrator) voids a waiting
+approval. A replacement that is already running then deploys and takes back nothing more; a service step that is already
+under way still follows that target's ordinary failed-release handling. Releases from merged pull requests and protected
+writer groups run as rehearsals only, so neither can replace a production release.
+
+Both the person who releases and the approver must be signed in through the company's sign-in. Setup, invite and
+sign-in links and connected computers are refused, so a Hub without company sign-in cannot use this. The separation is
+between Hub accounts. The Hub owner controls the sign-in settings and the database, so a determined owner can still act
+for both people: treat the owner as able to release to production.
+
 **Automatic recovery after a lost reply**
 
 If the adapter records a charge but the worker never gets the reply, do not
@@ -642,10 +689,25 @@ In those modes:
 - The worker Deployment and the KEDA ScaledJob get `LOKI_QUEUE=control`, `LOKI_QUEUE_ANY_REPO=1` (with `anyRepo`), `LOKI_CONTROL_URL` (the in-cluster Hub service) and `LOKI_CONTROL_TOKEN` from `tokenSecret`, and run `loki queue work` (`--once` in a ScaledJob). `queue.command` replaces that command with your own consumer; with neither the Hub queue nor `queue.command` the render fails.
 - `/workspace` is an `emptyDir`: each item is cloned by `loki queue work`, and nothing needs a volume. When a worker pod is lost, its lease on the Hub expires, another worker leases the item again, and the run starts again from what the Hub recorded. A saved answer reaches only a worker whose folder holds that run, so after the pod that ran it is gone, an answer item is handed back rather than applied. `workspace.initClone` and `persistence.checkpoints.existingClaim` apply to job mode only; set in these modes, the render fails.
 - Starting in 13.111.0, a worker token sees only its own organisation's queue counts. The Hub owner sees totals across all organisations. Use a separate stats token for each organisation's autoscaler. A shared owner token could scale a pool for another team's jobs.
-- With `scaleOnQueued`, KEDA gets a `metrics-api` trigger on the Hub's `GET /v1/queue/stats` (`workers_wanted`: items queued or being built, `queuedPerWorker` of them per worker) and a TriggerAuthentication with `statsTokenSecret`, or the worker token when that is empty. At v11.236.0 the Hub serves that route to the owner token only; once it has the `queue:stats` scope (being added by another lane), give KEDA a token with only that scope so the autoscaler never holds a token that can lease or change work. The ScaledJob always has the trigger; a Deployment has it when `keda.enabled=true`. Your own `keda.triggers` are kept and come first.
+- With `scaleOnQueued`, KEDA gets a `metrics-api` trigger on the Hub's `GET /v1/queue/stats` (`workers_wanted`: items queued or being built, `queuedPerWorker` of them per worker) and a TriggerAuthentication with `statsTokenSecret`, or the worker token when that is empty. From v11.237.0 the Hub serves that route to a token with the `queue:stats` scope. Create one with `loki enterprise token create <name> --org <org> --role worker --scopes queue:stats`, so the autoscaler cannot lease or change work. Older Hubs serve the route to the owner token only. The ScaledJob always has the trigger; a Deployment has it when `keda.enabled=true`. Your own `keda.triggers` are kept and come first.
 - Put the git and model credentials in the worker secret (`GITHUB_TOKEN`, `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`).
 
 `job` mode (one build per release, no longer the default from chart 0.2.0) ignores `worker.hubQueue`.
+
+## A change package for SAP, Salesforce or mainframe
+
+Loki does not write to these systems. A target with the `package` provider writes the change to a folder that a person carries to production. In `.loki/policies.json`:
+
+```json
+{ "production": { "targets": [ { "name": "erp", "provider": "package", "environments": ["production"], "approvers": ["NAME"] } ] } }
+```
+
+The deploy prints the folder. Read `README.txt` in it first: the changed files, the list to import from (`package.xml` and `destructiveChanges.xml` for Salesforce, `objects.txt` for SAP, `members.txt` for mainframe), what needs a person's yes, what was not read, which checks are recorded, what was not checked, and the way back. `manifest.json` and `reach.json` hold the same for tools.
+
+- The first package of an environment holds every file of the repository, not only one change.
+- No Apex test, validation deploy, ABAP Unit test or ATC check is run by the package. Run them in your own system before the import.
+- After the release, record it with `loki deploy accept`, using the command the deploy printed.
+- Save what the system holds before you import. `loki deploy rollback` writes a package back only to an earlier release that a named person accepted or that Loki recorded as live and healthy. Loki judges health from the target's `url`; for a target without one the health stays recorded as not measured, and only the person's acceptance makes that release a way back.
 
 ## Single node (Docker Compose)
 
@@ -735,6 +797,275 @@ loki dashboard connect https://loki.example.com
 It shows a code and opens the Hub. The person, signed in there, checks the code and presses Connect. The Hub gives that computer its own token, kept in
 `~/.loki/credentials/hub.json` (mode 0600); `LOKI_CONTROL_URL` and `LOKI_CONTROL_TOKEN`, when set, still win. `loki dashboard connect off` forgets it.
 
+### Run a private local goal assignment
+
+This mode is disabled by default. On a Hub authorized for private local goals, set `LOKI_HUB_GOALS=1` on the Hub alongside `LOKI_QUEUE=control` and `LOKI_TENANCY=1`. Keep the primary listener on loopback and use the authenticated shared listener for operator intake. Start the Hub in the one checkout whose Git origin matches the requested repository on the configured GitHub host. The operator needs current project and repository access and the `work:start` scope. Keep the Hub's provider access and its Ed25519 receipt signing key on the Hub host. Use the existing receipt signer configuration, such as `LOKI_RECEIPT_SIGNING_KEY_FILE` pointing to a private key file available to the Hub process.
+
+In **New work** on the shared Hub, select **Assign a measurable goal to a local worker**. Choose the authorized project and repository, enter a plain-text brief and set the provider and success metric. The API sends `program: true`, one client request UUID and a `local_goal` object containing the project and outcome agreement. The agreement pins the brief digest, operator, `req-<request UUID>`, metric, baseline, target, direction and observation window. Retain the exact queue item ID and original request reference. If the intake response is lost, use the same sign-in to check its retained request receipt before deciding what to do next.
+
+On the shared Hub, use **Work → My goal requests** to return to the original request under the same sign-in and organization. Open the exact item and request reference from the list, or reopen its **Original goal request** link. Use **Refresh requests** for a new scoped read. You need current access to the original project and repository. The record separates worker completion or owner settlement from the last retained signed observation. An observation includes its preview or staging environment, measurement time, expiry and evidence reference. An expired observation is history. Earlier misses and an owner's repair reference do not establish recovery. Ask the machine owner to reopen the original rehearsal for current evidence.
+
+When the original request includes a signed observation and its retained timeline, **Open request evidence in Learning** opens a read-only view of that exact record. Refresh rechecks current access and the original evidence. If the evidence changed, return to the original request to open its latest retained record. A dated local observation can guide a regression example or a new measurement with the machine owner.
+
+The machine owner can open Learning from the original goal and choose **Keep local regression example** when the current signed rehearsal confirms restoration after a recorded miss and repair. Review the confirmation before keeping it. The Hub retains one example for that move and shows the reference and exact signed evidence on a scoped readback. Use these references to design a future regression test. Keeping an example records consent and leaves test creation, policy and rollout under their existing controls.
+
+On the Hub computer, load a current service token with the worker role and `queue:work` for that organisation into `LOKI_CONTROL_TOKEN` through the existing secret setup. The lease binds the enrolled worker's registered identity and repository scope. Run the CLI against the primary address:
+
+```bash
+LOKI_QUEUE=control LOKI_CONTROL_URL=http://127.0.0.1:47821 \
+  loki queue work-goal --item q-REPLACE_WITH_ITEM_UUID --repo owner/name
+```
+
+The machine owner opens **Work → Goal assignments**, reviews acceptance, approves the original plan and outcome agreement with **Go**, then reviews continuation of that same assignment. Acceptance allows planning. Go approves the reviewed plan. Continuation lets the worker build within that approval. The CLI keeps the lease and reads the result. One checkout is the default. A signed composite binds the approved plan, agreement and integrated head before the queue item can commit.
+
+For local run attribution, the Hub internally stamps the assigned part with its original queue item. The run can record the HTTPS Git origin's hostname and port when a single origin matches the repository. SSH, conflicting origins and remote Hub starts leave this field unknown. This stamp requires no user setting and does not change where the run connects. The repository host becomes part of the stored run event. Sending that log to another Hub through backfill also sends this field. Choose only a destination authorized to receive repository metadata.
+
+The worker waits for up to 15 minutes per invocation. It renews a 120-second lease. On interruption, run the same command with the original item, worker identity and checkout. The CLI reads the assignment before requesting work. While the original lease is live, it can reconnect to that lease, replacing the previous process's handle. It preserves the request, approval, plan and worker epoch. After an interrupted finish the Hub can read back the original completion. Neither path starts a second build.
+
+If the CLI requests reconciliation, open **Goal assignments** as machine owner. To find an older item, paste its complete queue item ID from the original request or worker receipt and choose **Find assignment**. A direct link uses `#goal/assignments?item=q-<uuid>`. If the Hub cannot confirm the retained record, refresh the evidence before taking action. Compare the queue item, original requester, plan and checkout. Keep the queue and program records intact.
+
+For an ordinary completed assignment, choose **Review original worker result**. The Hub checks the saved item, assignment and output again. A worker finish alone says nothing about verification, deployment or the customer result. When trusted output is missing after the worker stops, follow the original assignment into owner review. Avoid restarting the job while its effects remain unknown.
+
+If `loki queue list` shows an expired lease or holds the item for original-worker
+review, use **Check original queue item** in the Hub. It reads the existing queue
+item and makes no changes. A queued or expired lease does not establish whether
+the worker produced output. Goal assignments cannot be released with `loki queue
+unhold`. Use **Review retained evidence** only when the Hub can offer it for
+that original assignment.
+
+* If the worker already completed, open the original program to read its receipt.
+* If the lease ended after the worker saved its output, choose **Review retained evidence**. Compare the request, worker, plan revision, commit and digests. The preview shows retained references. **Check and record output** reopens the signed files on disk and records settlement only if they still match. The audit attributes owner settlement separately from worker completion.
+* If execution started but the result is missing, stop and reconcile the original work. For a paired assignment, choose **Check original evidence** when offered. A matching signed result on disk can tell you what the worker recorded locally. The Hub still needs its own admitted output to settle the work. This read never starts another worker, repeats a delivery or grants approval.
+* Replacing the checkout, even at the same commit, invalidates the old lease. Resolve outstanding effects first. A new request needs fresh approval.
+
+#### Opt into a declared writer workspace
+
+On an authorized local Hub, `LOKI_HUB_GOAL_WRITERS=1` alongside `LOKI_HUB_GOALS=1` allows an operator to choose **Request changes across the declared workspace** in **New work**. The choice appears only for an eligible destination. The default remains the selected repository. The Hub reads the roster from the home checkout's workspace definition and checks each registered repository, branch and starting commit. Use separate clean Git checkouts on the same configured host. Every writer must be in the operator's project and repository scope, share the worker's permitted region, and have budget available. The operator supplies no checkout paths. [Writer workspace requirements](WORKSPACES.md#delegate-a-declared-workspace-in-the-hub)
+
+On the primary loopback Hub, the machine owner reviews every writer and revision before accepting the assignment and again before Go. A replaced checkout, changed starting commit, withdrawn grant or changed plan holds the old approval. The worker runs the same `work-goal` command for the original item and home repository. It does not select peers or approve moves. Retain the signed composite and its member receipts. A workspace with a completed retained output can be reviewed for local rehearsal.
+
+#### Opt into a read-only peer
+
+This private Hub option is off when `LOKI_HUB_GOAL_RECEIVER` is unset. Set it to one JSON object on the Hub that owns the two checkouts. Enable `LOKI_HUB_GOALS=1` and leave `LOKI_HUB_GOAL_WRITERS` off. Start with `LOKI_HUB_GOAL_OBSERVER` unset so an eligible operator can inspect the pair before submitting a request.
+
+```json
+{
+  "org": "acme",
+  "project": "orders",
+  "repo": "acme/api",
+  "receiver": "acme/fulfillment",
+  "base_ref": "refs/heads/main",
+  "head": "0123456789abcdef0123456789abcdef01234567"
+}
+```
+
+Use the registered organisation, project and lowercase repository names. Replace `head` with the read-only peer's exact 40-character lowercase Git commit at `base_ref`. Both repositories must use the same configured GitHub host (`GH_HOST`, default `github.com`) and have separate clean local checkouts. The home checkout must declare exactly one peer and a workspace integration proof. Both repositories must be in the same project, within the operator's current scope and the worker's permitted region, and pass the Hub's budget checks.
+
+In **New work**, select the primary repository and check both repositories, branches and starting commits. For a measured rehearsal, expand **Read-only peer fingerprint**, copy the displayed digest (`receiver_sha256`) and have the Hub owner [configure the observer](#configure-independent-observation-for-a-writer-workspace) **before submitting**. Refresh the choices and review the observer and both revisions again. Leaving the observer unset makes the request unmeasured. Adding an observer later cannot change the original agreement.
+
+Choose **Confirm the writable repository and read-only peer**. The machine owner reviews both revisions before accepting the assignment and approving the plan. Run the existing `loki queue work-goal --item q-<uuid> --repo owner/name` command for the original item and writable repository. The peer participates in integration proof at its pinned commit. A worker finish or an owner settlement records the existing output. Neither action starts delivery or grants permission to change the peer.
+
+**Rehearse the primary locally.** Configure a matching isolated loopback target for both repositories. The peer's owner must separately install the unchanged revision in preview and retain its signed, healthy local rehearsal record. On the original goal, the machine owner reviews the primary and peer revisions and approves preview. Staging requires both the original preview installation and a matching peer installation in staging. The Hub checks the peer's installation ID, signed history and current serving pointer. Reinstalling the same commit under a new ID invalidates the earlier evidence.
+
+The Hub prepares one private primary archive. It never advances a peer ref, installs the peer, runs schema migrations or promotes this assignment to production. Standalone CLI delivery cannot substitute for the owner review.
+
+If permission changes, either checkout changes or a receipt cannot be read, reopen the assignment. For a lost response, confirm only an existing signed move with the original scope. An uncertain move stays on hold. A rehearsal receipt describes local installation. A measured result requires a separate signed window for the original agreement and installation.
+
+#### Configure independent observation for a writer workspace
+
+Set `LOKI_HUB_GOAL_OBSERVER` in the Hub process configuration **before intake** for an independently measured local rehearsal. The setting accepts one JSON object scoped to the exact organisation, project and ordered repository list.
+
+| Request | `repositories` in displayed order | `receiver_sha256` |
+|---|---|---|
+| Single repository | One entry such as `["acme/api"]` | Omit |
+| Declared writers | Home first, then every other writer | Omit |
+| One writable repository and one read-only peer | Primary first, then the peer | Required. Copy the receiver digest from **New work**. |
+
+The example below is for a read-only peer. Replace the receiver digest with the displayed value and the public key with the independently trusted observer's raw Ed25519 **public** key. Both values are 64 lowercase hexadecimal characters. Keep the private key only on the observer. Use the exact target name from the local rehearsal policy. The receiver digest identifies the peer's host, repository, branch and starting commit. A two-writer policy cannot authorize a paired observation.
+
+```json
+{
+  "org": "acme",
+  "project": "orders",
+  "repositories": ["acme/api", "acme/fulfillment"],
+  "receiver_sha256": "REPLACE_WITH_RECEIVER_DIGEST_FROM_NEW_WORK",
+  "observer": {
+    "public_key": "REPLACE_WITH_64_LOWERCASE_HEX_PUBLIC_KEY",
+    "target": "orders",
+    "environment": "preview",
+    "min_samples": 3,
+    "max_age_s": 300
+  }
+}
+```
+
+The observer environment is `preview` or `staging`. Use a lower-case target name of up to 40 letters, digits and hyphens, starting with a letter or digit. `min_samples` is a positive integer and `max_age_s` is an integer from 1 to 86400. An unset policy permits an unmeasured local rehearsal. When the single-repository form shows that the policy is unavailable, ask the Hub owner to check the configuration or review the authorized workspace choice. A repository in the configured writer roster cannot use that policy on its own. At intake the operator chooses the metric and window and reviews the public observer summary. The Hub pins that configuration to the exact agreement and assignment. A change can hold the original assignment. Reopen its retained binding before seeking fresh scoped approval. [Intake implementation](../packages/control-plane/src/server/routes/queue.ts)
+
+#### Review and rehearse delivery in Goals
+
+Give each participating repository the same target name in its local `.loki/policies.json` under `production.targets`, using the `rehearsal` provider, `health_path: "/health"` and distinct `http://127.0.0.1:PORT/PATH` URLs for each service and environment. The target schema requires entries for `preview`, `staging` and `production`. In this workflow the production entry is only a configuration field. This path permits preview and staging on loopback. Use an isolated local health endpoint that answers for the intended service. [Target and rollout checks](../loki-ts/src/ship/program_deploy.ts)
+
+A single-repository request can start with `LOKI_HUB_GOALS=1` alone. For local delivery of a single repository or declared writers, the machine owner must also set `LOKI_HUB_GOAL_WRITERS=1`. For a read-only peer, keep that switch off and retain the original receiver configuration. Keep the original worker authorization current. Open the original goal on the machine owner's loopback Hub and use **Local delivery rehearsal** once the Hub can verify the exact retained output. A single-repository rehearsal requires a committed worker result for a finished goal with a changed integrated head in its original registered checkout. A declared workspace also requires the approved member roster and matching composite evidence.
+
+1. Choose **Review local targets**. Check each service, base branch, final commit, tree and archive digest. The approval roster and the deployment sequence can have different orders.
+2. Choose **Rehearse local preview** for one writable repository, including a primary with a read-only peer, or **Merge locally and preview** for a declared writer workspace. Confirm the target. The Hub reopens the exact assigned checkout and signed worker output, advances the approved writer refs in private Git storage and stores the exact writer archives for preview. Your working branches and remotes stay untouched. The reservation binds one target to this assignment.
+3. Reopen the receipt. If the Hub stopped after installation, choose **Record existing move** only when the signed move and installed files match the original decision. This records the receipt without deploying again. If no match is available, keep the request on hold. Retain the original assignment, checkouts, journals and archive files for review.
+4. Choose **Review staging** and inspect the current preview. Every writer needs a healthy matching preview. A preview measurement policy also requires a fresh signed window meeting the agreed target. Confirm **Rehearse staging** separately.
+
+Requesters can reopen the original item in **Work** to see the retained stages of a writer rehearsal. A recorded preview or staging date identifies that historical move. The outcome stays unmeasured until an authorized observer reports the agreed result. The owner manages the observer and recovery from **Goal assignments**.
+
+This local path supports one writer with or without a read-only peer, or a declared workspace of two to eight writers in SHA-1 repositories. The current limits are 8 MiB per Git archive, 32 MiB of archives in total and 64 MiB of packed history per writer. The rehearsal provider stores the selected files and deployment pointer. A health endpoint alone cannot establish what a separate service is running or whether a customer outcome was achieved. A protected move without authority to restore the prior archives stays held for recovery.
+
+#### Import a signed report and read back a repair
+
+On the original goal, reopen the completed rehearsal for the observer's target and environment. In **Independent observation**, choose **Download observer request** and give the JSON file to the configured observer. It carries the exact rehearsal move, assignment, protected artefact, installation and observation digests, next generation, metric, window length and sample minimum. It carries no credentials or report data. The timing fields help plan a window. The suggested latest start, when present, allows time to finish before the preceding window expires. A later window may still qualify, subject to the Hub's current scope, timing, history and repair checks. The independent observer measures the agreed metric and signs a separate report using the [outcome-window format](#read-or-submit-a-measured-business-outcome).
+
+As machine owner, choose the signed JSON report file (up to 4 KiB), or paste the exact report in **Signed observation JSON**. Review the displayed result and choose **Import signed report** to submit it. Choosing a file sends nothing. Reopening or switching a rehearsal clears the selected file. A valid report can record a miss. Use the observation state to distinguish that miss from rejection or loss of the response. If the target was missed, investigate and make the correction separately. Then choose **Record repair reference** against the exact miss. Enter a short local reference such as a ticket ID. The reference records what the owner reported and leaves recovery awaiting observation. Ask the observer for a fresh signed window after the repair reference is recorded and after any required effect is confirmed. Import it against the same supported boundary and check the readback. A later matching report that meets the target can record recovery. An expired window or missing receipt leaves the result unresolved. [Hub observation checks](../packages/control-plane/src/server/routes/programs.ts)
+
+A signed window or repair reference can be saved locally before the original request reflects it. Return to **Local delivery rehearsal**, refresh **Independent observation** and choose **Update request history** if offered. This links the exact existing record without importing a second window, repeating the repair or sending another deployment. Wait for the requester’s record to catch up before proceeding. If evidence is unavailable, return to the original assignment and confirm the current owner, move and observer.
+
+**Record repair reference** only records the owner's report. A Hub embedded by
+the deployment owner can optionally enroll a trusted nonproduction correction
+adapter for an isolated paired preview or staging rehearsal, or a joint staging
+rehearsal. The ordinary CLI service connects no such adapter to a real system.
+If Goals offers **Review local correction**, inspect the intended effect and
+reference before confirming **Apply local correction**. The Hub binds the
+operation to the original assignment, installation and missed window. The
+read-only peer remains unchanged. If the Hub can prove the original
+reservation stopped before it could start, use **Review unfinished correction**
+and **Confirm and finish** to confirm that exact action again. Once the
+operation might have started, **Check correction status** can retain
+matching readback evidence and never applies the correction again. A confirmed effect alone leaves recovery
+unmeasured. Ask for a fresh signed window that starts after the confirmed
+effect time.
+
+##### Enroll the local release manifest check
+
+The stock loopback Hub can optionally register a release manifest in a
+private local catalog for a paired preview or staging rehearsal, or a joint
+staging rehearsal. A paired manifest lists only the protected primary writer.
+Use the outcome metric
+`rehearsal_manifest_available` with baseline `0`, direction `increase` and
+target `1`. Measure the original rehearsal with an independent observer.
+A signed `0` records that the manifest is absent. It does not grant write
+authority. A later signed `1` must come from an independent read of the exact
+manifest after the Hub confirms the correction.
+
+1. Once the original signed miss appears in Goals, download the owner-only
+   **Catalog enrollment** under **Independent observation**. Keep this JSON
+   separate from the observer request. It pins the original organization,
+   queue item, program, target, stage, assignment, move, installation,
+   release, agreement, observation boundary and miss. Keep the exact bytes.
+2. As the Hub service owner, prepare the canonical
+   `~/.loki/rehearsal-catalog` directory and its child named by the enrollment's
+   `installation_sha256`. Each directory must have mode `0700`. Save the
+   JSON as `enrollment.json` in the catalog root with mode `0600`. Use regular,
+   owner-only entries with no symlinks. The child's `release.json` must be
+   absent. An existing file must be handled via original receipt readback,
+   since the adapter never replaces it.
+3. Set `LOKI_HUB_REHEARSAL_CATALOG_SHA256` to the lowercase SHA-256 of the
+   exact enrollment file bytes in the Hub's launch configuration. The Hub
+   reads this pin at startup. Restart the authorized loopback Hub in the
+   original checkout with tenancy, control queue and private goals enabled.
+   Keep the setting unset when the deployment owner has not authorized a
+   catalog. A Hub accepts one enrollment. Review and reconfigure it out of
+   band before using a different move.
+
+After the owner confirms the local correction in Goals, the Hub can create
+the missing `release.json` from the protected writer heads, trees and
+archive digests. The manifest binds the correction action to the original
+move. Use **Check correction status** if the result is uncertain. Restart
+with the same enrollment and the original catalog and installation
+directories. If the Hub stopped immediately after publishing, the final
+file may still share its inode with the private staging name derived from
+its exact bytes. The Hub can confirm that pair without writing or removing
+anything. A staging file alone, an unrelated link or a copied manifest from
+another installation cannot establish the effect. Leave conflicting files
+in place for owner review. Give the observer a separate copy of
+the observer request and policy-approved read access to the local artifact.
+Ask them to check the exact manifest and start a fresh signed window after
+the confirmed effect. The catalog records a local rehearsal. It grants no
+authority to publish an artifact, activate another installation or change an
+application service.
+
+These are local rehearsal controls. A healthy preview, successful staging receipt or signed local observation is evidence for that fixture or local installation only. It establishes no production result. This workflow can advance isolated local refs. It cannot create a remote pull request, merge a protected branch on a host or deploy to production.
+
+#### Verify a read-only receiver without a peer checkout
+
+Use this optional mode for a single primary checkout on a trusted private
+Hub. The receiver's reader checks its own installation independently. The
+Hub reads two kinds of signed evidence. It runs no receiver command and
+does not change the receiver. Files owned by the Hub user provide no
+isolation from code running as that same operating system user. Keep the
+reader's signing key off the Hub.
+
+1. Confirm that the existing operator is scoped only to the primary
+   repository and a different viewer is scoped only to the receiver. Use
+   the same organization, project, host and eligible worker region. Have
+   the Hub owner check the current successful `member.scope` audit IDs for
+   those two grants. This setup grants no additional access.
+2. Use the existing single-repository `LOKI_HUB_GOAL_OBSERVER` policy with
+   `repositories` set to the primary alone. Keep its public key distinct
+   from the reader's. On the private loopback Hub, enable tenancy and the
+   control queue, set `LOKI_HUB_GOALS=1`, `LOKI_HUB_GOAL_WRITERS=1` and
+   `LOKI_WORKSPACES=0`, and leave `LOKI_HUB_GOAL_RECEIVER` unset.
+   The writer setting enables local delivery review of the primary.
+   The receiver remains outside the checkout and writer roster.
+3. On the Hub host, the owner supplies the existing canonical directory
+   `~/.loki/receiver-attestation/` with mode `0700`. All three kinds of
+   files below must be regular, unlinked to other names, owned by the Hub
+   user, mode `0600`, UTF-8 JSON, at most 8192 bytes each. Use no symlinks,
+   duplicate keys or extra fields. Set `LOKI_HUB_RECEIVER_ATTESTATION_SHA256`
+   in the Hub launch configuration to the lowercase SHA-256 of the exact
+   `enrollment.json` bytes, including any final newline.
+
+The owner prepares `enrollment.json` with these exact fields.
+
+| Field | Value |
+| --- | --- |
+| `schema` | `loki.receiver-enrollment/1` |
+| `org`, `project`, `host` | Original organization and project IDs and lowercase HTTPS authority, including any nondefault port |
+| `repo`, `receiver` | Distinct lowercase `owner/name` slugs for the primary and receiver |
+| `requester`, `scope_action` | Operator user ID and its numeric scope audit ID |
+| `reader`, `reader_scope_action` | Viewer user ID and its own numeric scope audit ID |
+| `base_ref`, `head`, `installation_sha256` | Full receiver branch such as `refs/heads/main`, its 40-character commit and the reader's original installation digest |
+| `public_key`, `observer_sha256` | Reader's raw Ed25519 public key in 64 lowercase hex characters and the Hub's digest of the agreed observer policy |
+
+The independent reader signs both reports using the existing
+[`signDeployRecord` format](../loki-ts/src/util/receipt_signer.ts). The
+Ed25519 signature covers the canonical JSON body. Add the resulting
+`signature` object with `alg`, `kid` and `sig`. Deliver the complete files
+through an existing trusted local handoff. The Hub has no upload path for
+these reports.
+
+* Before intake, publish `peer.json` only after checking the pinned
+  receiver revision and installation. The body contains
+  `schema: "loki.receiver-attestation/1"`, `phase: "peer"`,
+  `enrollment_sha256`, `receiver_sha256`, `installation_sha256`,
+  `reader_scope_action`, `observed_at`, `expires_at` and `passed: true`.
+  The enrollment digest is the launch pin. The receiver digest is the
+  SHA-256 of the UTF-8 bytes of
+  `JSON.stringify(["loki.goal.receiver/1", host, receiver, base_ref, head])`.
+* After the primary finishes, download the `loki.receiver-request/1` JSON
+  from the owner-only delivery review. This request identifies the exact
+  output for the reader to check. It carries no signed proof. After a
+  successful independent check against the same receiver, publish
+  `joint-<assignment_sha256>.json`. Sign the `loki.receiver-attestation/1`
+  body described above with `phase: "joint"`, fresh times and the additional
+  top-level fields `item`, `program`, `assignment_sha256`, `integrated_head`,
+  `result_sha256`, `composite_sha256` and `finished_at` from the request.
+  Use the canonical composite digest in the request. The observation must
+  be strictly later than `finished_at`. A different assignment needs its
+  own report.
+
+Use UTC timestamps with milliseconds and a final `Z`. The observation
+cannot be in the future. Expiry must be later than the current time and
+at most 300 seconds after observation. Refresh each report with a new
+independent check of the original scope. If a grant, key or installation
+changes, stop and review the enrollment and authority again. A completed
+primary remains a historical result when current receiver evidence
+expires. Neither report establishes a deployment or a business outcome.
+
 ### Open this computer's Hub to the network
 
 ```bash
@@ -773,12 +1104,14 @@ phone in as the owner of this Hub. Then paste the chat keys on the phone under M
 
 ## Things that will bite you
 
-**Stopping a worker stops its build.** On SIGTERM `loki queue work` and
-`loki runner start` stop the running item in order: its work so far is on its
-branch. Give a container at least a minute to stop (`--stop-timeout 60`). A
-runner whose folder and `~/.loki` are on volumes goes on with that item when it
-starts again; otherwise its Hub lease hands the item to another worker when it
-expires.
+**One SIGTERM does not stop a worker's build.** On the first SIGTERM `loki queue
+work` and `loki runner start` finish the item they hold, lease nothing more and
+exit. An idle worker exits at once. A second SIGTERM (`docker kill --signal TERM`
+a second time) or SIGINT stops the run in order: its work so far is on its
+branch. `docker stop` sends one SIGTERM, so an item that outlasts the stop timeout
+(`--stop-timeout`) ends in SIGKILL with no ordered stop. A runner whose folder and
+`~/.loki` are on volumes goes on with that item when it starts again; otherwise
+its Hub lease hands the item to another worker when it expires.
 
 **No credentials in the image.** Every credential is injected at pod start from
 a Secret or `.env`. A credential baked into a shared image is readable by every
@@ -786,10 +1119,10 @@ job that image ever runs, including builds from submitters who should never
 have had it, and rotating it means rebuilding and redeploying everything that
 consumes it.
 
-**A 200 response does not mean a build started.** `200 skipped (action=...)`
-means the webhook was delivered and authenticated perfectly, and then did
-nothing because it was not one of the three firing combinations. Only `202
-queued` means a build is coming. Check worker logs, not just the delivery
+**A 202 response does not mean a build started.** `202 queued` means the delivery
+was authenticated and accepted. The receiver then skips anything outside
+[What actually fires](#4-what-actually-fires) and records that only in its log and
+`.loki/triggers/events.log`. Check those and the worker logs, not just the delivery
 response.
 
 **Nothing here rate-limits spend.** The receiver's bounded queue caps
@@ -878,7 +1211,7 @@ If you need machine-readable output, redirect the sample command to stderr and c
 
 ### Try the whole flow locally
 
-Run `loki tour --delivery` with a working Bun runtime, Bash, Git, Node.js 20+, Python 3 and loopback access.
+Run `loki tour --delivery` with a working Bun runtime, Bash, Git, Node.js 20+ and loopback access. Python 3 is not needed.
 If you have an npm archive, follow the [archive commands](#check-an-extracted-archive) to run without installing.
 Allow several minutes. Use a private temporary directory that permits running scripts.
 The question is whether two screens agree about stock after a customer reserves five of seven units.
@@ -890,7 +1223,7 @@ The question is whether two screens agree about stock after a customer reserves 
 5. A read-only production plan waits for a fresh review. No production deployment is requested. Staging returns to the original display.
 6. The example makes the preview shelf return two consecutive server errors. Watch the monitor automatically restore the previous builds in reverse order and check both views again.
 
-Use `loki tour --delivery --json` for the ordered events and build identities. Look for exit 0, `"ok":true` and a final
+Use `loki tour --delivery --json` for the ordered events and build identities. Each event's `since_previous_ms` shows how long passed since the event before it. Look for exit 0, `"ok":true` and a final
 `complete` event with 45 health checks, including six during setup and two deliberate failures. Save the output before closing the terminal.
 To stop, press Ctrl+C once and let cleanup finish. The example removes its temporary projects on normal exit or a handled stop.
 A forced kill can leave files behind. For an incomplete run, check the last event, local tools, loopback and temporary directory
@@ -914,6 +1247,12 @@ The test driver admits one request at a time. It checks the dependencies again o
 session, host and production decisions are simulated. The driver tests interruptions, a changed branch and missing
 approval without changing your delivery settings. In the Hub, Live > History distinguishes individual service events
 from the joint moves and labels a rehearsal and a rollback separately.
+
+The [enterprise exercise](../deploy/helm/README.md) records a separate owner-approved change to both payment and
+fulfillment. Its acceptance criteria require a shipment attempt while the refund is waiting for acknowledgment.
+The cancelled order must be refused and a paid order must still ship. On restart both decisions must be recoverable
+without another refund or shipment. The exercise uses local services with private ledgers. A real payment processor,
+carrier and live credentials remain outside its scope.
 
 For the broader checks below, load the [temporary directory helpers](dev/tmp-cleanup.md) first.
 
@@ -1057,6 +1396,137 @@ expired or unconfirmed reports hold the check. A valid report with unresolved or
 it even when all services answer. A later sample can confirm a correction. The Hub shows what
 the latest sample established at that time. Check a new plan before advancing.
 
+#### Read or submit a measured business outcome
+
+Before approving the plan, [attach an agreement with an independent observer](v10/GUIDE.md#a-long-goal-in-parts)
+for the target and environment you intend to measure. From the program's home checkout, name the current
+successful program move and its verified composite digest. Use the parent move ID and `composite_sha256`.
+Individual service moves and archive digests identify different artifacts.
+
+```text
+loki deploy outcome PROGRAM --move ID --target T --environment E --sha256 COMPOSITE [--history | --report FILE | --repair-ref REF --miss ID --by NAME [--allowed-by NAME] [--from-move SOURCE_MOVE] | --isolate --by NAME | --restore --by NAME] [--json]
+```
+
+**Read the current installation.** Omit every write option to inspect the signed records without adding an entry.
+
+```bash
+loki deploy outcome "$PROGRAM" --move "$MOVE" --target "$TARGET" \
+  --environment "$ENVIRONMENT" --sha256 "$COMPOSITE_SHA256" --json
+```
+
+**Guard numbers.** These are numbers you will not trade for one change's own target. Name a JSON file in `LOKI_GUARD_NUMBERS`:
+
+```json
+{"guards": [{"name": "error rate", "owner": "Dana", "url": "https://metrics.example.com/errors", "field": "value", "direction": "max", "limit": 0.01}]}
+```
+
+`unit` and `token_env` (the name of the variable that holds a bearer token; needs `https`) are optional. For a deployment, `loki deploy outcome`
+reads each address with GET for the measured window (`?start=` and `?end=`). The answer must hold the number at `field` and the same `start`
+and `end`. A value past its limit is raised as breached even without them; a value inside it without them is unknown. With `--report`, the command
+exits non-zero when a guard is breached or unknown.
+
+The response includes the exact `boundary`, `next_generation` and `observation` (`pending`, `met`, `missed` or
+`stale`). A successful read means the installation and agreement could be confirmed. Check `observation`
+for the measured result. If the move has been superseded, read the current move with its own composite
+digest before collecting more evidence. A report for the old installation cannot be reused.
+
+**Let the Hub collect the observer's windows.** A Hub on this machine at a loopback address takes the observer's next
+signed window from `journeys/reports/outcome-PROGRAM.json` in the repository's Loki record directory. The command above
+prints the full path. Without such a Hub, submit each window with `--report`.
+
+**Isolate or restore traffic.** `--isolate --by NAME` and `--restore --by NAME` run the `isolate` or `restore` command that a
+`command` target names in `.loki/policies.json`. Without that command, Loki cannot cut traffic there and says so. When the
+target names `approvers`, NAME must be one of them; for production without any, one of `production.approvers`. `{commit}` is the build running there now, also after a take-back. Loki does not read the traffic back: check it on the platform.
+
+**Read an archived move.** After `loki start --fresh` sets aside a completed goal, use its original
+move and composite digest to review the signed windows and repair references.
+
+```bash
+loki deploy outcome "$PROGRAM" --move "$OLD_MOVE" --target "$TARGET" \
+  --environment "$ENVIRONMENT" --sha256 "$OLD_COMPOSITE_SHA256" --history --json
+```
+
+This requires a single matching archive, its agreement and signed composite with child receipts, and
+the original deployment journal with a signed observation. A successful read returns `historical: true`,
+`current: false`, `history` and `repairs`. It supplies no next generation or promotion authority.
+Use a separate current read to check the active installation. History cannot be combined with a report or repair.
+
+**Submit an observation.** Use `boundary.boundary_sha256` and `next_generation`, starting at 1 for each
+installation. Start at or after `boundary.deployed_at` and the previous window's end. Measure exactly
+`window_seconds` with at least `min_samples` samples. Record timestamps in UTC with milliseconds.
+The observer signs the UTF-8 bytes of this compact JSON array with its independent Ed25519 key. Field order matters.
+
+```text
+["loki.outcome-window/1", boundary_sha256, generation, started_at, ended_at, observed_at, samples, value, true]
+```
+
+Use the actual `observed_at`, at or after the window end and no later than submission. The journal must
+accept the report before `ended_at` plus `max_age_s`. Write a JSON object with `schema`, `boundary_sha256`,
+`generation`, `started_at`, `ended_at`, `observed_at`, `samples`, `value`, `complete` and the lowercase
+hex-encoded `signature`. Set `schema` to `loki.outcome-window/1` and `complete` to `true`. The report must
+be a private regular file owned by the operator, at most 64 KiB, and free of duplicate field names.
+
+```bash
+loki deploy outcome "$PROGRAM" --move "$MOVE" --target "$TARGET" \
+  --environment "$ENVIRONMENT" --sha256 "$COMPOSITE_SHA256" --report "$REPORT" --json
+```
+
+Report submission exits successfully only when the fresh measurement meets the target. A valid miss also
+enters the signed history and opens an incident, even though submission exits nonzero. Read the outcome
+again to distinguish an accepted miss from a rejected report.
+
+**Report a repair on the same installation.** After checking and making the correction, use the latest
+`measurement.incident.miss` for `MISS_ID`. For consecutive misses, `incident.origin` retains the first one.
+Each new miss needs its own repair reference, even when the earlier observation has expired.
+
+```bash
+loki deploy outcome "$PROGRAM" --move "$MOVE" --target "$TARGET" \
+  --environment "$ENVIRONMENT" --sha256 "$COMPOSITE_SHA256" \
+  --repair-ref "$REPAIR_REF" --miss "$MISS_ID" --by "$OPERATOR" --json
+```
+
+Use a ticket ID or other short local reference. It starts with a letter or digit and allows up to
+128 letters, digits, underscores, dots, colons and hyphens. A successful write records the supplied
+operator name and reference and leaves the incident `awaiting_observation`. It performs no repair or
+deployment. Submit a fresh signed window with `--report` that starts after the journal accepted the miss
+and recorded the repair. A passing window marks the incident `target_restored`. The recorded reference
+alone establishes neither recovery nor cause.
+
+**Report a repair on a replacement rehearsal.** This path is limited to local preview or staging.
+The replacement must have the same repository, program, agreement, observer, target, environment, service
+order and policy. It needs a new signed composite and release with a changed serving tree. An unchanged
+receiver outside the moved services must retain its installation. Missing or ambiguous history holds the move.
+
+Read the new move first. When `replacement.state` is `awaiting_reference`, copy `replacement.source.move`
+and `replacement.source.miss` into `SOURCE_MOVE` and `MISS_ID`. Keep the **new** move and digest on the command.
+
+```bash
+loki deploy outcome "$PROGRAM" --move "$NEW_MOVE" --target "$TARGET" \
+  --environment staging --sha256 "$NEW_COMPOSITE_SHA256" \
+  --repair-ref "$REPAIR_REF" --miss "$MISS_ID" --by "$OPERATOR" --from-move "$SOURCE_MOVE" --json
+```
+
+For preview, use `--environment preview` throughout. While `awaiting_observation`, collect generation 1 on the
+new boundary after the repair reference. Submit it with `--report` on that new move, without repair flags.
+An accepted first pass records `restored`. A first miss can be recorded even before a repair reference and
+sets `missed_again`. Then use the new installation's `measurement.incident.miss` and the same-installation
+procedure above, omitting `--from-move`. Later windows update `observation` while `replacement.first_window`
+and `replacement.state` preserve that first result. An empty replacement or a reference alone leaves the
+earlier miss unresolved. This procedure cannot transfer recovery to a live deployment.
+
+**Read timing and decide whether to advance.** In `measurement.timing`, `deployed_at` marks installation
+and `admitted_at` records acceptance of the latest report. `first_met_at` records the first accepted pass
+on this installation. `goal_opened_at` is available only with signed goal timing. After a same-installation
+recovery, `first_restored_at` and `incident.restored_by` identify the first accepted pass after the latest
+miss. Routine refreshes leave these first times intact. These intervals include waiting for observation
+and submission. They cannot establish labor cost, causal impact or customer qualification.
+
+Where a program requires a signed outcome for forward promotion, the current installation must still
+show a fresh `met` for the same target, release and scope. Preview can supply evidence for staging or
+production, and staging for production. A rehearsal cannot qualify a live deployment. If the last pass
+expired, submit a fresh window. If an incident remains open, follow the repair procedure first. Health
+checks and production approvals still apply. Rollback does not require a fresh observation.
+
 #### Check customer outcomes after a local move
 
 A service can recover while a customer still waits for a cancellation. The optional `phase_effects` policy
@@ -1166,6 +1636,13 @@ a new rehearsal. The signed target binds the digest. Removing it after baseline 
 With this optional digest, a missing or substituted order stops promotion even if both services agree.
 The command cannot establish the accuracy or independence of the intake export. Without the digest,
 matching checks only the two application reports.
+
+For a version 2 intake, which carries each order's result digest, `expectations` and `payments` remember the
+file's path under `~/.loki/intake-orders/`, named by the combined digest. No order ID or result is copied. When
+signed reports disagree with that digest, Loki reads the file again and names the orders by the first 12
+characters of their ID. Keep the intake file under your own retention rule: once it is deleted or changed, the
+orders are no longer named, and the next intake command removes a path whose file is gone. A backup of
+`~/.loki` holds these paths, not the order data; back up or delete the intake files separately.
 
 Run the same pinned plan. For each entry with `source: "operation_pair"`, have the sender's existing
 exporter write to `file` and the receiver's exporter write to `receiver_file`, both relative to the operator's
@@ -1296,8 +1773,10 @@ report never grants permission to merge, deploy to production or reverse a trans
    Only an operator authorized for production should run `loki deploy to production --target web --commit "$BASE"`.
    Confirm the healthy revision and `current_target: true` in each environment. A rehearsal establishes a rehearsal baseline only.
 5. Repeat the sequence with the new candidate. Loki can now take the candidate back to the earlier healthy build under the same configuration
-   with `loki deploy rollback --target web --environment production --by Dana --reason "candidate failed"`.
-   Verify the restored revision, health and data. If the rollout is held, inspect the actual environment before using `loki deploy accept`.
+   with `loki deploy rollback --target web --environment production --expected-deploy "$MOVE_ID" --by Dana --reason "candidate failed"`. Set `MOVE_ID` from the original deployment you reviewed.
+   Verify the restored revision, health and data. If the rollout is held, get its ID from `loki deploy environments --json`.
+   Use `loki deploy accept --target web --environment production --expected-deploy "$ROLLBACK_ID" --by Dana --reason "verified the restored build and data"`
+   with the ID of the held rollback. A GitOps target with controller observation configured also needs a fresh signed controller report for that rollback.
    A request with no eligible rollback destination leaves the current deployment unchanged.
 
 If a build is already failing and no eligible baseline exists, use the provider's authorized recovery procedure to restore compatible code
@@ -1370,7 +1849,9 @@ uncertain ownership require reconciliation.
 Check the signed move history and each service after any interruption. A changed target, independent deployment of the same commit or
 missing signed ownership can require recovery in individual repositories, in reverse order, using the baseline procedure above.
 If a rollback restores files but leaves a service held, inspect that service with `loki deploy environments --json`.
-Confirm its target and restored build, resolve the issue, then use `loki deploy accept` in that repository.
+Confirm its target and restored build, resolve the issue, then run
+`loki deploy accept --target "$TARGET" --environment "$ENVIRONMENT" --expected-deploy "$ROLLBACK_ID" --by Dana --reason "verified the restored service"`
+in that repository. Use the held rollback ID from the environment output. For a GitOps target with controller observation configured, first import a fresh signed controller report and include the full applied configuration commit in the reason.
 Retry the pinned group rollback only after the service is recorded live and healthy. It continues with the remaining steps.
 This retry check also applies to older signed programs, including expansions and retirements of one service.
 After each program reversal Loki rechecks the earlier restored deployment IDs, configuration and recorded health. Even if each
@@ -1431,11 +1912,67 @@ loki deploy history
 A build that was taken back needs a new yes to go to production again, and a yes said to a rehearsal does not count once the target has a real
 provider. A database needs a yes to the target itself, said without `--commit`.
 
+To take back a yes before the build moves, the same person runs `loki deploy yes --target web --environment production --commit SHA --by Dana --withdraw`.
+Without `--commit` it takes back every yes of theirs for that target and environment. A move already being prepared stops at its next check before
+it writes. A withdrawal changes nothing that is already running; use `loki deploy rollback` for that.
+
 Set `TARGET_SHA256` to the digest of the target you reviewed. The CLI checks this optional argument against the current target before recording the
 approval. `loki deploy plan production --target web --json` includes `plans[].target_sha256`. The approval and any answers to holds are signed by this
 machine's key. They show who said it on this machine; they do not show that a second
 person looked. An agent session is refused both commands. That holds for a session that keeps to its rules; a program that runs as you, outside a
 container, could still use your key.
+
+### Reconcile a payment batch
+
+Choose two separately monitored hosted targets in one environment. Compare their signed
+reports against the approved order list before declaring recovery. In preview and staging this
+command can record a finding. In production it compares and records nothing. It never retries a payment.
+
+First use `loki deploy expectations intake.json --json` on the original version 2 export.
+Retain `expected_outcomes_sha256` with the approved change, before either service reports.
+For each opaque order ID, the expected result is the SHA-256 of the UTF-8 JSON array
+`[event_id,currency,amount_minor]` without spaces. Use an opaque 64-character lowercase
+hexadecimal event ID, an uppercase three-letter currency and a positive integer amount.
+
+```bash
+loki deploy payments intake.json --sender orders --receiver charges \
+  --environment staging --expected-outcomes-sha256 "$APPROVED_OUTCOMES" --plan --json
+```
+
+The plan names the report files and the boundary. Supply the independent signed reports.
+Then use the boundary from the same plan.
+
+```bash
+loki deploy payments intake.json --sender orders --receiver charges \
+  --environment staging --expected-outcomes-sha256 "$APPROVED_OUTCOMES" --sha256 "$BOUNDARY" --json
+```
+
+`intake_scope: supplied_digest` means this export matched the supplied digest.
+Use a digest retained independently of the current file. Without one, `selected_file`
+covers only the orders in that file. Neither label establishes that the original export
+included every customer order.
+
+Hosted payment reports use version 3. Both services use the same boundary and generation.
+Use the signed report fields described above, with `loki-payments-v3` as the message domain.
+The sender lists each order's `id`, `event_id`, `currency` and `amount_minor`.
+For a settlement the receiver adds `"status":"settled"`. Sign each ordered tuple as
+`[id,status_or_null,outcome_sha256]`. For an unsettled order provide exactly `id`
+and `status` with `pending`, `failed` or `unknown`, and sign `[id,status,null]`.
+Missing receiver orders stay unknown. Multiple results for one order count as a
+duplicate. When the sender report matches the approved intake and the receiver report does not, the
+answer names each order that is not settled once as approved, by the first 12 characters of its ID. A reused event ID, invalid signature, partial sender or stale observation
+cannot establish a clear batch. Recovery also needs a new customer check on each
+of the same two installations.
+
+### Verify a follow-up from a payment incident
+
+Submit a consented feedback report with `loki control signals feedback FILE.json`. Hub keeps a redacted example linked to the signed incident. Under Proposals, a reviewer with access to the repository reviews the example and its expected cost before accepting. Rejecting the proposal starts no work.
+
+For a hosted preview or staging follow-up, select **Check outcome evidence** on the accepted proposal. Hub needs the signed queue-bound regression receipt, a current accepted deployment of its exact commit and a signed original payment cohort. The other payment target must still be on the installation recorded at intake. When the evidence is available, review the deployment and choose **Attach observation boundary**.
+
+An older attachment can appear as dated history on the same proposal. When Hub offers a new boundary pinned to the exact signed deployment statement, review and attach it explicitly. Ask for fresh reports for the new boundary. This keeps the original proposal and approved work item.
+
+The configured sender and receiver supply fresh signed payment reports for that boundary after attachment, using the private `journeys/reports/<boundary>.sender.json` and `journeys/reports/<boundary>.receiver.json` files in the repository's Loki record directory. Both use the original intake and expected outcomes. On the proposal, check the evidence again and choose **Record signed observation** to retain its generation. Hub reports the observed result and invalidates it when the reports expire, a newer result supersedes it, or an installation changes. These actions neither deploy nor start new work. If a legacy incident lacks a signed payment cohort, the customer outcome stays unconfirmed.
 
 ### Compare customer outcomes before promotion
 
@@ -1451,16 +1988,86 @@ A healthy HTTP response alone is insufficient. The comparison must pass, the pre
 
 ### Follow a payment incident
 
-Map the repository to the responsible team in Hub tenancy and set the team in repository policy. Read `GET /v1/ship/incidents?repo=owner/name`. Authorized team members can post `repo` and incident `id` to `/v1/ship/incidents/ack` or `/v1/ship/incidents/escalate`. Escalation records a team action. It sends no external notification. Confirm the latest failure, settlement and both customer observations on the same staging installation before treating a payment incident as recovered.
+For a public GitHub origin, map the repository to the responsible team in Hub tenancy and set the team in repository policy. Read `GET /v1/ship/incidents?repo=owner/name`. Authorized team members can post `repo` and incident `id` to `/v1/ship/incidents/ack` or `/v1/ship/incidents/escalate`. Escalation records a team action. It sends no external notification. Confirm the latest failure, settlement and both customer observations on the same staging installation before treating a payment incident as recovered.
 
-To propose a follow-up with consent, use `loki control signals feedback FILE.json`. Include `kind` set to `customer_feedback`, `consent` set to true, `report_id`, `repo`, `incident`, `release`, `text` and `example` (wrong_amount, missing_payment or duplicate_payment). Keep customer data out of the file. A reviewer must confirm the specific proposal before it enters the queue.
+For GitHub Enterprise Server, follow [Read an enterprise payment incident](#read-an-enterprise-payment-incident). A matching repository name on another host cannot stand in for this evidence.
 
-Use `loki control signals list` to identify the proposal, its incident and release.
-Run `loki control signals accept ID --repo OWNER/NAME` to review the proposed
-regression and cost. Repeat with `--yes --seen DIGEST` using the displayed
-digest. Reopening an example invalidates previous confirmations. The first
-decision stays attached to the proposal. Check the linked run for the actual
-failing and passing results. Approval alone supplies no regression proof.
+To propose a follow-up with consent for a public GitHub origin, use `loki control signals feedback FILE.json`. Include `kind` set to `customer_feedback`, `consent` set to true, `report_id`, `repo`, `incident`, `release`, `text` and `example` (wrong_amount, missing_payment or duplicate_payment). Keep customer data out of the file. A reviewer must confirm the specific proposal before it enters the queue.
+
+Use `loki control signals list` to identify the proposal, incident, release and current
+card revision. Review the proposed regression and cost before accepting it.
+
+```bash
+loki control signals accept ID --repo OWNER/NAME
+loki control signals accept ID --repo OWNER/NAME --yes --card CARD_DIGEST --seen EXAMPLE_DIGEST
+```
+
+Use both digests displayed during review. For rejection use
+`loki control signals reject ID --card CARD_DIGEST`. For an eligible untouched task use
+`loki control signals withdraw ID --card CARD_DIGEST`. If the card or example changes,
+refresh and review it again. The first decision remains attached to the proposal.
+Follow the linked run for failing and passing results and the original incident for
+customer outcome evidence.
+
+### Read an enterprise payment incident
+
+This read-only path covers one explicitly enrolled repository in a GitHub Enterprise Server
+organization. It requires an authenticated loopback Hub with tenancy enabled, a unique
+local HTTPS checkout of that repository, and an independently operated GitHub App reader
+on the same machine and OS account. It is unavailable on the shared Hub listener.
+Use the exact lowercase HTTPS host and retain any nondefault port. A public repository
+or another installation with the same repository name cannot answer the request.
+
+The operator provisions one signed `loki.incident-enrollment/1` document in
+`enrollment.json` using the existing deploy-record signing format. The document contains
+`schema`, `scope`, `viewers`, `issued_at`, `expires_at` and `signature`. The times
+are canonical UTC timestamps with milliseconds. The exact scope fields are
+`enrollment_id`, `org`, `project`, `team`, `host`, `repo`, `app_id`,
+`installation_id`, `account_id` and `repository_id`. Use `owner/name` for
+`repo`, and the bare host with an optional nondefault port for `host`. The four
+provider IDs are positive numbers. List exact Hub user IDs in `viewers`. Include
+`owner` only to admit the local machine owner. The Hub also checks the current
+sign-in, project and team. For a scoped viewer it requires current team membership
+and read authority. Existing slug-only repository restrictions cannot establish
+enterprise access.
+
+The directory must be canonical, absolute, owned by this OS account, and mode
+`0700`. Keep `enrollment.json` and the Ed25519 SPKI public key `operator.pem`
+at mode `0600` in that directory. The independently supplied
+`LOKI_INCIDENT_KEY_SHA256` pins the exact bytes of `operator.pem`.
+`LOKI_INCIDENT_DIR` selects the directory for the local Hub and the deployment
+process that constructs `Place`. Keep private signing keys and App credentials
+outside this directory and out of Hub configuration.
+
+An operator integration calls `listenForIncidentReads` in
+`packages/github-app/src/service.ts` with the directory, key pin and already
+authenticated App and installation readers. The listener is explicit and uses
+`incident.sock` in that directory. The full socket path must fit within 103 bytes.
+The caller manages shutdown and checks an existing socket before restarting.
+`loki-ts/src/util/incident_connector.ts` carries only the pinned identity over
+the local socket. Each read asks the App for fresh installation and repository
+metadata and refuses cached, redirected, mismatched, suspended, archived or disabled
+results. This listener does not start the webhook service or the workflow setup queue.
+The standard GitHub App server entry point does not start this listener.
+
+In Live, follow **Payment incidents for this deployment** to its History record.
+In History, open the exact deployment to read its payment evidence. The
+read-only API is `GET /v1/ship/incidents` with exactly one
+URL-encoded `repo` parameter containing `host[:port]/owner/name`. The
+deployment must carry the signed enrollment from the authorized deployment process.
+The paired payment observer currently admits hosted preview and staging reports.
+The payment finding and any recovery must match that enrollment and deployment,
+including the target, environment and revision. Legacy records without the
+binding stay in deployment history without qualifying for incident readback.
+
+If access or signed evidence is held, ask the Hub owner to review the exact
+checkout, current enrollment, team membership and App installation. A replaced
+or expired enrollment stays held until the operator reviews it and reloads the
+local readers. When a correction was reported, verify both fresh signed
+observations on the original installation before treating the incident as
+recovered. Enterprise incident readback offers no acknowledgment, escalation,
+follow-up dispatch, or deployment authority. It does not establish a customer
+qualification result.
 
 ### Your own pipeline
 
@@ -1480,7 +2087,22 @@ on:
       loki_id: { required: true }
       expected_commit: { required: false }
       expected_loki_id: { required: false }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: build
+        run: ./build.sh
+      - name: loki-deploy
+        run: ./deploy.sh
 ```
+
+**Name the writing step `loki-deploy`.** Give that name to every job or step that writes to
+the target, including migrations and rollbacks. When a run does not succeed and its job
+record shows each of them as skipped on the first attempt, Loki treats the failure as
+final. A writing step without that name is not seen, and Loki cannot tell that it ran. Otherwise, or with no such name, Loki holds the result as possibly
+written, keeps applied schema changes and asks you to check the run and what is serving.
+`loki doctor --parts deploy/pipeline --test` says when a workflow in this checkout lacks the name.
 
 **Automatic rollback requires a guarded workflow.** The last two inputs are only sent on
 guarded rollbacks. Before setting `pipeline.guarded_rollback` to `true` on the target, implement
@@ -1533,24 +2155,306 @@ The default deploy target is Kubernetes and the default database is Postgres, bo
 
 | `provider` of a target | What it does |
 |---|---|
-| `kubernetes` | Updates a named container using a conditional patch and checks the rollout with `kubectl`. Set `kubernetes.namespace`, `deployment`, and `image` with `{commit}`. Optional fields are `container`, `context` and `rollout_s`. For multiple environments, include `{environment}` in the namespace, deployment or context. Store the kubeconfig with the deploy step. | A first deployment requires an unmarked workload. If a marker already exists, reconcile the active deployment record. Loki compares the observed pod template with the API response before confirming the rollout.
-| `gitops` | Commits plain Kubernetes files to a repository, and the Argo CD or Flux you run applies them; Loki changes nothing in the cluster. Needs a `gitops` block: `repo`, `path`, `image` (with `{commit}` in it), `port`, and optionally `branch`, `namespace`, `host`, `gateway`, `replicas`. A target with more than one environment holds `{environment}` in its path and namespace, and in its host when it has one. Loki cannot see when the new build runs, so every such deploy waits for a person: look, then `loki deploy accept`. A rollback puts the earlier files back and waits the same way; data the deploy changed goes back when a person accepts that rollback, not before, because the new build may still be running on it. Each environment has its own copy to work in, so two may be deployed at once. A file of that name that does not carry the Loki label, a link, or a file git ignores is never replaced: the deploy stops and names it. |
-| `command` | Runs commands of your own, each a list of the program and its arguments, with no shell. Needs a `command` block with `deploy` and `rollback`, and optionally `plan`, `health` and `remove`; `{commit}`, `{environment}` and `{target}` are filled in. `health` runs after each deploy and each rollback, as often as `LOKI_DEPLOY_HEALTH_ATTEMPTS` allows; when it keeps failing, the build is held or taken back like any build that does not answer. No command of Loki calls `remove` yet. |
+| `kubernetes` | Updates a named container using a conditional patch and checks the rollout with `kubectl`. Set `kubernetes.namespace`, `deployment`, and `image` with `{commit}`. Optional fields are `container`, `context` and `rollout_s`. For multiple environments, include `{environment}` in the namespace, deployment or context. Store the kubeconfig with the deploy step. A first deployment requires an unmarked workload. If a marker already exists, reconcile the active deployment record. Loki compares the observed pod template with the API response before confirming the rollout.
+| `gitops` | Writes Kubernetes configuration to the repository watched by Argo CD or Flux. Its `gitops` block requires `repo`, `path`, `image` with `{commit}`, and `port`. Optional settings include `branch`, `namespace`, `host`, `gateway`, and `replicas`. A target shared by several environments needs `{environment}` in its path, namespace, and any host. Review the held move with `loki deploy environments --json`, then use `loki deploy accept --target "$TARGET" --environment "$ENVIRONMENT" --expected-deploy "$MOVE_ID" --by Dana --reason "verified $CONFIGURATION_COMMIT"`. Use the full applied configuration commit in the reason. Targets with configured controller observation require a fresh signed controller report for the move. A rollback writes the earlier configuration and waits for acceptance of its own new move before reversing pending migrations. Each environment has a separate working copy. The deploy refuses to overwrite an unlabeled file, a link, or an ignored file. |
+| `command` | Runs commands of your own, each a list of the program and its arguments, with no shell. Needs a `command` block with `deploy` and `rollback`, and optionally `plan`, `health`, `remove`, `serving`, `isolate` and `restore`; `{commit}`, `{environment}` and `{target}` are filled in. `health` runs after each deploy and each rollback, as often as `LOKI_DEPLOY_HEALTH_ATTEMPTS` allows; when it keeps failing, the build is held or taken back like any build that does not answer. No command of Loki calls `remove` yet. `serving` prints the full commit that is serving, and nothing else. It is asked after each deploy and rollback: any other answer holds a deploy, and leaves a rollback unconfirmed. Without it, which build serves is reported as not confirmed. `isolate` and `restore` run only when a named person asks with `loki deploy outcome`. |
 | `local` | Runs the build on this machine. Needs a `local` block with `start` (the program and its arguments) and `port`, and holds one environment. The link works on this machine only. |
 | `pipeline` | Starts a workflow of your own pipeline and watches it. |
 | `cli` | Runs your host's own command line tool in this folder (below). |
+| `package` | Writes a change package for your own change system and applies nothing (below). The target must name `approvers`. |
 | `rehearsal` | Writes the simulated deployment locally. Configured checks and secret sources still run. `rehearsal/faults.json` in the repository record (`fail`, `slow_ms`, `forget`) makes it fail, wait and lose what it kept. |
+
+**The change package.** A `package` deploy or rollback reads the repository and writes a folder of Loki's ship record for that
+repository, at `<record>/packages/<target>/<environment>/<commit>/`. It holds `manifest.json` (the changed files, what needs a person's yes,
+who releases it, and what was not done), the changed files under `files/`, and, when they could be read, `reach.json`, `region-proof.json` and
+lists for the systems found. A file that looks like it holds a secret is left out and named in the manifest. After your change system has
+released it, record that with `loki deploy accept --target T --environment E --expected-deploy ID --by NAME --reason "<change number, return codes>"`.
+
+**A move with no recorded result**
+
+A `pipeline` run that outlasts its watch, or a `command` or `cli` deploy whose Loki process stops, may or may not have run. Later deployments and rollbacks of that environment are refused until somebody confirms that move. The refusal names it:
+
+```bash
+loki deploy reconcile-data --target web --environment production --move ID
+loki deploy reconcile-data --target web --environment production --move ID \
+  --observed not-deployed --by Dana --reason "the run was cancelled before its deploy step"
+```
+
+The first command reads the original pipeline run, where there is one, and changes nothing. The second records the statement. A run that is still going cannot be closed. Nothing is run and the environment is not marked healthy.
+
+A Postgres restore that stopped part way can leave the database missing or half dropped beside the copy it was making. A later read of that database fails with the statement that finishes the restore, for an administrator to run.
+
+**What each provider can and cannot show**
+
+Read this before choosing a `provider`. No provider reads the bytes that serve a request, so an address that answers does not show which build answered.
+
+| `provider` | One signed image through every environment | What Loki reads back after a deploy | Undoes a failed deploy by itself |
+|---|---|---|---|
+| `kubernetes` | with `image_signer` | the admitted pod template, image reference and rollout | yes |
+| `gitops` | with `image_signer` | the configuration commit in Git, not what the controller applied | no |
+| `pipeline` | with `image_signer` | the workflow run and its jobs | only with `guarded_rollback: true` |
+| `command` | no | the commit its `serving` command prints; without one, only whether a health command or the address answers | with a `serving` command, once a named person turns recovery on |
+| `cli` | no | the signed build record at the target's address, when it serves one; else only whether the address answers | no |
+| `package` | no | nothing: it applies nothing, so the move waits for a named person to record the release | no |
+| `local` | no | the process it recorded, whether that process holds the port, and the health address | once a named person turns recovery on |
+| `rehearsal` | no | its own simulated files | yes, in the simulation |
+
+Where the last column says no, Loki records the environment as held or unconfirmed and a person decides whether to run `loki deploy rollback`. With a `database` of `postgres` or `neon`, a schema write whose outcome is unknown is held and never run again. A write with no recorded result can be closed by a named approver (see Schema changes).
+
+**See what serves, and turn automatic recovery on.** `serving` asks the target and changes nothing there. For a production target with `numbers` or `availability` it also reads each once and keeps the reading. `recovery` is off until a named approver turns it on:
+
+```bash
+loki deploy serving --target web --environment staging
+loki deploy recovery --target web --environment staging --on --by Dana
+```
+
+It is for a `local` target, or a `command` target with a `serving` command. Before a take-back the target must confirm the build it replaces. With a
+database, the take-back also reverses the release's applied migrations, by down migration or snapshot restore, without asking again. So on a production
+target with a database, the person must be an approver of the target and of `production-data`. Changing the target's settings ends the permission.
+
+**One approval for a deployment with multiple database changes**
+
+A deployment can require separate approvals for different policy rules. For each rule, Loki uses the approval once,
+at the first live write. Testing a migration on a copy consumes no approval. Before each later migration and before
+dispatching the release, Loki checks the original decision, its expiry, the target and the change window. An approval
+for the environment or for a queued merge remains a separate requirement.
+
+If authority changes, inspect the recorded deployment and database state. A known aborted write allows reversal of
+the steps that already committed. When Loki cannot confirm a commit, it holds the deployment for reconciliation.
+Restarting a deployment requires a fresh decision. No in-memory permission transfers to another attempt.
+The machine and the original checkout both retain evidence of a spent deployment approval.
+If one copy survives, that checkout will refuse to spend the approval again. When restoring
+a machine and a checkout from backups, retire any outstanding approvals before resuming.
+Loki cannot reconstruct a use missing from both copies.
+
+**Review a GitOps change**
+
+Open **Live** in the Hub or run `loki deploy history --target web` from the
+original application checkout. Replace `web` with your target name.
+
+| What you see | What to do |
+|---|---|
+| Push unconfirmed | Keep the move on hold. Compare the attempted commit with the configuration branch and the controller's history before requesting another move. |
+| Configuration confirmed in Git | In Argo CD or Flux, check the applied configuration commit and the image serving traffic. Check the agreed customer result too. |
+| Operator confirmation | Read the operator and time. The signed report records what the operator says they saw. Verify applied configuration and the serving image independently if you need current controller evidence. Customer measurements have their own signed evidence. |
+| Controller observation | A fresh, matching signed report records the applied configuration and serving image at the observation time. Customer results still require their own evidence. |
+
+For a held, confirmed change, review the exact move ID, target and environment
+in Live. Include the full configuration commit in the acceptance reason.
+**Accept this build** and **Take back** send the displayed move ID. From the
+original checkout, find its full `ship-…` ID with
+`loki deploy history --target web --json`. Pass the held move ID to acceptance
+and the move currently recorded for the destination to rollback.
+
+```bash
+loki deploy accept --target web --environment staging --expected-deploy "$MOVE_ID" --by Dana --reason "Confirmed applied configuration $CONFIG_COMMIT and its serving image"
+loki deploy rollback --target web --environment staging --expected-deploy "$MOVE_ID" --by Dana --reason "Restoring the previous reviewed build"
+```
+
+A healthy endpoint alone cannot tell you which image is serving. A changed
+checkout or origin, including a different port, requires a new review. Older
+moves without the original source evidence need a fresh recording of the same
+build before acceptance.
+
+If a Live decision returns without a confirmed outcome, the browser holds both
+actions for that sign-in and move, including after a reload in the same tab.
+Choose **Refresh original decision evidence** to read history again. A still-held
+move does not resolve the previous decision. Keep the original move reference
+and inspect its signed outcome before acting from another tab or the CLI. When
+Web Crypto or session storage is unavailable, open the owner's local Hub in a
+browser context that supports both, then review any outstanding decision.
+
+Loki records each intended push against one move. It checks authority again
+after preparing the files and before a retry on a new branch tip. The read and
+push destinations must match. Git, the approval service and the database do
+not share a transaction. A withdrawal cannot recall an update already sent.
+
+#### Import a GitOps controller observation
+
+For a GitOps target that uses signed controller observations, set all three
+fields under `gitops`: `image_signer`, `controller_signer`, and `controller_id`.
+Use distinct, nonzero Ed25519 public keys as 64 lowercase hex characters.
+The controller key must also be separate from the Hub's current and retired signing keys
+and the repository's trusted worker keys. Resolve any malformed `receipts.trusted_keys`
+entries before importing a report.
+Use a stable controller and cluster identifier of 1 to 96 characters, starting
+with a letter or digit and containing only letters, digits, periods,
+underscores, colons, or hyphens. Use a fixed lowercase
+`registry/path:{commit}` image template and at least one replica. Omitted
+`replicas` defaults to one. Reapprove the target after changing its setup.
+
+Use the signed BuildKit metadata workflow with the GitOps target. Sign and import the exact image digest with
+`loki deploy image sign` and `loki deploy image import` before moving the build.
+Builder and deployment checkouts must agree on the source protocol, host, port and case-sensitive path. Credentials are excluded from that identity. Keep the original VERIFIED receipt, deployment record and signed image statement for rollback.
+The GitOps adapter writes the image as `registry/path:commit@sha256:digest`. [Signed BuildKit metadata workflow](#signed-kubernetes-images)
+
+From the original checkout, request and import evidence for the same current
+move. Set `MOVE_ID` to the deployment or rollback ID shown in history.
+
+```bash
+loki deploy controller request --target web --environment staging --expected-deploy "$MOVE_ID" > controller-request.json
+loki deploy controller import observation.json --target web --environment staging --expected-deploy "$MOVE_ID"
+```
+
+The request includes a digest of the expected checkout, target and environment,
+move, configuration commit, image, workload and replica count. Your trusted
+controller-side process must read the actual workload and sign an observation
+with the configured controller key. Use the Loki signed-record envelope with
+`schema` set to `loki.gitops.observation/1`. Its payload contains
+`request_sha256`, `observed_at` (UTC with milliseconds),
+`applied_configuration_commit`, `serving_image_digest`, `generation`,
+`observed_generation`, `replicas`, `updated_replicas`, `ready_replicas`,
+`available_replicas`, and `healthy`. Supply a regular JSON file of at most
+8 KiB with exactly those fields and the envelope's `signature`. Keep both private keys in their own
+signing processes. These CLI commands read and record local evidence.
+They make no cluster request and do not accept or promote a move.
+
+Import can succeed with `recorded: true` and `controller_verified: false`.
+This retains a genuine conflicting observation, such as healthy replicas
+serving a different image. A newer mismatch supersedes a positive report.
+A matching observation must be dated at or after deployment and be less than
+five minutes old. Its observed generation must equal the nonzero workload
+generation, and all four replica counts must equal the configured replica count.
+Use `loki deploy environments --json` to check `controller_verified` and
+`controller_valid_until`. An unconfigured target can retain a human acceptance
+in history. That record supplies no controller verification for Live or
+promotion.
 
 **GitOps recovery after a migration**
 
 If a configuration push fails after a migration, the cluster may still be using the new schema.
 Loki keeps the migration, reports the deployment as unknown and refuses acceptance or a different
 build. Compare the Git branch, controller history, running replicas and database. After that
-review, retry the same revision or request an authorized rollback. Confirm the earlier revision
+review, retry the same revision or request an authorized rollback. A retry without new
+schema changes retains the first attempt's unresolved migration. Confirm the earlier revision
 is serving traffic and verify the customer outcome before accepting that rollback. Acceptance
 can reverse the migration. Check recent writes and backups first.
 
-**Signed Kubernetes images.** To require a digest pin in every environment, including preview,
+If acceptance was interrupted during reversal, preserve the original acceptance,
+database and snapshot records. A missing reply leaves the transaction outcome
+unknown. Keep the deployment held and suspend further changes while you review
+the original journal and database.
+
+A preview on the Hub shows the revision its local launcher reported. The link is
+available only while the report is fresh and matches the Hub's latest recorded
+revision. If the link is unconfirmed or points to an earlier revision, stop the
+preview and reopen it for the current revision. Promotion has its own checks.
+
+#### Reconcile an uncertain SQLite reversal
+
+The SQLite snapshot review covers **one SQLite rehearsal migration** when a
+direct rollback or an automatic reversal lost its reply. It requires a deployment that recorded
+the database identity and pre-migration fingerprint, the original snapshot
+and a matching database state. Older records without that proof and drain
+operations stay held. The SQLite snapshot comparison requires the local SQLite
+rehearsal provider. It provides no evidence about a controller.
+The witness requires a regular local SQLite file in rollback journal mode.
+It checks the file header in a separate process using the existing system
+`head` at `/usr/bin/head` or `/bin/head`. Missing readers and unsupported
+journals leave the observation unconfirmed. Keeping the header read outside
+the SQLite process [preserves its file locks](https://www.sqlite.org/howtocorrupt.html).
+
+Use the original checkout and local signing identity. The reviewer must
+already be eligible for `production-data` in `production.approvers` and appear
+in the target's approver list when it has one. The command grants no access.
+The current policy and change window must permit the review.
+`--by` records the reviewer's name under that local key. Inspect the records
+from your own terminal, replacing `web` and `staging` with the original scope.
+
+```bash
+loki deploy environments --json
+loki deploy history --target web --json
+```
+
+Choose the form that matches the signed record for the current held deployment.
+
+**Automatic reversal.** The failed `deploy` record includes the migration and
+its automatic reversal. Set `MOVE_ID` to that record's `id`. It must match
+both the environment's current `deploy` and
+`data.rolled_back.data.failed_migration_deploy`. The record must show
+`data.rolled_back.data.write_unconfirmed: true` and identify the previous
+accepted live deployment in `data.rolled_back.automatic_previous_deploy`.
+Loki checks the original signed records from before and after the migration
+and the restored application revision. Omit `--migration-deploy` and
+`--acceptance` for this snapshot comparison.
+
+```bash
+loki deploy reconcile-data --target web --environment staging \
+  --expected-deploy "$MOVE_ID" --automatic --by Dana \
+  --reason "Reviewed the SQLite snapshot after automatic reversal lost its reply" --json
+```
+
+**Direct rollback.** Find the held `rollback` record in that environment.
+Check the signed history before setting these two distinct IDs.
+
+| Variable | Source |
+|---|---|
+| `MOVE_ID` | The rollback record's own `id`. It must equal the current environment's `deploy` value. |
+| `MIGRATION_ID` | The original deployment's `id`. Both `data.rolled_back.data.failed_migration_deploy` and `data.rolled_back_deploy` on the rollback must point to it. |
+
+If a link is missing, changed or ambiguous, keep the hold for manual
+investigation. Omit `--acceptance` for this direct rollback.
+
+```bash
+loki deploy reconcile-data --target web --environment staging \
+  --expected-deploy "$MOVE_ID" --migration-deploy "$MIGRATION_ID" --by Dana \
+  --reason "Reviewed the original migration and SQLite snapshot after a lost reply" --json
+```
+
+Exit 0 returns `ok: true`, `end: "held"` and a signed review ID. It records
+that the original database identity, data and catalog matched the saved
+evidence at review time. The transaction's commit status remains unknown.
+Loki performs no database write, merge, deployment or acceptance. If the
+review reply is lost, reopen history and check the signed `migration_review`
+record. For an automatic reversal, `data.automatic` must be `true` and
+`data.expected_deploy` and `data.migration_deploy` must both equal `MOVE_ID`.
+For a direct rollback, those fields must match `MOVE_ID` and `MIGRATION_ID`
+respectively. Both forms require `data.acceptance` to be `null`.
+Repeating this exact review with the same reviewer
+and reason returns the original ID only if the evidence and authority still
+match. Review application health and the current database separately. If
+you decide to accept the restored application, use `loki deploy accept` with
+the same target, environment and `--expected-deploy "$MOVE_ID"`, your name
+and a reason. Changed evidence or reviewer authority keeps the hold in place.
+
+Exit 1 means the review could not be confirmed. Exit 2 means the arguments
+were invalid. Neither status permits retrying the reversal.
+
+**Interrupted acceptance.** If acceptance stopped before its finish record,
+run `loki deploy history --target web` in the original checkout. When history
+can verify every signed migration result in the original order, it prints
+an exact command for the authorized reviewer. The three distinct IDs pin
+the held rollback, last completed migration step and original acceptance.
+
+```bash
+loki deploy reconcile-data --target web --environment staging \
+  --expected-deploy "$MOVE_ID" --migration-deploy "$MIGRATION_ID" \
+  --acceptance "$ACCEPTANCE_ID" --by Dana --reason "Reviewed the signed migration results"
+```
+
+This works for a GitOps rollback with pending migrations or a guarded
+pending reversal when the original signed receipts and configured scope
+match. If a guarded rehearsal deployment was itself the only migration
+and the reversal ran during a separate acceptance, use the exact command
+shown in history with `--automatic --acceptance "$ACCEPTANCE_ID"`. Use the
+held deployment for `--expected-deploy` and omit `--migration-deploy`.
+The command reads past adapter outcomes and records the hold under
+the original acceptance ID. It runs no SQL, health probe or controller
+call. `loki deploy history --target web --json` includes the
+`migration_effect` rows and the held acceptance. Missing or conflicting
+steps leave the result unconfirmed. Check the current database,
+application and applicable controller separately before a fresh acceptance.
+
+**A delayed reversal with a recorded failure.** The SQLite review uses the
+third distinct ID via `--acceptance "$ACCEPTANCE_ID"`. The signed held
+`accept` must link to the held rollback through `data.accepts`. The migration
+must be the single ID in `data.data_back.tried` missing from
+`data.data_back.ids`. This older evidence path requires the matching local
+database preimage and provider support.
+
+#### Signed Kubernetes images
+
+To require a digest pin in every environment, including preview,
 set `kubernetes.image_signer` on a Kubernetes target to the trusted builder's raw Ed25519
 public key (64 lowercase hex digits, nonzero). Use an image such as
 `registry.example.com:5000/team/web:{commit}` with a lowercase registry and repository path.
@@ -1561,7 +2465,8 @@ For an existing service, enroll a new target and separate Deployment. Review the
 obtain fresh approvals and establish a verified preview and staging baseline before switching
 traffic. Keep the old Deployment available during the transition. Changing the target setup
 invalidates prior approvals and image statements. A tag-only history cannot establish a signed
-rollback digest.
+rollback digest. A rollback of a signed target is refused when the earlier build's image statement
+or VERIFIED receipt is missing.
 
 In trusted CI, build and push from the exact Git revision. Use Buildx `--metadata-file metadata.json`
 with provenance enabled. Loki requires a regular JSON object file up to 4 MiB with unique
@@ -1663,6 +2568,22 @@ Write each change as SQL with its reversal: `name.up.sql` and `name.down.sql`, o
 an environment's database, Loki takes a snapshot, runs the change, its reversal and the change again on a copy, and compares every table. It is refused
 when the reversal does not bring back every table, column and row. In production it also waits for the named approver.
 
+Loki rechecks the deployment reservation, current approvals, change window and applicable evidence before each live migration. A refusal before the first write keeps the previous installation and database in place. A confirmed transaction abort allows reversal of the confirmed applied prefix. If the commit response is uncertain, Loki holds the rollout and leaves that prefix in place. Review the signed history and compare the live database with the recorded snapshot before proceeding. Matching table and catalog reads describe the observed state. A remote provider can still complete work it already accepted.
+
+Loki also records each schema write, forward or reversal, before it starts. If the process or machine stops during the write and no result is recorded, later deployments, rollbacks and acceptances of that environment are held, and the migration is not run again. The message names the command that previews the hold:
+
+```bash
+loki deploy reconcile-data --target web --environment staging --intent ID
+loki deploy reconcile-data --target web --environment staging --intent ID \
+  --preview-sha256 DIGEST --observed complete --by Dana --reason "compared with the snapshot"
+```
+
+The first command changes nothing: it shows the move, the direction, the migrations, the snapshot, and each table now beside the snapshot. The second records what a named approver saw: one of the target's `approvers`, and for production one named for `production-data`. An agent session cannot run either. `unchanged` and `complete` are accepted only when the current tables agree with that statement; if they cannot be read, or the application has written since, the hold stays. It also stays for `partial`, and when the tables look the same before and after the migration and accepting the statement would run SQL again. No SQL runs, the environment is not marked healthy, and the next deployment goes through every check.
+
+On Postgres or Neon, a move that recorded its own result as unknown is closed the same way: give the move ID as `--intent`. If you repaired the database by
+hand and neither recorded state can match, say `repaired-applied` (it holds the migration) or `repaired-removed` (it does not). It is refused when the
+schema shows otherwise. Loki does not reverse that data afterwards.
+
 ```bash
 loki deploy yes --target web --environment staging --by Dana
 loki deploy database create --target web --environment staging --by Dana
@@ -1718,12 +2639,33 @@ catalog. Use the exact unquoted names in the approved target. Loki reads the old
 column on populated rows and compares its values after reversal on the copy.
 It rechecks the target, queue generation, inventory and database under the SQLite
 write lock before the drop. The resulting data and catalog must match the copy
-before the transaction can commit. A rollback holds if the data changed after retirement.
-After reversal Loki reads the old column again.
+before the transaction can commit. New local retirements prevent updates,
+inserts and deletions in the sealed partition inventory until reversal.
+Explicitly compatible jobs can still progress. A rollback holds if the data
+or catalog changed after retirement. Older signed retirements can still reverse
+against their original catalog and fence. After reversal Loki reads the old
+column again.
+
+To rehearse on PostgreSQL instead of a SQLite file, add `"engine": "postgres"`
+beside `drain` and store `POSTGRES_ADMIN_URL` for the `migrations` step. The
+address must name `127.0.0.1`, `::1` or `localhost`; Loki cannot tell a forwarded
+port from a local server, so do not point it at a tunnel. The database is named
+`<target>-<environment>`, and Loki refuses a server that already has that database
+or login. The two queue tables and the target table are ordinary tables in
+`public` without row security or inheritance, the names in `drain` are lower case,
+and `partition` and `schema_version` are text with whole numbers for `generation`
+and `sealed`. The writer lock is an exclusive lock on every table of that database,
+asked for without waiting: a producer or worker still inside a transaction holds
+the retirement. PostgreSQL copies a database only while nobody is connected to it,
+so stop the app first. `loki deploy database rebind` does not cover this engine.
 
 This exercises the previous SQL projection only. It does not run the earlier
 application or check external workers. Keep old producers stopped. Loki cannot
-attest to an external queue, Postgres or Neon, and refuses this option in production.
+attest to an external queue, a hosted PostgreSQL or Neon, and refuses this option in production.
+
+`bash tests/min/delivery.sh schema` runs this rehearsal on synthetic data, SQLite
+and a private PostgreSQL, and prints what it measured. PostgreSQL does not start
+as root; without `initdb`, `pg_ctl` and `postgres` that part is reported as skipped.
 Targets without `database.drain` keep the ordinary migration checks.
 
 #### Recover an existing database
@@ -1776,6 +2718,36 @@ decides. A missing health probe, unreadable configured counter or counter reset 
 App proof observations are stored as `shown`, `partial`, `failed` or `unknown`. No script observed means unknown. A healthy endpoint alone cannot
 prove an order or any other write worked.
 
+#### Fields that watch a service
+
+These fields of a `production.targets[]` entry are optional. A value that cannot be read is reported as unknown.
+
+| Field | Contents | What Loki does with it |
+|---|---|---|
+| `numbers` | A list of `name`, `url`, `field` (dots go deeper), `direction` (`max` or `min`), `limit`, and optionally `kind` (`latency`, `integrity`, `cost` or `affected`), `window_s` and `unit` | Reads each address with GET after a deploy. With `window_s` it reads before and after that wait. |
+| `availability` | `target` (above 0, at most 1) and optionally `window_s`, required when the target has no `errors` watch | Records the share of health samples that answered during the window. |
+| `exposure` | `limit_percent` (above 0, below 100) and optionally `window_s`. Only for a `pipeline` target with a `production` environment | Puts a new build in front of that share first. Your workflow is run with `action` `limit` and an input `limit_percent`, so it must declare both. It also needs `LOKI_CANARY_COHORT` and an `https` production `url`; otherwise, and with a signed image pipeline, nothing is moved to production. |
+| `service` | `owner`; `budget` (`amount`, `currency`, optionally `period`, `url`, `field`); `recovery` (`plan`, optionally `exercised_at`); `review_at` (a date) | The Hub lists what is missing and raises a card when the review date has come. |
+| `traces` | One of `url`, or `file` (a path inside the repository) | Failing request traces of an incident window go into the incident record and the repair brief. |
+
+##### Settings for a limited release
+
+`LOKI_CANARY_COHORT` is the JSON shown under "Compare customer outcomes before promotion" below. For a target with `exposure`:
+
+- `target` is the target's name and `url` is your HTTPS trial monitor.
+- `prior` is the full commit live in production now, so change it for each release.
+- `max_exposure_bps` is at most `limit_percent` times 100.
+- The monitor returns the target's `url.production` as `preview`.
+
+A production build recorded before the target's configuration changed (adding `exposure` or editing `limit_percent` changes it) cannot be returned to by Loki.
+The plan and the deploy warn about this before a limited run. When a limited run stops part way, `loki deploy environments` and `loki deploy history`
+say that a share of users may still be on the build and how to take it back. When its result was never recorded, check the share in your pipeline.
+
+After a deploy whose health check passed, Loki also opens the live pages in a browser on this machine and reports accessibility findings,
+compared with the build before. It reads the pages the journeys and the build's app proof name. It is a report only and holds nothing. Without a browser or
+a live address it says that accessibility was not checked. A deploy or preview with no target gets the same report; where its address did not serve this commit's
+build record, the reading says that the build answering is not confirmed and is filed under no commit.
+
 #### Optional isolated preview writes
 
 Use this only for trusted, operator-reviewed code. Leave `preview_writes` out by default. For a preview target, the following optional field
@@ -1808,10 +2780,10 @@ Node permissions reduce ambient access. They do not sandbox adversarial code. Ne
 without independent review. This check exercises a fixture on disposable data. It proves neither database integration nor the behavior of a live
 service. This permission grants no database or production approval.
 
-A build that is held waits for a person. When you looked at it and it is good enough, accept it with a reason, and the next environment opens:
+Review the held build in `loki deploy environments --json`. Set `MOVE_ID` to the exact `deploy` value for its target and environment. Accept and rollback require that ID. A changed ID requires a new review. Other checks, including controller evidence for GitOps, still apply after acceptance.
 
 ```bash
-loki deploy accept --target web --environment staging --by Dana --reason "the total is right, the script reads an old label"
+loki deploy accept --target web --environment staging --expected-deploy "$MOVE_ID" --by Dana --reason "the total is right, the script reads an old label"
 ```
 
 The app is asked once more, and one that does not answer is not accepted. The deploy's own statement stays as it was; the acceptance is signed by itself and
@@ -1833,7 +2805,7 @@ and database before allowing a restore. Those checks do not lock out writers or 
 Check queued jobs and any actions already sent to other systems separately. For example, restoring an earlier worker cannot recall a
 shipment and may still send a queued instruction. Resolve conflicting jobs and verify the records, external actions and app before resuming.
 
-Use `loki deploy rollback --target web --environment production --by Dana --reason "slow"` only after reviewing the current state and recovery point.
+Use `loki deploy rollback --target web --environment production --expected-deploy "$MOVE_ID" --by Dana --reason "slow"` only after reviewing the current state and recovery point.
 Use `--classification policy` for a policy reversal or `--classification defect` to record a reported defect. The default is `unknown`. A rollback
 still counts against merge eligibility regardless of classification. A failed or unfinished rollback counts as completed only if a later signed
 acceptance confirms the earlier build.
@@ -1846,6 +2818,8 @@ neither the cause nor a successful repair. Rehearsals produce no production outc
 ### Merging without a reviewer
 
 Loki requires 9 of the newest 10 settled changes of that kind by Loki here to have stood after review or checks, with none taken back.
+It also requires 10 planted wrong versions of this repository's merged pull requests to have been judged and none to have passed
+(`loki verify-pr --history planted`). A planted wrong version that passes takes the kind back.
 `loki merge policy` shows each record. The first revert, rollback or linked incident takes the kind back, and so does `loki merge policy take-back docs --by Dana`.
 `loki merge policy log` lists both. A change to data, to `.github/`, `.loki/`, an `.env` file or CODEOWNERS, and one that adds or moves a link, always needs a person.
 A kind that only the policy file names, as before 13.22.0, needs a reviewer until a person allows it with the command.
@@ -1933,6 +2907,7 @@ without those digests turns delivery off. The status names the targets to review
 An authorized operator can run `loki deliver off --by Dana` to record an explicit stop and request disarming. Confirm the result at the
 host. Restoring the exact old configuration can otherwise reactivate a still-valid signed switch. A pass while delivery is off can stop
 individual changes. An activation does not reopen stopped changes. Review their recorded steps and reconcile each PR and rollout.
+It also takes back the approval Loki posted on an unmerged commit, and reports each one the host has not taken back.
 
 If the host loses a reply after a merge check, Loki can withdraw the success on that commit and cancel a pending
 automatic merge. A delivery pass can retry an unconfirmed withdrawal even while delivery is off. Run `loki deliver step`
@@ -1957,6 +2932,17 @@ The status JSON lists each available target's `name`, `rehearsal` flag and `targ
 entry under `production.targets` before using its digest. An omitted list means the policy could not be read. An empty list means the
 repository has no deployment destinations. Only a repository with an empty list can use `loki deliver on --merge-only --by Dana`.
 This still permits eligible PRs to merge. Adding destinations later cannot extend that authorization.
+
+**When an unattended move waits.** Before Loki merges or deploys by itself it asks again, and only ever adds a hold:
+
+- The recorded spend passed your money limit.
+- The owners that `CODEOWNERS` gives the changed paths are no longer the ones at the decision, or cannot be read. This is asked up to the
+  merge and for production.
+- For production, there is no known way back. The target cannot guard an automatic rollback (`kubernetes`, `rehearsal`, or `pipeline` with
+  `guarded_rollback: true` can), the ship record cannot be read in full, an earlier data change or reversal is unfinished, or the build that
+  runs there is not recorded as healthy under the current target settings. An environment with no earlier build is not held for that last reason.
+
+A named yes for a production deploy takes on the owners and the way back. It does not lift the spend hold.
 
 1. Confirm journeys. A journey is one thing a person does with your app, with a check for it: an entry in
    `.loki/journeys.json` and its check in `.loki/journeys/<id>.mjs`. You write both, and `loki journeys confirm <id> --by Dana` confirms one. A journey counts once its check was seen to fail with the feature taken away. With no
@@ -2051,6 +3037,11 @@ This still permits eligible PRs to merge. Adding destinations later cannot exten
    cache triggers a fresh check. Failures measured under the old single-pass rule cannot count toward a new reversal.
    A manual `loki journeys check --at live --target web` cannot create rollback history on any target.
    A diagnostic `--url` runs the script alone and receives no extra customer examples.
+   For a hosted preview payment incident, run `loki journeys check --at live --target NAME --environment preview`
+   for each of the two configured targets after the signed settlement reports arrive. Then recheck the same
+   payment boundary with `loki deploy payments`. Both signed journey observations must cover the current preview
+   installations and be at least as recent as the later settlement report. A preview observation supplies evidence
+   for its own incident. Staging and production require evidence from their own installations.
 
    - Map each changed runtime file by its exact repository path. Use up to 100 files per set. A moved file needs a
      new owner decision. Documentation and test files keep the existing journey rules.
@@ -2303,7 +3294,7 @@ through the check. Loki can reject a report that changes or expires during verif
 | Env var | Where | Meaning |
 |---|---|---|
 | `GITHUB_WEBHOOK_SECRET` | receiver | HMAC-SHA256 webhook secret. Required. |
-| `LOKI_API_TOKEN` | receiver | Bearer token for `POST /jobs` (not yet live). |
+| `LOKI_API_TOKEN` | receiver | Bearer token for `POST /jobs` and `GET /jobs/<id>`; unset, both answer 503. On Kubernetes a `/jobs` build fails in the receiver ([Path 3](#path-3-the-api-endpoint)). |
 | `ANTHROPIC_API_KEY` | worker | Provider credential. Worker only. |
 | `GITHUB_TOKEN` | worker | Used by builds for push / PR creation. |
 | `LOKI_CONTROL_URL` | receiver, worker | The Hub whose queue is used. |

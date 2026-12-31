@@ -1,3 +1,4 @@
+import "./home-guard.ts";
 // Driver for tests/min/control-ui.sh: the Loki verify setup card on a repository's page, the one line of Home, and the network card on Deploy
 // and connect (release 11.250.0, items 3 and 4). Prints "PASS <leg>" or "FAIL <leg>: <why>". New file: control-ui.ts draws from fixed props only; these
 // legs also open the real components in a browser (switch, copy, axe-core, widths), with GitHub's answers stubbed. Nothing leaves this machine.
@@ -32,7 +33,7 @@ const words = (h: string): string => h.replace(/<[^>]+>/g, " ").replace(/&lt;/g,
 const has = (h: string, ...w: string[]): void => { for (const x of w) ok(words(h).includes(x), `missing "${x}" in: ${words(h).slice(0, 600)}`); };
 const hasNot = (h: string, ...w: string[]): void => { for (const x of w) ok(!words(h).includes(x), `"${x}" must not be there`); };
 
-const FIT = ["What the check can run in this repository (read from its files; nothing was run):", "  tests it can run     12 files: vitest in web, pytest in api", "  install              npm ci, install scripts off", "  not checked          whether the tests need a network, a database or install scripts: those fail in the container"];
+const FIT = ["Candidate tests detected from repository files. Runner execution and base dependencies are unchecked.", "  candidate tests      12 files: vitest in web, pytest in api", "  install              npm ci, install scripts off", "  not checked          whether the tests need a network, a database or install scripts: those fail in the container"];
 const file = initWorkflow("11.250.0"), file_no_action = initWorkflow("11.250.0", { runsOn: "ubuntu-latest" });
 const setup = (o: Record<string, unknown> = {}) => ({ repo: "acme/api", default_branch: "main", installed: null, file, file_no_action, link: newFileLink("github.com", "acme/api", "main", file), fit: FIT, ...o });
 const card = (o: Record<string, unknown> = {}, st: Record<string, unknown> = {}, p: Record<string, unknown> = {}): string =>
@@ -67,7 +68,7 @@ await leg("U1 not set up: the sentence, what it can run, the three steps in orde
   for (const x of [h, card({ fit: null })]) { has(x, 'It can run vitest, jest, pytest and bun tests. With other tests it says "No proof".', "which GitHub may charge for on private repositories"); ok(words(x).indexOf("It can run vitest") < words(x).indexOf("Add this file"), "what it can run comes after the steps"); }
   // A repository with no test it can run: init's own line, once, before step 1.
   const no = fitLines(ROOT, ["README.md"]), line = no[1]!.trim(), nh = card({ fit: no });
-  ok(/^No .* test was found/.test(line), `init's line is now: ${line}`); ok(words(nh).split(line).length === 2 && words(nh).indexOf(line) < words(nh).indexOf("Add this file"), "the line is not said once, before step 1"); hasNot(h, "test was found");
+  ok(/^No tests for a supported runner were detected\./.test(line), `init's line is now: ${line}`); ok(words(nh).split(line).length === 2 && words(nh).indexOf(line) < words(nh).indexOf("Add this file"), "the line is not said once, before step 1"); hasNot(h, "test was found");
   has(h, "Loki verify on pull requests", "This repository does not run the check yet.", "Add this file as .github/workflows/loki-verify.yml on main.", "When the file is on main, close and reopen an open pull request that has no merge conflict.", "Under Pull request checks, or on the pull request.", "Open GitHub with the file filled in");
   hasNot(h, "no cost"); ok((h.match(/<h3[^>]*>[1-3]\. /g) ?? []).length === 3 && words(h).indexOf("1. Add the file") < words(h).indexOf("2. See a result now") && words(h).indexOf("2. See a result now") < words(h).indexOf("3. Read the result"), "three numbered steps in order");
   ok(shown(h) === file, "the file differs from initWorkflow");
@@ -100,6 +101,9 @@ await leg("U3 the file is there: its branch and version, a newer file only when 
 await leg("U4 each state has its own sentence: reading, not signed in, not on this machine, an older Hub, no checkout, not a GitHub name", () => {
   const bad = (e: unknown, host = "localhost"): string => card({}, { data: null, err: vs.setupError(e, host) });
   has(card({}, { data: null, loading: true }), "Reading GitHub");
+  // A second read keeps the preview form, and what was typed in it, on the page; nothing on the card is claimed until it answers.
+  const again = card({ installed: { version: "11.9.0", no_action: false, runs_on: null, require_verified: false } }, { loading: true });
+  has(again, "Reading GitHub"); has(again, "Open pull request number"); hasNot(again, "confirms the workflow file", "Workflow status is unknown");
   has(bad(new HttpError(502, "The GitHub CLI (gh) is not signed in.")), "The GitHub CLI (gh) is not signed in. Sign in with gh auth login on the machine that serves this page.");
   has(bad(new HttpError(502, "gh is not signed in. Run gh auth login, then refresh.")), "Run gh auth login, then refresh. Do that on the machine that serves this page."); for (const x of ["GitHub took too long to answer. Try again in a moment.", "GitHub gave no default branch for this repository. It may be empty."]) hasNot(bad(new HttpError(502, x)), "gh auth login"); 
   // U4c: the sign-in advice only where signing in helps.
@@ -111,6 +115,35 @@ await leg("U4 each state has its own sentence: reading, not signed in, not on th
   has(card({}, {}, { repo: "control-plane", st: { data: null, err: null, loading: true } }), "The check works on repositories on GitHub");
   for (const l of ["12 files: vitest in web, pytest in api", "npm ci, install scripts off", FIT[0]!]) has(card(), l);
   for (const [t, want] of [["acme/api", "acme/api"], [" https://github.com/acme/.github/pull/3?x=1 ", "acme/.github"], ["github.com/a/b.git", "a/b"], ["control-plane", null], ["a/..", null], ["a/b c", null], ["https://evil.example/a/b", null]] as const) ok(vs.ownerName(t) === want, `ownerName(${t}) = ${vs.ownerName(t)}`);
+});
+const row = (id: string, o: Record<string, unknown>) => ({ id, pr: 7, kind: "without_hunk", file: `src/${id}.ts`, lines: "3-5", wrong: true, suite: "fail", check: "not_proven", reason: `reason ${id}`, ...o });
+const planted = (o: Record<string, unknown>, st: Record<string, unknown> = {}, props: Record<string, unknown> = {}): string => html(createElement(vs.PlantedView, { canAct: true, onStart: noop, onStop: noop, st: { data: { repo: "acme/api", state: "done", sentence: "The server's own sentence.", prs: 3, prs_done: 3, not_made: 0, rows: [], per_version_s: 40, ...o }, err: null, loading: false, busy: null, said: null, ...st }, ...props }));
+const buttons = (h: string): string[] => [...h.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => words(m[1]!).trim());
+const ALWAYS = "Planted versions are easier to catch than real mistakes. Counts, not an accuracy rate. Read a change before you merge it.";
+await leg("P1 planted wrong versions: each state from fixed data, and no Start while busy or running", () => {
+  const none = planted({ state: "none", per_version_s: null, prs: null, prs_done: null, not_made: null });
+  has(none, "Planted wrong versions", "Not run", "It needs Docker", "It calls no AI model and posts nothing.", "Time per version: not measured here yet. The number of versions is known only once it runs.", ALWAYS);
+  ok(buttons(none).join() === "Start", `buttons: ${buttons(none)}`);
+  has(planted({ state: "done", per_version_s: 41.333333333333336 }), "Done", "The server's own sentence.", "Time per version: 41 seconds.", "Pull requests done: 3 of 3", ALWAYS);
+  has(planted({ state: "stopped", prs_done: null }), "Stopped", "Pull requests done: unknown of 3");
+  const running = planted({ state: "running", prs_done: 1 }, { said: "Started." });
+  has(running, "Running", "Pull requests done: 1 of 3", "Started.", ALWAYS); ok(buttons(running).join() === "Stop", `while running: ${buttons(running)}`);
+  const stopping = planted({ state: "stopping" });
+  has(stopping, "Stopping after the version now running"); ok(!buttons(stopping).length, `while stopping: ${buttons(stopping)}`);
+  ok(!buttons(planted({ state: "none" }, { busy: "start" })).includes("Start"), "Start while busy");
+  has(planted({ per_version_s: 0.4 }), "Time per version: under 1 second.");
+  for (const state of ["none", "running"]) ok(!buttons(planted({ state }, {}, { canAct: false })).length, `${state}: a button for a viewer who is not the owner`);
+  const no = planted({ state: "no_checkout", say: "No copy of this repository is on this machine." });
+  has(no, "No copy of this repository is on this machine.", ALWAYS); ok(!buttons(no).length, "Start with no checkout");
+  ok(planted({}, { data: null }) === "", "draws without an answer or an error (a 404)");
+});
+await leg("P2 planted wrong versions: null reads unknown, and each row is in its group", () => {
+  const h = planted({ rows: [row("a", { check: "verified", suite: "pass" }), row("b", { suite: "pass" }), row("c", {}), row("d", { wrong: false }), row("e", { wrong: null, pr: null, lines: null, reason: null, suite: null, check: null })] });
+  const text = words(h), titles = ["Wrong, and the Loki check let it through (1)", "Wrong, passed the tests, not the Loki check (1)", "Other wrong ones (1)", "Not shown wrong (1)", "Unknown (1)"];
+  const at = titles.flatMap((t, i) => [text.indexOf(t), text.indexOf(`src/${"abcde"[i]}.ts`)]);
+  ok(at.every((n, i) => n >= 0 && (!i || n > at[i - 1]!)), `rows are not under their groups: ${at} in ${text}`);
+  has(h, "#unknown, without_hunk, src/e.ts, lines unknown, tests unknown, check unknown: unknown");
+  ok((h.match(/<details/g) ?? []).length === 1, "one details");
 });
 (globalThis as Record<string, unknown>).location ??= { hash: "", origin: "http://127.0.0.1", hostname: "127.0.0.1", reload: () => undefined }; // Home reads its address
 const homeView = (o: Record<string, unknown>): string => html(createElement(HomeView, { needs: { a: { items: [], total: 0, next_cursor: null, can: { answer: true }, others: 0 }, error: null, loading: false, onRetry: noop, onDone: noop }, running: { rows: [], asOf: null, error: null, onRetry: noop }, done: { rows: [], asOf: null, error: null, onRetry: noop }, total: 0, canStart: true, repos: ["acme/api"], onStarted: noop, onMore: noop, ...o }));
@@ -124,6 +157,8 @@ await leg("U5c what is missing is one sentence, and a proposal is text that fill
   ok(missingOf([c("AI provider", "warn")]).do === "loki doctor --fix", "no model program is not counted");
   const mapped = mapDoctor(JSON.stringify({ checks: [{ name: "git", status: "fail", found: false }, { name: "curl", status: "pass", found: true }] }));
   ok(mapped[0].do !== null && mapped[1].do === null, "mapDoctor do");
+  const mute = mapDoctor(JSON.stringify({ checks: [{ name: "git", status: "fail", found: true, version: null, problem: "failed" }, { name: "curl", status: "warn", found: true, version: null, problem: "timeout" }] }));
+  ok(mute[0].detail === "found, but did not answer --version" && mute[1].detail === "did not answer --version in time, version unknown", `mapDoctor problem: ${mute[0].detail} / ${mute[1].detail}`);
   ok(missingFrom({ checks: [c("git", "fail")] })?.say === "git: x.", "old server fallback");
   ok(missingFrom({ checks: [c("git", "fail")], missing: null }) === null, "a null missing was replaced");
   const w = { kind: "issue", ref: "acme/api#4", title: "<img src=x onerror=1>", why: "It is small.", time: "about 12 minutes", cost: "not measured", from_runs: 0, start: { repo: "acme/api", issue: "4", words: null } };
@@ -135,6 +170,21 @@ await leg("U5c what is missing is one sentence, and a proposal is text that fill
   const hole = { ...w, kind: "hole", ref: "left-pad 1.0.0 to 1.0.1", title: "Update left-pad 1.0.0 to 1.0.1", start: { repo: "acme/api", issue: null, words: null } };
   const h = homeView({ first: hole });
   ok(hrefs(h).includes("#repo/acme%2Fapi/holes") && !/<button[^>]*>Update left-pad/.test(h), "a known hole fills the start box, or has no way to its page");
+});
+await leg("U5d first verification links preserve repository scope and do not require start permission", () => {
+  const enterprise = "github.enterprise.test:8443/acme/api";
+  const hosted = homeView({ repos: [enterprise], canStart: false });
+  has(hosted, "Find your first verification result", "Opening Safety checks is read-only.");
+  ok(hrefs(hosted).includes("#repo/github.enterprise.test%3A8443%2Facme%2Fapi/checks") &&
+    !hrefs(hosted).includes("#repo/acme%2Fapi/checks"), "the viewer's checks link preserves enterprise host and port");
+  hasNot(hosted, "What should Loki build or fix?");
+  const choose = homeView({ repos: [enterprise, "github.com/acme/api"] });
+  has(choose, "Repository for the first check", enterprise, "github.com/acme/api");
+  ok(!hrefs(choose).some((h: string) => h.endsWith("/checks")), "two exact repositories require a deliberate selection");
+  const foreign = { kind: "issue", ref: "other/api#4", title: "Foreign suggestion", why: "Wrong repository.",
+    start: { repo: "acme/api", issue: "4" } };
+  hasNot(homeView({ first: foreign }), "Foreign suggestion", "Prepare other/api#4");
+  hasNot(homeView({ running: { rows: [], asOf: Date.now(), error: null, onRetry: noop } }), "Find your first verification result");
 });
 await leg("U7 a repository's page draws the setup card once, under About, Safety checks, and only there", () => {
   const draw = (tab: string, part: string | null = null): string => html(createElement(rp.RepoView, { name: "acme/api", tab, part, d: { work: [], workErr: null, know: null, knowErr: "none" }, onShowWork: noop, issues: createElement("div", {}, "ISSUES CARD") }));
@@ -255,6 +305,12 @@ await leg("S3 service install writes the unit with PATH and HOME only and no tok
     }
   } finally { rmSync(h, { recursive: true, force: true }); }
 });
+await leg("S4b connect to a Hub that cannot be reached names the next step and keeps nothing", async () => {
+  const e = { HOME: home() }, q = quiet();
+  const rc = await ctl.connectCmd(["http://192.0.2.1:1"], e, { fetchImpl: (async () => { throw new Error("no route"); }) as unknown as typeof fetch, ...q });
+  ok(rc === 1 && q.e.join("").includes("loki dashboard share status") && !existsSync(join(e.HOME, ".loki", "credentials", "hub.json")), q.e.join(""));
+});
+
 await leg("S4 connect asks with the host name, shows the code, keeps hub.json 0600 under ~/.loki/credentials, connect off removes it, and hubToken prefers LOKI_CONTROL_TOKEN", async () => {
   const h = home(), e = { HOME: h, PATH: process.env.PATH } as NodeJS.ProcessEnv, st = standIn(h);
   try {
@@ -280,7 +336,7 @@ await leg("S4 connect asks with the host name, shows the code, keeps hub.json 06
 /** An installed Chromium: playwright's own, else any headless shell in its cache (the home of the account: control-ui.sh gives this driver an empty HOME), else Chrome. */
 async function browser(): Promise<any> {
   const { chromium } = await import(join(CP, "node_modules/playwright-core/index.mjs"));
-  const home = process.platform === "darwin" ? `/Users/${userInfo().username}/Library/Caches` : `/home/${userInfo().username}/.cache`, cache = join(home, "ms-playwright");
+  const home = process.platform === "darwin" ? `/Users/${userInfo().username}/Library/Caches` : (process.getuid?.() === 0 ? "/root/.cache" : `/home/${userInfo().username}/.cache`), cache = join(home, "ms-playwright");
   const shells = existsSync(cache) ? readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")).sort().reverse().flatMap((d) => readdirSync(join(cache, d)).map((s) => join(cache, d, s, "chrome-headless-shell"))).filter((p) => existsSync(p)) : [];
   for (const o of [{}, ...shells.map((executablePath) => ({ executablePath })), { channel: "chrome" }]) { try { return await chromium.launch(o); } catch { /* the next one */ } }
   throw new Error("no Chromium to open the pages in: run 'bunx playwright install chromium-headless-shell' in packages/control-plane");
@@ -339,15 +395,15 @@ if (b) try {
     await page.waitForFunction(() => localStorage.getItem("loki-control-token") === null, null, { timeout: 5000 });
     await page.context().close();
   });
-  await leg("U3b in the browser: Refresh turns the card to on after the file is added, and a failed Refresh keeps the last answer and says so", async () => {
+  await leg("U3b in the browser: Refresh turns the card to on after the file is added, and a failed Refresh withdraws the last answer and says why", async () => {
     let n = 0;
     const { page, asked } = await open("?p=repo&repo=acme%2Fapi", { answer: () => (++n === 1 ? [200, setup()] : n === 2 ? [200, setup({ installed: { version: "11.250.0" } })] : [502, { error: "GitHub took too long to answer. Try again in a moment." }]) });
     const refresh = page.getByRole("region", { name: "Loki verify on pull requests" }).getByRole("button", { name: "Refresh" });
     ok((await text(page)).includes("This repository does not run the check yet."), "first answer");
     await refresh.click(); await page.getByText("The file is on main. It uses loki-mode 11.250.0.").waitFor({ timeout: 3000 });
     ok(!(await text(page)).includes("Add this file"), "the steps stayed");
-    await refresh.click(); await page.getByText("This is from the last time GitHub answered.").waitFor({ timeout: 3000 });
-    ok((await text(page)).includes("The file is on main."), "the last answer went away");
+    await refresh.click(); await page.getByText("GitHub took too long to answer.", { exact: false }).waitFor({ timeout: 3000 });
+    ok(!(await text(page)).includes("The file is on main."), "an answer GitHub could not confirm is still shown");
     ok(asked.filter((a) => a === "/v1/verify-pr/setup?repo=acme%2Fapi&refresh=1").length === 2, `Refresh reads the answer the server kept: ${asked.join(" ")}`);
     await page.context().close();
   });
@@ -382,6 +438,48 @@ if (b) try {
       }
       ok(reads === 4, "a preview needs an explicit user action and a separate recheck");
     } finally { await page.context().close(); }
+  });
+  await leg("U3independent a workflow read failure leaves local preview usable and a refusal or superseded selection holds", async () => {
+    let allowed = true;
+    const { page } = await open("?p=repo&repo=acme%2Fapi#repo/acme%2Fapi/checks?pr=27", {
+      answer: () => allowed ? [502, { error: "GitHub could not read the workflow file." }] : [403, { error: "loopback only" }],
+    });
+    const head = "a".repeat(40), base = "b".repeat(40), seen: string[] = [];
+    let release!: () => void, started!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const inFlight = new Promise<void>(resolve => { started = resolve; });
+    try {
+      await page.getByText("Workflow status is unknown.", { exact: false }).waitFor();
+      await page.route("**/v1/verify-pr/preview**", async (route: any) => {
+        const q = new URL(route.request().url()).searchParams, number = Number(q.get("pr"));
+        ok(route.request().method() === "GET" && q.get("repo") === "acme/api", "preview read is scoped to the selected repository");
+        seen.push(`${number}:${q.get("preflight") ?? "preview"}`);
+        if (number === 27) { started(); await pending; }
+        return route.fulfill({ json: { repo: "acme/api", number, files: 2, branch: "main", base, head,
+          ...(q.get("preflight") === "1" && q.get("head") === head && q.get("base") === base ?
+            { preflight: { ready: true, missing_tools: [], docker_daemon: "running" } } : {}) } });
+      });
+      const number = page.getByLabel("Open pull request number");
+      ok(await number.inputValue() === "27" && !seen.length, "opening the selected PR does not run a preview");
+      await number.press("Enter");
+      await inFlight;
+      ok(await number.evaluate((el: Element) => el === document.activeElement), "Enter in the number field keeps the keyboard there while the preview is read");
+      await page.evaluate(() => { location.hash = "#repo/acme%2Fapi/checks?pr=28"; });
+      await page.waitForFunction(() => document.querySelector<HTMLInputElement>('[data-testid="verify-setup"] input')?.value === "28");
+      release();
+      await page.getByRole("button", { name: "Preview pull request" }).press("Enter");
+      await page.getByRole("button", { name: "Recheck revisions for local verification" }).press("Enter");
+      await page.getByText(/loki verify-pr .*--expect-head/).waitFor();
+      const pageText = await text(page);
+      ok(pageText.includes("/pull/28") && !pageText.includes("/pull/27") && pageText.includes("This preview records no verification result."),
+        "only the current explicit PR and pinned local preflight produce a command");
+      allowed = false;
+      await page.getByRole("region", { name: "Loki verify on pull requests" }).getByRole("button", { name: "Refresh" }).press("Enter");
+      await page.getByText(vs.NOT_HERE, { exact: false }).waitFor();
+      ok(await page.getByRole("button", { name: "Preview pull request" }).count() === 0 && !(await text(page)).includes("--expect-head"),
+        "refused workflow read removes previous command and preview control");
+      ok(seen.join(",") === "27:preview,28:preview,28:1", "all three reads were explicit, with no request for a superseded recheck");
+    } finally { release(); await page.context().close(); }
   });
   await leg("U3retry setup can recover exactly once per preview, and a stale or missing answer cannot produce a command", async () => {
     const { page } = await open("?p=repo&repo=acme%2Fapi#repo/acme%2Fapi/checks?pr=27");

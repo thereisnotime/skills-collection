@@ -14,7 +14,8 @@ from the run's page in the Hub, with a reason and an end, and take it back there
 it holds from the next stage of a run. The setting stays for a machine with no
 Hub. Loki's own checks are then in containers with no
 network. The model's login stays with the proxy where it is a header (an API key
-or a setup token), so the session never holds it. An agent other than Claude
+or a setup token), so the session never holds it (Gemini CLI is the exception: its
+key is inside the session). An agent other than Claude
 Code always runs this way. By default Claude Code runs on the machine itself:
 nothing of Loki's restricts outbound hosts, and the recipes below do it at the
 infrastructure level.
@@ -90,9 +91,7 @@ services:
 
 networks:
   loki-isolated:
-    driver: bridge
-    driver_opts:
-      com.docker.network.bridge.enable_icc: "false"
+    external: true # the network created above; its subnet is what the iptables rules match
 ```
 
 Note: Docker DNS-based iptables rules resolve at rule creation time. If provider IPs change, rules must be refreshed. For production use, consider a forward proxy (e.g., Squid, Envoy) with domain-based allowlisting instead of raw iptables.
@@ -101,7 +100,7 @@ Note: Docker DNS-based iptables rules resolve at rule creation time. If provider
 
 ### Egress-Restricted NetworkPolicy
 
-The following `NetworkPolicy` restricts pod egress to only the AI API endpoints and DNS:
+The following `NetworkPolicy` limits pod egress to TCP 443 and DNS, on any host. It does not limit which hosts are reached:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -123,7 +122,7 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Allow HTTPS to AI API endpoints
+    # Allow HTTPS (any host)
     - to: []
       ports:
         - protocol: TCP
@@ -187,7 +186,7 @@ spec:
 
 ## TLS/HTTPS for Dashboard
 
-The Control Plane (`loki dashboard`, `loki control serve`, default port 47821) has no TLS of its own. `LOKI_TLS_CERT`, `LOKI_TLS_KEY`, `--tls-cert` and `--tls-key` belonged to the removed classic dashboard server (#677); the flags now exit with code 2 and name the replacement. To serve it over HTTPS, put a TLS proxy (nginx, Envoy, a cloud load balancer) in front of it and set `LOKI_CONTROL_TOKEN`.
+The Control Plane (`loki dashboard`, `loki control serve`, default port 47821) serves plain HTTP on loopback. `LOKI_TLS_CERT`, `LOKI_TLS_KEY`, `--tls-cert` and `--tls-key` belonged to the removed classic dashboard server (#677); the flags now exit with code 2 and name the replacement. To serve it over HTTPS, set `LOKI_CONTROL_TLS_CERT` and `LOKI_CONTROL_TLS_KEY` on a non-loopback bind (`LOKI_CONTROL_HOST`), or put a TLS proxy (nginx, Envoy, a cloud load balancer) in front of it; either way set `LOKI_CONTROL_TOKEN`.
 
 ### Production TLS
 
@@ -217,7 +216,7 @@ For production deployments, use certificates from a trusted CA:
 2. Configure network policies or iptables rules
 3. Use a reverse proxy (nginx, Envoy) for additional security headers
 4. Review the Hub's actions (`GET /v1/audit`) and each run's event log (`.loki/runs/<id>/events.jsonl`)
-5. Monitor the `/v1/metrics` endpoint for unexpected traffic patterns
+5. Monitor `/v1/metrics` for run counts, verdicts and cost (it does not report network traffic)
 
 ## Troubleshooting
 

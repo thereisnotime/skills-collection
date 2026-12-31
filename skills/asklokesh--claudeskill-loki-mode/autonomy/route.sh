@@ -10,7 +10,7 @@
 # Bash 3.2 compatible (no associative arrays, no ${var,,}).
 
 # Flags that take a separate value token.
-_ROUTE_VALUE_FLAGS=" --host --model --plan-model --dev-model --test-model --review-model --advisor-model --helper-model --escalate-model --models --provider --budget --budget-limit --max-cost --max-time --verify-max-time --max-iterations --max-retries --session-model --session --completion-promise --base-wait --max-wait --prd --brief --attempts --spec --isolation --output --engine --mirofish-rounds --mirofish-timeout --max-duration --log-level --compliance --cost --remote --issue --bmad-project --openspec --mirofish-docker --destination --domain --env-file --health-url --health-match --workspace --config --vars --seal-existing --label --answer --limit --repo "
+_ROUTE_VALUE_FLAGS=" --host --model --plan-model --dev-model --test-model --review-model --advisor-model --helper-model --escalate-model --models --provider --budget --budget-limit --max-cost --max-time --verify-max-time --max-iterations --max-retries --session-model --session --completion-promise --base-wait --max-wait --prd --brief --attempts --spec --isolation --output --engine --mirofish-rounds --mirofish-timeout --max-duration --log-level --compliance --cost --remote --issue --bmad-project --openspec --mirofish-docker --destination --domain --env-file --health-url --health-match --workspace --config --vars --seal-existing --label --answer --limit --repo --source "
 # Flags whose value is optional (cmd_start reads one only when it is present): --mirofish takes a URL (a token that does not
 # start with --, as _loki_start_optval_consumes). Declared here so a refused one still consumes its value. --parallel is NOT
 # here: cmd_start treats it as a plain boolean (_loki_start_flag_kind). The resolver takes a number after it as its value
@@ -218,6 +218,7 @@ loki_route_resolve() {
                     --label) passthru+=(--label "$val"); continue ;; # several issues at once: loki start owner/repo --label L (issues_run.ts startMany)
                     --limit) passthru+=(--limit "$val"); continue ;; # with --label: at most N open issues (engine10 checks the number)
                     --repo) passthru+=(--repo "$val"); continue ;; # fleet lane 10: with --program, another repository the program may change (engine10 refuses it without --program)
+                    --source) passthru+=(--source "$val"); continue ;; # with --program, a note, export or prototype file the goal is planned from
                     --parallel) # with --label: K issues in flight at once; a bare --parallel (the previous engine's boolean) falls through and is refused
                         if [ "$name" != "$a" ]; then val="${a#*=}"; elif [[ "${argv[$i]:-}" =~ ^[0-9]+$ ]]; then val="${argv[$i]}"; i=$((i + 1)); R_CLEAN+=("$val"); fi
                         if [ -n "$val" ]; then passthru+=(--parallel "$val"); continue; fi ;;
@@ -617,6 +618,7 @@ loki_route_dispatch() {
     if [ "$R_DRY" = "1" ]; then
         if [ "$R_E10" = "1" ]; then _route_role_preview || return 8; fi
         loki_route_print
+        if [ "$R_E10" = "1" ] && [ "$R_JSON" != "1" ] && declare -F _loki_related_preview >/dev/null 2>&1; then _loki_related_preview ${R_E10_ARGS[@]+"${R_E10_ARGS[@]}"}; fi
         printf 'max-cost: %s\nrun-cap: %s\ndry-run: nothing was started\n' "${R_MAXCOST:-none (engine10 resolves loki.yaml and LOKI_BUDGET_LIMIT)}" "$(if [ -n "$R_E10_CAP_S" ]; then printf '%ss' "$R_E10_CAP_S"; elif [ -n "$R_DEADLINE_S" ]; then printf '%ss (--max-time)' "$R_DEADLINE_S"; else printf 'none (the run stops when it is done or makes no progress)'; fi)"
         return 7
     fi
