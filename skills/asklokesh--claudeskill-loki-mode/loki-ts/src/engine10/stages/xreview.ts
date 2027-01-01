@@ -13,7 +13,7 @@ export { reviewProvider, xvendorDefault, type ReviewProvider } from "../../counc
 import { claudeCallOverlay } from "../../util/credential_env.ts";
 import { childRemaining, runChildCli, withChildLedger } from "../../util/child_ledger.ts";
 import { ensureClaudeHelpCache } from "../../providers/claude_flags.ts";
-import { reviewArgv, reviewerReadsPictures } from "../../runner/providers.ts";
+import { engine10CacheTtlEnv, reviewArgv, reviewerReadsPictures } from "../../runner/providers.ts";
 import { ignoredPaths, safeGitRun, safeGit } from "../../util/safe_git.ts"; export { ignoredPaths }; import { acceptanceLines, acceptancePromptBlock, impliedLines, issueAcceptanceCapOn, issueAcceptanceOf } from "../../util/intent_card.ts";
 import { readRiskRecord } from "../../util/run_summary.ts"; import { capWhole, citesReviewRule, readReviewRules, reviewFlagLines, reviewRulesBlock, reviewRulesParts, type ReviewRules } from "../../util/reviewer_brief.ts";
 import { writeReviewerCost } from "../../providers/provider_cost.ts"; import { consultCallFor, type ConsultCall } from "../../features/opus_consult.ts";
@@ -664,7 +664,7 @@ export async function crossReview(ctx: RunContext, verdict: Wanted, head: string
   const results: CrossReview[] = [], outs: { stdout: string; stderr: string }[] = [], ran = new Set<number>(), opened = new Set<string>(); let threw = 0, traced = true; const sessionIds: string[] = [];
   if (p === "claude") noteRoleModel("review", agent?.model || pin || ctx.model); // ROLE-MODELS: the receipt's models_by_role
   const cancelsBefore = cancels, stopped = (): boolean => signal?.aborted === true || cancels !== cancelsBefore;
-  const env = p === "claude" ? await (async () => { await ensureClaudeHelpCache(); return claudeCallOverlay(); })().catch(() => null) : {}; // once for every read; null: the CLI cannot be set up, so each read says so
+  const env = p === "claude" ? await (async () => { await ensureClaudeHelpCache(); return { ...(await claudeCallOverlay()), ...engine10CacheTtlEnv({ ...process.env, LOKI_E10_STAGE: "review" }) }; })().catch(() => null) : {}; // once for every read; null: the CLI cannot be set up, so each read says so
   interface Slot { results: CrossReview[]; outs: { stdout: string; stderr: string }[]; sessionIds: string[]; ran?: number; own?: Iterable<string> | null; hostile?: string; threw?: boolean }
   const tagOf = (j: number): string => { const { rp, i } = reads[j]!; return (parts.length > 1 ? ` (part ${i + 1} of ${parts.length})` : "") + (rps.length > 1 ? ` (rules part ${rp + 1} of ${rps.length})` : ""); };
   const unavailable = (j: number): CrossReview => ({ provider: p, level: "not_run", notes: [`cross-review not run: ${p} CLI unavailable${tagOf(j)}`] });
@@ -735,7 +735,8 @@ export const sameFinding = (a: string, b: string): boolean => findingKey(reviewN
 /** The files that differ between two trees (`only`: of these files); null when git cannot say. `space`: which whitespace is no difference: all of it ("-w"), or none (null). */
 export function editedBetween(repoDir: string, from: string, to: string, only?: readonly string[], space: string | null = "-w"): string[] | null {
   if (only && only.length === 0) return [];
-  try { return safeGit(repoDir, ["-c", "core.quotePath=false", "diff", ...(space ? [space] : []), "--name-only", "-z", "--no-renames", from, to, "--", ...(only ?? ["."]), ":(exclude).loki"], { maxBuffer: 16 << 20 }).split("\0").filter(Boolean); } catch { return null; }
+  // --name-only lists a file that differs in whitespace alone whatever `space` says (git 2.43), so the names come from --numstat, which honours it
+  try { return safeGit(repoDir, ["-c", "core.quotePath=false", "diff", ...(space ? [space] : []), space ? "--numstat" : "--name-only", "-z", "--no-renames", from, to, "--", ...(only ?? ["."]), ":(exclude).loki"], { maxBuffer: 16 << 20 }).split("\0").filter(Boolean).map((l) => (space ? l.replace(/^[^\t]*\t[^\t]*\t/, "") : l)); } catch { return null; }
 }
 /** Files where the indentation is part of the program: a line moved into or out of a block is a fix. */
 const INDENT_MEANS = /\.(?:pyi?|pyx|ya?ml|nim|coffee|haml|slim|pug|sass|hs|elm|fsx?|gd|star|bzl|mk)$|(?:^|\/)(?:Makefile|GNUmakefile|BUILD)$/;
@@ -744,8 +745,8 @@ export function realEdits(repoDir: string, from: string, to: string, only?: read
   const a = editedBetween(repoDir, from, to, only), b = a && editedBetween(repoDir, from, to, only, "--ignore-space-at-eol");
   return a && b ? [...new Set([...a, ...b.filter((x) => INDENT_MEANS.test(x))])] : null;
 }
-/** Is what closed a finding still so between two trees: the files of the change are the same (whitespace aside, where it means nothing), and so are the finding's own file and those its fix edited. A fix taken back to what the file was before the change leaves that file out of the change, so the change's files alone do not show it. */
-export const sameForFinding = (repoDir: string, change: readonly string[]) => (a: string, b: string, d: Defect): boolean => a === b || (realEdits(repoDir, a, b, [...new Set([...change, ...(d.place ? [d.place.path] : []), ...(d.closed?.edited ?? [])])]) ?? ["?"]).length === 0;
+/** Is what closed a finding still so between two trees: the files of the change, the finding's own file and those its fix edited are the same, space at the end of a line aside. Space inside a text can be the fix itself, in any of them: `edited` names only the finding's own file when it has a place. A fix taken back to what the file was before the change leaves that file out of the change, so the change's files alone do not show it. */
+export const sameForFinding = (repoDir: string, change: readonly string[]) => (a: string, b: string, d: Defect): boolean => a === b || (editedBetween(repoDir, a, b, [...new Set([...change, ...(d.place ? [d.place.path] : []), ...(d.closed?.edited ?? [])])], "--ignore-space-at-eol") ?? ["?"]).length === 0;
 /** The place of a finding, edited since the last tree it was found on: its file, or with no place any file of the change. */
 export const placeEdits = (repoDir: string, d: Defect, to: string, change: readonly string[] = []): string[] => { const f = realEdits(repoDir, d.tree, to, d.place ? [d.place.path] : change.length ? change : undefined) ?? []; return d.place ? f.filter((x) => x === d.place!.path) : f; };
 /** The ledger across readings: what an earlier reading held stays (its id, its text, how it stands), what a later one finds is added unless it is the same finding. `read`: `fresh` comes from a reader who has just read the change, so a finding it states again is open again, on the tree it read. Pure. */

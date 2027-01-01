@@ -103,9 +103,17 @@ chmodSync(join(STUB, "gh"), 0o755);
 process.env["PATH"] = `${STUB}:${process.env["PATH"]}`;
 
 const only = process.env["SHIP_LEGS"];
+// SHIP_PART=p/k (delivery.sh, when scripts/local-ci.sh splits the suite): every k-th leg from the p-th. Each leg is named, so --shard-check sees one that was in no part.
+const share = only ? null : /^([1-9]\d*)\/([1-9]\d*)$/.exec(process.env["SHIP_PART"] ?? "");
+let listed = 0;
 const lines: string[] = [];
 const leg = async (name: string, f: () => void | Promise<void>): Promise<void> => {
   if (only && !only.split(",").some((x) => name.startsWith(x))) return;
+  if (share) {
+    lines.push(`LEG_LISTED ${name}`);
+    if (listed++ % Number(share[2]) !== Number(share[1]) - 1) return;
+    lines.push(`LEG_RAN ${name}`);
+  }
   try {
     await f();
     lines.push(`PASS ${name}`);
@@ -915,6 +923,20 @@ await leg("X4 a step's output is masked in every common spelling of the value", 
   const r = await secrets.runStep(["bash", "-c", 'printf "%s|" "$S"; printf "%s" "$S" | base64; echo "$OTHER" >&2'], { cwd: dir, secrets: { S: v }, timeoutMs: 10_000, env: { ...process.env, OTHER: "leak" } });
   eq([r.code, r.stdout.includes(v), r.stdout.includes(Buffer.from(v).toString("base64")), r.stdout.includes("[S]"), r.stderr.trim()], [0, false, false, true, ""], "masked, and the caller's other variables are not passed on");
   yes(!secrets.maskValues(`q=${encodeURIComponent(v)}`, { S: v }).includes(encodeURIComponent(v)), "url form");
+});
+const { findBrowser, visitForAccess } = await import(src("util/own_browser.ts"));
+const br1 = "BR1 the browser of this computer reads a page under a long TMPDIR", browser = findBrowser().browser;
+if (!browser) lines.push(`SKIP ${br1}: no browser on this computer`); // nothing to read with: said, never counted as read
+else await leg(br1, async () => {
+  const long = join(T, "a-temporary-folder-with-a-name-as-long-as-some-build-machines-give-it-0123456789"), was = process.env["TMPDIR"];
+  mkdirSync(long, { recursive: true });
+  const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("<html lang=\"en\"><title>t</title><body>ok</body></html>", { headers: { "content-type": "text/html" } }) });
+  process.env["TMPDIR"] = long;
+  try {
+    let why = "";
+    const read = await visitForAccess(browser, `http://127.0.0.1:${srv.port}/`, 60_000, (said: string) => { why = said; });
+    eq([read !== null, why], [true, ""], "the page was read");
+  } finally { if (was === undefined) delete process.env["TMPDIR"]; else process.env["TMPDIR"] = was; srv.stop(true); }
 });
 await leg("X5 canary: with values stored and a build moved, no session may read the store and no record, event, statement or output holds a value", async () => {
   const dir = mkRepo({ targets: [target({ database: { provider: "rehearsal" }, read_only_checks: ["check.sh"] })] });
@@ -2436,6 +2458,10 @@ await leg("D10 a computer with no browser that starts says nothing about the liv
 const piped = target({ provider: "pipeline", pipeline: { workflow: "deploy.yml", repo: "acme/shop", watch_s: 1, poll_s: 1 } });
 await leg("P1 production starts and watches the company's workflow with a short-lived token given to that step only", async () => {
   process.env["AMBIENT"] = "from-the-shell";
+  // the last line asks that this process never holds a token: one the caller's own shell exports would answer for it
+  const callers = process.env["GH_TOKEN"];
+  delete process.env["GH_TOKEN"];
+  try {
   const dir = mkRepo({ targets: [piped] });
   seal(dir);
   sayYes(dir);
@@ -2447,6 +2473,7 @@ await leg("P1 production starts and watches the company's workflow with a short-
   yes(log[0]!.startsWith(`workflow run deploy.yml --repo acme/shop -f environment=preview -f commit=${head(dir)} -f action=deploy -f loki_id=ship-`), log[0]!);
   yes(log.every((l) => l.includes(`token=${CANARY} config=0 other=none`)), "the stored token, an empty gh config and nothing else of the caller's");
   eq(process.env["GH_TOKEN"], undefined, "this process never holds it");
+  } finally { if (callers !== undefined) process.env["GH_TOKEN"] = callers; }
 });
 await leg("P1g an existing pipeline needs an operator for rollback until it can guard the active installation", async () => {
   const dir = mkRepo({ targets: [piped] }), original = head(dir);
@@ -3592,7 +3619,7 @@ await leg("Q1 loki deploy plan on the rehearsal says what would be put where, an
   const again = JSON.parse((await said(() => runDeployCli(["plan", "preview", "--target", "web", "--json", "--dir", dir]))).out) as { plans: { changes: string[] }[] };
   eq([again.plans[0]!.changes, snap()], [[], after1], "a build that is there already: nothing would change, and nothing was written");
   const bad = await said(() => runDeployCli(["plan", "--target", "nowhere", "--dir", dir]));
-  yes(bad.code === 1 && bad.out.includes("Loki has no deploy provider nosuchhost (it has local, gitops, kubernetes, command, pipeline, cli, rehearsal)"), `an unknown name is refused with the names Loki has: ${bad.out}${bad.err}`);
+  yes(bad.code === 1 && bad.out.includes("Loki has no deploy provider nosuchhost (it has local, gitops, kubernetes, command, pipeline, package, cli, rehearsal)"), `an unknown name is refused with the names Loki has: ${bad.out}${bad.err}`);
   has((await envs.moveTo(place(dir), { target: "nowhere", environment: "preview", commit: head(dir) })).refused, "Loki has no deploy provider nosuchhost", "a move to it is refused the same way");
   const few = mkRepo({ targets: [target({ name: "mine", environments: ["preview"], provider: "command", command: { deploy: ["true"], rollback: ["true"], plan: ["echo", "one row"] } })] });
   const none = await said(() => runDeployCli(["plan", "production", "--target", "mine", "--dir", few]));
@@ -7780,9 +7807,27 @@ await leg("J90 a person's yes to one merge is written before the host is asked, 
     yes((await ruled()).includes("a different repository under this name"), "the delivery rules are blocked too");
     writeFileSync(reply, '{"allow_auto_merge":true}'); // the host gives no id
     yes(!(await ruled()).includes("a different repository"), "no host id");
-    writeFileSync(file, kept); // no id recorded
-    writeFileSync(reply, '{"allow_auto_merge":true,"node_id":"R_other"}');
+    // a record made with no id (a spec or text-goal run) takes the first one the host gives, by either road // plant: otherRepository without keepHostId
+    const noId = JSON.stringify({ ...JSON.parse(kept), node_id: null }), recorded = (): unknown => JSON.parse(readFileSync(file, "utf8")).node_id;
+    writeFileSync(file, noId);
+    writeFileSync(reply, '{"allow_auto_merge":true}');
+    await ruled();
+    eq(recorded(), null, "an answer without an id changes nothing");
+    rmSync(file);
+    (await import(src("util/repo_record.ts"))).keepHostId(dir, "R_first");
+    yes(!existsSync(file), "a missing record.json is not made by keeping the id");
+    writeFileSync(reply, '{"allow_auto_merge":true,"node_id":"R_first"}');
+    writeFileSync(file, noId);
     yes(!(await ruled()).includes("a different repository"), "no recorded id");
+    eq(recorded(), "R_first", "the delivery rules step records it");
+    writeFileSync(reply, '{"allow_auto_merge":true,"node_id":"R_second"}');
+    writeFileSync(log, "");
+    const later = await armByPerson(dir, "7", sha, "Dana");
+    eq([later.ok, later.say.includes("a different repository"), (await ruled()).includes("a different repository"), recorded(), readFileSync(log, "utf8").includes("pr merge")], [false, true, true, "R_first", false], "a different id afterwards holds both");
+    writeFileSync(file, noId);
+    eq([(await armByPerson(dir, "7", sha, "Dana")).ok, recorded()], [true, "R_second"], "the first arm records it");
+    eq((await disarmByPerson(dir, "7", "Dana")).ok, true, "and is taken back");
+    writeFileSync(reply, '{"allow_auto_merge":true,"node_id":"R_other"}');
     writeFileSync(file, JSON.stringify({ ...JSON.parse(kept), node_id: "R_other" })); // the same id: the arm below goes through
     eq([(await armByPerson(dir, "7", sha, "Dana")).ok, armed()], [true, [["7", sha]]], "armed");
     eq([(await disarmByPerson(dir, "7", "Dana")).ok, armed()], [true, []], "taken back");
@@ -8741,8 +8786,11 @@ await leg("J13 a change is blamed for a failing live journey only on two separat
       const installed = now(w.dir, "production").deploy;
       const key = saved.intent.key;
       const resumed = await step(saved, { ...w.deps, tell: async () => {}, deploy: async () => { throw new Error("duplicate call"); } });
+      // An attempt that reached the record is answered by a later accepted deployment of the same commit; one that never did is not.
+      const answered = replacement === "redeployed";
       eq([resumed.intent?.act, resumed.done.includes(key), resumed.steps.some((s: any) => s.undo), now(w.dir, "production").deploy],
-        ["deploy_production", false, false, installed], "a separate " + replacement + " cannot resolve an interrupted deployment");
+        answered ? [undefined, true, true, installed] : ["deploy_production", false, false, installed],
+        answered ? "a later accepted deployment of the same build answers the cut-off attempt" : "a separate " + replacement + " cannot resolve an interrupted deployment");
     }
     // The worker died after the signed installation but before recording its result.
     // A newly failing customer check must start monitoring, even with another approval outstanding.
@@ -8758,7 +8806,7 @@ await leg("J13 a change is blamed for a failing live journey only on two separat
       ledger.appendShip(w.record, { id: ledger.newShipId(p.now()), kind: "yes", at: p.now().toISOString(), target: "web",
         environment: "production", commit: w.b, by: "Lee", data: envs.yesTo(p.policy.targets[0]) });
       const check = () => w.deps.installed("production", "web", w.b, saved.intent.attempt);
-      eq(await check(), { by: "Dana" }, "only the approval used at installation counts");
+      eq(await check(), { by: "Dana", deploy: installed }, "only the approval used at installation counts");
       const pointer = join(w.record, "rehearsal", "web.production.json");
       renameSync(pointer, pointer + ".saved");
       try { eq(await check(), null, "a missing rehearsal cannot be recovered from its ledger alone"); }

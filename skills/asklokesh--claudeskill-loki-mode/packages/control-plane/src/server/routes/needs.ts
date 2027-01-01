@@ -30,9 +30,11 @@ import { ranOf, riskOf, sayWrong, type RanView, type RiskView } from "../risk_re
 import { clean } from "./decisions.ts";
 import { currentActor, personKey } from "../auth.ts";
 import { noNewStart, resultLines, type ResultLines } from "../result_lines.ts";
-import { loadEvents, titleOf } from "../runs.ts";
+import { CARD_COLUMNS, envelopeOf, loadEvents, runRow, titleOf } from "../runs.ts";
+import { fromAhead, rowsAhead, together } from "../../db/reads.ts";
 import { itemState, runView } from "./decisions.ts";
 import type { RouteCtx } from "./index.ts";
+import type { Db } from "../../db/migrate.ts";
 import type { Database } from "bun:sqlite";
 import { actorStore, type Actor } from "../actor.ts";
 import { allowedKinds, NEVER_ALONE, type AloneKind } from "../../../../../loki-ts/src/ship/merge_policy.ts";
@@ -59,9 +61,9 @@ import { wideNeeds } from "./wide.ts";
 import { serviceReviewNeeds } from "../service_record.ts";
 import { toolNeeds } from "../tool_needs.ts";
 import { cannotStartAgain, goalPieces, goalWaits, goalsSeenBy, listWork, mayStart, ownerHere, ownView, pausedRuns, refusedRuns, saidOf, checkReads, checksFor, checkSay, uniqueAckRun, type AppRef, type Odd, type PrChecks } from "./work.ts";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { within } from "../../db/company.ts";
-import { events, runs, prOutcomes, prState, workAcks, workIndex } from "../../db/schema.ts";
+import { events, localRepos, runs, prOutcomes, prState, workAcks, workIndex } from "../../db/schema.ts";
 import { audit } from "../audit.ts";
 import { actorLabel } from "../actor.ts";
 import { proofMissing, proofSaid, refreshRuns, sigOf, syncWork, waitingRows, type IndexRow, type SigState } from "../work_index.ts";
@@ -343,11 +345,11 @@ export function needsOfAlone(repo: string, kinds: readonly AloneKind[]): Need[] 
     actions: [{ id: "allow_alone", label: "Let these merge alone", primary: false, method: "POST", path: "/v1/learning/alone/allow", body: { repo, kind: k.category }, ask: [], confirm: `Loki asks the code host to merge changes of this kind when the rules pass, once a GitHub App ID is signed for it (loki merge policy allow ${k.category} --by NAME --github-app-id N). Until then a person merges. You can take it back on the Knowledge tab of this repository.`, instead: null }],
   }));
 }
-const alones = new WeakMap<RouteCtx["db"], { repo: string; kinds: AloneKind[] }[]>();
+const alones = new WeakMap<RouteCtx["db"], { repo: string; other?: string; kinds: AloneKind[] }[]>();
 function aloneNeeds(ctx: RouteCtx): Need[] {
   const a = currentActor();
   if (!mayAllowAlone() || (a && a.kind !== "owner" && a.repos !== null)) return [];
-  return (alones.get(ctx.db) ?? []).filter((x) => !a || a.kind === "owner" || tenantOf(ctx.db, x.repo) === a.orgId).flatMap((x) => needsOfAlone(x.repo, x.kinds));
+  return (alones.get(ctx.db) ?? []).filter((x) => !a || a.kind === "owner" || tenantOf(ctx.db, x.repo) === a.orgId).flatMap((x) => otherHostCards(needsOfAlone(x.repo, x.kinds), x.other));
 }
 /** The record of what may merge alone reads every run of a repository and its git log, so it is read again only when a person or Loki wrote about it, or after this long. */
 const ALONE_MS = 10 * 60_000;
@@ -387,15 +389,25 @@ function noteNeeds(ctx: RouteCtx): Need[] {
 /** The merges a person armed and nobody took back, as `owner/name#number`, last read with the delivery views. */
 const armedByPerson = new WeakMap<RouteCtx["db"], Set<string>>();
 /** The delivery views last read. The queue is made without waiting, so GET /v1/needs reads them just before it. */
-const deliveries = new WeakMap<RouteCtx["db"], { repo: string; view: DeliveryAsks }[]>();
+/** Cards of a repository that shares its owner/name with the one an owner/name acts on (github.com's, else none): named with their host, and with no button,
+ *  because the delivery routes take owner/name and a press would act on the other one. */
+export const otherHostCards = (cards: Need[], key: string | undefined): Need[] => (key === undefined ? cards : cards.map((n) => ({ ...n, id: `${n.id}@${key}`, title: `${n.title} (${key})`,
+  actions: n.actions.map((x) => (x.method === "LINK" ? x : { ...x, instead: `Another repository here has the same owner/name, so do this in a checkout of ${key}.` })) })));
+/** For each record key: the key itself when another host's repository of the same owner/name is the one a button would reach, else undefined. */
+const otherHost = (keys: readonly string[]): ((key: string) => string | undefined) => (key) => {
+  const slug = key.slice(key.indexOf("/") + 1);
+  return key !== `github.com/${slug}` && keys.some((k) => k !== key && k.slice(k.indexOf("/") + 1) === slug) ? key : undefined;
+};
+const deliveries = new WeakMap<RouteCtx["db"], { repo: string; other?: string; view: DeliveryAsks }[]>();
 async function readDeliveries(ctx: RouteCtx): Promise<void> {
-  const out: { repo: string; view: DeliveryAsks }[] = [], armed = new Set<string>();
-  for (const { key, dir } of repositories(ctx.repoDir, null)) {
+  const out: { repo: string; other?: string; view: DeliveryAsks }[] = [], armed = new Set<string>();
+  const here = repositories(ctx.repoDir, null), other = otherHost(here.map((r) => r.key));
+  for (const { key, dir } of here) {
     try {
       for (const change of personArms(recordDir(key)).keys()) armed.add(`${key.split("/").slice(1).join("/")}#${change}`.toLowerCase());
       // a repository that delivery never touched has no record, and no card
       const rows = readRecords(recordDir(key));
-      if (rows.length || rows.unreadable) out.push({ repo: key.split("/").slice(1).join("/"), view: deliveryIo.deliveryAsks(dir) });
+      if (rows.length || rows.unreadable) out.push({ repo: key.split("/").slice(1).join("/"), other: other(key), view: deliveryIo.deliveryAsks(dir) });
     } catch (e) {
       process.stderr.write(`loki-control: delivery of ${key} not read: ${e instanceof Error ? e.message : String(e)}\n`);
     }
@@ -408,10 +420,10 @@ async function readDeliveries(ctx: RouteCtx): Promise<void> {
     process.stderr.write(`loki-control: notes that wait not read: ${e instanceof Error ? e.message : String(e)}\n`);
   }
   if (!mayAllowAlone()) return;
-  const kinds: { repo: string; kinds: AloneKind[] }[] = [];
+  const kinds: { repo: string; other?: string; kinds: AloneKind[] }[] = [];
   for (const { key, dir } of repositories(ctx.repoDir, null)) {
     try {
-      kinds.push({ repo: key.split("/").slice(1).join("/"), kinds: await aloneKinds(key, dir) });
+      kinds.push({ repo: key.split("/").slice(1).join("/"), other: other(key), kinds: await aloneKinds(key, dir) });
     } catch (e) {
       process.stderr.write(`loki-control: what may merge alone in ${key} not read: ${e instanceof Error ? e.message : String(e)}\n`);
     }
@@ -430,9 +442,10 @@ export function deliveryNeeds(ctx: RouteCtx): Need[] {
   // a named approver who may write runs but not start work gets the card their yes is taken from, and no other
   if (!may.act && (!may.write || as === null || held)) return alone;
   const cards = (deliveries.get(ctx.db) ?? []).filter((d) => a!.kind === "owner" || (tenantOf(ctx.db, d.repo) === a!.orgId && (a!.repos === null || a!.repos.includes(d.repo.toLowerCase())))).flatMap((d) => {
-    if (may.act) return needsOfDelivery(d.repo, withRepairs(ctx.db, deliveryFor(d.view, may), d.repo, canStart(ctx.db.$client, !!ctx.queue)), as);
+    // a repair is recorded by owner/name alone, so a second host's card claims none
+    if (may.act) return otherHostCards(needsOfDelivery(d.repo, d.other ? deliveryFor(d.view, may) : withRepairs(ctx.db, deliveryFor(d.view, may), d.repo, canStart(ctx.db.$client, !!ctx.queue)), as), d.other);
     const view = deliveryFor(d.view, may);
-    return needsOfDelivery(d.repo, { ...view, batches: view.batches.filter((b) => b.approvers.includes(as!)) }, as).filter((n) => n.actions.some((x) => x.id === "put_batch_live"));
+    return otherHostCards(needsOfDelivery(d.repo, { ...view, batches: view.batches.filter((b) => b.approvers.includes(as!)) }, as).filter((n) => n.actions.some((x) => x.id === "put_batch_live")), d.other);
   });
   return [...alone, ...(held ? cards.map((n) => ({ ...n, actions: n.actions.map((x) => (x.method === "LINK" ? x : { ...x, instead: "Someone who sees the whole organisation does this." })) })) : cards)];
 }
@@ -453,14 +466,18 @@ export const wideRepos = (cards: readonly Need[]): string[][] => cards.map((n) =
 /** A run the watch paused that nobody has resumed or finished since: a hold, in the watch's own sentence (work.ts pausedRuns reads them). */
 export function needsOfWatch(ctx: RouteCtx, actor: ReturnType<typeof currentActor>, canAct = true): Need[] {
   const refused = refusedRuns(ctx.db);
-  return pausedRuns(ctx.db, actor).map((x) => {
-    const origin = ctx.db.$client.query("select origin_repo o, issue_ref i from runs where source_id = ? and run_id = ?").get(x.source_id, x.run_id) as { o: string | null; i: string | null } | null | undefined;
+  return together(ctx.db.$client, () => {
+  const paused = pausedRuns(ctx.db, actor);
+  readCards(ctx.db, paused.map((x) => ({ source: x.source_id, run: x.run_id })));
+  return paused.map((x) => {
+    const origin = runRow(ctx.db, x.source_id, x.run_id);
     const intake = loadEvents(ctx.db, x.source_id, x.run_id).find((e) => e.type === "stage.completed" && e.stage === "intake");
     const run = { source_id: x.source_id, run_id: x.run_id }, why = sentence(x.why ?? "The watch saw something that stands out and paused the run");
     const places = refused.get(`${x.source_id}/${x.run_id}`)?.places;
     const odd: Odd = { kind: "paused", say: why, ...(places?.length ? { places } : {}) };
-    return { id: `watch:${x.source_id}/${x.run_id}`, kind: "hold", title: "Loki paused this run", about: titleOf(intake?.data as Record<string, unknown> | undefined) ?? origin?.i ?? undefined, repo: origin?.o ?? null, why, at: x.at, link: `#run/${encodeURIComponent(x.source_id)}/${encodeURIComponent(x.run_id)}`, run, question: null, items: [], pr_url: null, goal: null,
+    return { id: `watch:${x.source_id}/${x.run_id}`, kind: "hold", title: "Loki paused this run", about: titleOf(intake?.data as Record<string, unknown> | undefined) ?? origin?.issueRef ?? undefined, repo: origin?.originRepo ?? null, why, at: x.at, link: `#run/${encodeURIComponent(x.source_id)}/${encodeURIComponent(x.run_id)}`, run, question: null, items: [], pr_url: null, goal: null,
       lines: null, odd, steps: [], app: null, risk: null, actions: actionsOf({ run, on: "paused", lines: null, odd, prUrl: null, canAct }) } satisfies Need;
+  });
   });
 }
 
@@ -916,7 +933,7 @@ function alikeOf(ctx: RouteCtx, repo: string | null, run: { source_id: string; r
   const owner = repo.split("/").at(-2) ?? repo;
   return { key: `${owner.toLowerCase()}|${category}`, owner, category };
 }
-const changeOfWork = (ctx: RouteCtx, work: string): string | null => ctx.db.select({ c: workIndex.changeId }).from(workIndex).where(eq(workIndex.id, work)).get()?.c ?? null;
+const changeOfWork = (ctx: RouteCtx, work: string): string | null => fromAhead(ctx.db.$client, `change ${work}`, () => ctx.db.select({ c: workIndex.changeId }).from(workIndex).where(eq(workIndex.id, work)).get()?.c ?? null);
 /** The station a change still waits for, or the update that met a conflict: either turns its card into a hold. */
 function heldOf(ctx: RouteCtx, org: string, n: Need): Need | null {
   const change = n.run ? changeOfWork(ctx, n.id) : null;
@@ -936,6 +953,35 @@ function heldOf(ctx: RouteCtx, org: string, n: Need): Need | null {
 }
 const ownerOrgOf = (sqlite: Database): string => (sqlite.query("select id from orgs where owner = 1 limit 1").get() as { id: string } | null)?.id ?? "";
 const orgNow = (ctx: RouteCtx): string => { const a = currentActor(); return a && a.kind !== "owner" ? a.orgId : ownerOrgOf(ctx.sqlite ?? ctx.db.$client); };
+/** The rows the cards of a page are told from, one query for each kind of row instead of one for each card. A row that is not there is remembered as such. */
+function readCards(db: Db, cards: readonly { work?: string; source: string; run: string }[]): void {
+  const have = rowsAhead(db.$client);
+  if (!have) return;
+  const fresh = cards.filter((c) => !have.has(`run ${c.source}/${c.run}`));
+  if (!fresh.length) return;
+  const keys = new Set(fresh.map((c) => `${c.source}/${c.run}`)), ids = [...new Set(fresh.map((c) => c.run))], sources = [...new Set(fresh.map((c) => c.source))];
+  for (const k of keys) { have.set(`run ${k}`, null); have.set(`of ${k}`, null); have.set(`lines ${k}`, null); have.set(`verify ${k}`, null); have.set(`events ${k}`, []); }
+  for (const r of db.select(CARD_COLUMNS).from(runs).where(inArray(runs.runId, ids)).all()) {
+    const k = `${r.sourceId}/${r.runId}`;
+    if (keys.has(k)) { have.set(`run ${k}`, r); have.set(`of ${k}`, { org: r.orgId, repo: r.originRepo }); }
+  }
+  for (const e of db.select().from(events).where(inArray(events.runId, ids)).orderBy(asc(events.seq)).all()) {
+    const k = `${e.sourceId}/${e.runId}`;
+    if (keys.has(k)) (have.get(`events ${k}`) as unknown[]).push(envelopeOf(e));
+  }
+  const picked = JSON.stringify(ids);
+  for (const x of db.$client.query("select source_id s, run_id r, data d from events where run_id in (select value from json_each(?)) and type = 'stage.completed' and stage = 'verify' order by seq").all(picked) as { s: string; r: string; d: string }[])
+    if (keys.has(`${x.s}/${x.r}`)) have.set(`verify ${x.s}/${x.r}`, { d: x.d });
+  try {
+    for (const x of db.$client.query("select source_id s, run_id r, key, stamp, lines from run_lines where run_id in (select value from json_each(?))").all(picked) as { s: string; r: string; key: string; stamp: string; lines: string }[])
+      if (keys.has(`${x.s}/${x.r}`)) have.set(`lines ${x.s}/${x.r}`, { key: x.key, stamp: x.stamp, lines: x.lines });
+  } catch { for (const k of keys) have.delete(`lines ${k}`); } // a store that keeps none says so to each reader
+  for (const source of sources) if (!have.has(`path ${source}`)) have.set(`path ${source}`, null);
+  for (const x of db.select({ source: localRepos.sourceId, realpath: localRepos.realpath }).from(localRepos).where(inArray(localRepos.sourceId, sources)).all()) have.set(`path ${x.source}`, { realpath: x.realpath });
+  const works = [...new Set(fresh.flatMap((c) => c.work ?? []))];
+  for (const w of works) have.set(`change ${w}`, null);
+  for (const w of db.select({ id: workIndex.id, change: workIndex.changeId }).from(workIndex).where(inArray(workIndex.id, works)).all()) have.set(`change ${w.id}`, w.change);
+}
 /** Holds and the groups of alike yeses, put on the cards of one page. */
 function gated(ctx: RouteCtx, cards: Need[]): Need[] {
   const org = orgNow(ctx);
@@ -1065,6 +1111,9 @@ export function mount(ctx: RouteCtx): void {
     let offset = 0;
     if (q.cursor) { try { offset = Math.max(0, Number((JSON.parse(Buffer.from(q.cursor, "base64url").toString("utf8")) as { o?: unknown }).o) || 0); } catch { offset = 0; } }
     const first = offset === 0, page = queue.slots.slice(offset, offset + PAGE);
+    // What each card of the page is told from is read for the whole page at once; nothing from here to the answer waits (db/reads.ts together).
+    return together(db.$client, () => {
+    readCards(db, page.flatMap((s) => (s.row ? [{ work: s.row.id, source: s.row.latestSource, run: s.row.latestRun }] : [])));
     // the pieces of work of this page, read the way the list reads them, in one query
     const read = new Map(listWork(db, { include_hidden: true, only: page.flatMap((s) => (s.row ? [s.row.id] : [])), limit: Math.max(page.length, 1) }).work.map((w) => [w.id, w]));
     const out: Need[] = [];
@@ -1082,6 +1131,7 @@ export function mount(ctx: RouteCtx): void {
           ...(n.lines && s.repeats < 2 ? { proof: { label: row.proofLabel, proven: row.proofProven, total: row.proofTotal, sig, ...(missing !== undefined ? { missing } : {}) } } : {}), promises: row.waitingOn === "review" || row.waitingOn === "decide" || row.state === "ready" ? { proven: row.proofProven, total: row.proofTotal } : null } : {}),
       });
     }
+    readCards(db, out.flatMap((n) => (n.run ? [{ work: n.id, source: n.run.source_id, run: n.run.run_id }] : []))); // the attempt a card stands on, where it is not the newest
     out.splice(0, out.length, ...withWritten(ctx, gated(ctx, out), canAct));
     // a need with a finished run and a stored reading is a change to look at: the reading is read, never decided here
     const rank = (n: Need): number => (n.risk ? TIER_RANK[n.risk.tier] * 2 + (n.risk.reading === "look" ? 0 : 1) : 99);
@@ -1091,6 +1141,7 @@ export function mount(ctx: RouteCtx): void {
     const odd = first ? out.filter((n) => n.group === "harm" && n.odd).map((n) => ({ ...n, id: `odd:${n.id}` })) : [];
     const next = offset + PAGE < queue.slots.length ? Buffer.from(JSON.stringify({ o: offset + PAGE })).toString("base64url") : null;
     return c.json({ queue: out, groups: queue.groups, count: total, items: first ? out.filter((n) => !n.risk) : out.filter((n) => !n.risk), changes, odd, total, next_cursor: next, can: { answer, start }, others: 0 } satisfies NeedsAnswer);
+    });
   });
 
   // Many pieces of work marked as seen at once, and the undo. Only stopped and old pieces may be (markable); each is marked for the attempt it stands on, as one at a time (POST /v1/work/:id/ack).

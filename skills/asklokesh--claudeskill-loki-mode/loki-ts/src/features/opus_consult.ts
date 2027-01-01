@@ -13,6 +13,8 @@
 // Never-stop (same knob): a headless run that would end SPEC_CONFLICT instead infers the most likely intent, implements it, names
 // the choice on an ASSUMPTION line, and is capped at NOT PROVEN by seal (neverStopNotes). LOKI_E10_INTAKE_ASK=1 is the explicit
 // interactive opt-in that keeps the old stop (a person is there to answer `loki answer`).
+import { maskOutbound } from "../util/redact.ts";
+import { usdText } from "../measures/compute.ts";
 import { noteRoleModel, providerOf, resolveClaudeModel, resolveLabelModel, roleModel, roleValue, type Role } from "../util/claude_model.ts";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { sessionWords, withheldFile } from "../util/withheld.ts";
@@ -122,7 +124,7 @@ export function neverStopNotes(implement: Record<string, unknown> | undefined): 
 }
 /** Seal: a disclosure per consult (never a cap): trigger, model, dollars. */
 export function consultNotes(runDir: string): string[] {
-  return readConsults(runDir).map((c) => `Opus consult (${c.trigger}, ${c.stage}, ${c.model}): ${c.outcome}${typeof c.usd === "number" ? `, $${c.usd.toFixed(4)}` : ", cost not measured"}${c.advice ? `; advice: ${one(c.advice)}` : ""}`);
+  return readConsults(runDir).map((c) => `Opus consult (${c.trigger}, ${c.stage}, ${c.model}): ${c.outcome}${typeof c.usd === "number" ? `, ${usdText(c.usd)}` : ", cost not measured"}${c.advice ? `; advice: ${one(c.advice)}` : ""}`);
 }
 
 // JUDGE (founder 2026-12-10, "add intelligence not generic filtering ... use models"): one shared tool-less judgment call for the points where a fixed
@@ -165,8 +167,8 @@ export function judgeModel(env: NodeJS.ProcessEnv = process.env, floor?: string)
   return resolveLabelModel(FAMILIES[r]!);
 }
 export interface JudgeCtx { runDir: string; repoDir: string; stage?: string; emit?(type: string, stage: string | null, data: Record<string, unknown>): void }
-export interface JudgeAsk<T> { question: string; evidence: string[]; schema: (v: unknown) => T | null; tier?: string; model?: string /* the model policy's own pick for this question, in place of judgeModel's */; key: string; maxTokens?: number; timeoutMs?: number; eventData?: (v: T) => Record<string, unknown>; from?: string /* an earlier run's folder whose answer to this question stands, because the thing it is about did not change: nothing is asked, and with no such answer it is null */ }
-export interface JudgeRecord { key: string; model: string; outcome: string; usd: number | null; tokens: number | null; used: "model" | "rule"; ask?: string; answer?: unknown } // ask: sha256 of the model, the prompt and the tree (null tree: absent); answer: the parsed JSON a model answer was checked from
+export interface JudgeAsk<T> { question: string; evidence: string[]; schema: (v: unknown) => T | null; tier?: string; model?: string /* the model policy's own pick for this question, in place of judgeModel's */; key: string; maxTokens?: number; timeoutMs?: number; eventData?: (v: T) => Record<string, unknown>; whyNot?: (v: unknown) => string /* what was wrong with an answer the schema refused: kept with the run, and for asking again */; from?: string /* an earlier run's folder whose answer to this question stands, because the thing it is about did not change: nothing is asked, and with no such answer it is null */ }
+export interface JudgeRecord { key: string; model: string; outcome: string; usd: number | null; tokens: number | null; used: "model" | "rule"; ask?: string; answer?: unknown; refused?: { why: string; answer: unknown } } // ask: sha256 of the model, the prompt and the tree (null tree: absent); answer: the parsed JSON a model answer was checked from
 /** The tree a judge question is asked over: HEAD and every working-tree change against it (anti_loop.ts treeFingerprint), or null (no git tree, or unreadable). */
 function judgeTree(repoDir: string): string | null {
   try { const head = safeGit(repoDir, ["rev-parse", "HEAD"], { timeout: 10_000 }).trim(), fp = treeFingerprint(repoDir, "HEAD"); return head && fp ? `${head}:${fp}` : null; } catch { return null; }
@@ -220,9 +222,9 @@ export async function judge<T>(ctx: JudgeCtx, ask: JudgeAsk<T>, env: NodeJS.Proc
     const call = judgeOverride ?? consultCallFor(model, lokiDir, env, ask.timeoutMs ?? 120_000, { maxTokens: ask.maxTokens ?? 1500, thinking: /haiku/i.test(model) ? "off" : "low", role: "advisor", stage: ctx.stage });
     const before = ledgerSize(lokiDir), r = await call(JUDGE_SYSTEM, prompt, phase);
     const parsed = r.text ? lastJsonObject(r.text) : null, value = r.text ? ask.schema(parsed) : null, tokens = ledgerTokens(lokiDir, phase, before);
-    const outcome = r.text && value === null ? "schema" : r.outcome;
-    slot({ key: ask.key, model, outcome, usd: r.usd, tokens, used: value === null ? "rule" : "model", ...(askHash && value !== null ? { ask: askHash, answer: parsed } : {}) });
-    try { ctx.emit?.("judge", ctx.stage ?? null, { key: ask.key, tier: model, prompt_sha256, tokens, usd: r.usd, outcome, used: value === null ? "rule" : "model", ...(value !== null && ask.eventData ? ask.eventData(value) : {}) }); } catch { /* display only */ }
+    const outcome = r.text && value === null ? "schema" : r.outcome, why = outcome === "schema" ? (ask.whyNot?.(parsed) ?? (parsed === null ? "it held no JSON object" : "it did not have the asked shape")).slice(0, 600) : null;
+    slot({ key: ask.key, model, outcome, usd: r.usd, tokens, used: value === null ? "rule" : "model", ...(askHash && value !== null ? { ask: askHash, answer: parsed } : {}), ...(why !== null ? { refused: { why, answer: parsed ?? maskOutbound(r.text!).slice(-2000) } } : {}) });
+    try { ctx.emit?.("judge", ctx.stage ?? null, { key: ask.key, tier: model, prompt_sha256, tokens, usd: r.usd, outcome, used: value === null ? "rule" : "model", ...(value !== null && ask.eventData ? ask.eventData(value) : {}), ...(why !== null ? { why } : {}) }); } catch { /* display only */ }
     return value;
   } catch { return null; }
 }

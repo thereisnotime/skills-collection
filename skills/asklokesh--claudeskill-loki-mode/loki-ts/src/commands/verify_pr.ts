@@ -1525,6 +1525,7 @@ export function callerCheck(baseDir: string, headDir: string, changed: readonly 
         const lost = !now ? ["it is removed or can no longer be called"] : [
           ...Object.keys(was.inputs).filter((k) => !Object.hasOwn(now.inputs, k)).map((k) => `input "${k}" is removed`),
           ...Object.entries(now.inputs).filter(([k, need]) => need && !was.inputs[k]).map(([k]) => `input "${k}" is now required`),
+          ...Object.keys(was.secrets).filter((k) => !Object.hasOwn(now.secrets, k)).map((k) => `secret "${k}" is removed`),
           ...Object.entries(now.secrets).filter(([k, need]) => need && !was.secrets[k]).map(([k]) => `secret "${k}" is now required`),
           ...was.outputs.filter((k) => !now.outputs.includes(k)).map((k) => `output "${k}" is removed`),
         ];
@@ -1552,7 +1553,7 @@ export function callerCheck(baseDir: string, headDir: string, changed: readonly 
 }
 
 /** The connected repositories as this machine's person may read them; null when none is connected or the read was refused. */
-async function connectedWorkflows(repo: string, env: NodeJS.ProcessEnv): Promise<WorkflowView | null> {
+export async function connectedWorkflows(repo: string, env: NodeJS.ProcessEnv): Promise<WorkflowView | null> {
   const [{ openLayer }, { knowledgeOn }] = await Promise.all([import("../knowledge/knowledge.ts"), import("../util/knowledge.ts")]);
   if (!knowledgeOn(env)) return null;
   let layer: Awaited<ReturnType<typeof openLayer>> = null;
@@ -2463,7 +2464,7 @@ function postCheckRun(pr: PrRef, run: CheckRun, env: NodeJS.ProcessEnv, err: (s:
 }
 
 /** The Bun the generated server workflow installs: the same as bun-version in .github/workflows/loki-verify-pr.yml (tests/min/verify-pr.sh compares them). */
-export const BUN_VERSION = "1.3.13";
+export const BUN_VERSION = "1.4.2";
 /** The result is handed to the report job in one environment variable, and Linux refuses to start a program with one of 128 KiB or more; a job output may hold 1 MB. */
 const HANDOFF_MAX = 120_000;
 /** The runner labels of `--runs-on`, or null when one is not a plain label. */

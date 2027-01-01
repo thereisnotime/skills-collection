@@ -426,9 +426,16 @@ for (const json of [false, true]) {
   const n = json ? JSON.parse(said.at(-1)).events.length : said.filter((s) => s.startsWith("Sample: ")).length;
   out.push(`${rc} ${n} ${took < 15000}`);
 }
+// A worker that ends on its own leaves no 500 ms drain timer behind, so the command exits at once.
+Bun.spawn = (_argv, o) => spawn(["/bin/sh", "-c", `echo "loki:store-event {\\"step\\":\\"complete\\",\\"words\\":\\"done\\"}"`], o);
+const set = globalThis.setTimeout, clear = globalThis.clearTimeout, left = new Set();
+globalThis.setTimeout = (f, ms, ...a) => { const t = set((...x) => { left.delete(t); f(...x); }, ms, ...a); if (ms === 500) left.add(t); return t; };
+globalThis.clearTimeout = (t) => { left.delete(t); clear(t); };
+const rc = await runDeliveryTour(true);
+out.push(`${rc} ${left.size}`);
 log(out.join(" | "));' 2>&1 | tail -1)"
 if [ -f "$T/tour-holder.pid" ]; then while read -r p; do kill "$p" 2>/dev/null; done < "$T/tour-holder.pid"; fi
-[ "$tourheld" = "0 401 true | 0 401 true" ] && ok "tour: a worker that exits with its stdout held open: the command returns with every event line, with and without --json" || bad "tour: held stdout: $tourheld"
+[ "$tourheld" = "0 401 true | 0 401 true | 0 0" ] && ok "tour: a worker that exits with its stdout held open: the command returns with every event line, with and without --json, and an ordinary end leaves no drain wait" || bad "tour: held stdout: $tourheld"
 # every Bun entry the deploy block makes is logged, so "nothing configured" can show it never asks for the delivery writer
 export LOKI_TS_ENTRY="$T/entry.mjs" C2_ENTRY_LOG="$T/entry.log"
 printf 'require("fs").appendFileSync(process.env.C2_ENTRY_LOG, process.argv.slice(2).join(" ") + (process.env.VERCEL_TOKEN ? " [VERCEL_TOKEN]" : "") + "\\n");\nif (process.env.C2_PID_LOG) require("fs").appendFileSync(process.env.C2_PID_LOG, process.pid + " " + process.argv.slice(2).join(" ") + "\\n");\nif (process.env.C2_IGNORE_TERM) process.on("SIGTERM", () => {});\nawait import(%s);\n' "\"$ROOT/loki-ts/dist/loki.js\"" > "$LOKI_TS_ENTRY"
@@ -477,7 +484,11 @@ SH
 chmod +x "$BIN/vercel" "$BIN/gh" "$BIN/neon"
 export PATH="$BIN:$PATH" STUB_GH_LOG="$T/gh.log"
 : > "$STUB_GH_LOG"
+# scripts/local-ci.sh may run this suite as parts p/k: every part runs its share of the legs of ship and ship-program, and part 1 also everything else.
+DPART="${LOCAL_CI_PART:-1/1}"
+unset SHIP_PART
 gh_calls() { wc -l < "$STUB_GH_LOG" | tr -d ' '; }
+if [ "${DPART%/*}" = 1 ]; then # the rows of this file up to the drivers
 
 # the person's yes for each deploy target the legs use (policy.sh covers asking for it and a target without one)
 YES="$(for t in vercel-production vercel-staging vercel-preview; do printf '%s"%s":{"by":"tester","at":"2026-12-21T09:00:00Z"}' "${sep:-}" "$t"; sep=,; done)"
@@ -775,18 +786,50 @@ has "D7 an intact performed deploy reads performed by Loki, signed" "$(st)" "per
 # Each driver must finish successfully as well as report its individual results.
 # Postgres conformance uses a private loopback cluster and is mandatory for the enterprise rehearsal.
 # Four parts side by side; the walkthrough makes its own HOMEs and folders, and each driver has its own HOME and folder. Results are read back in the order below.
+fi
+# The tour as a person who installed from npm gets it: the packed files alone, run once to the end with a throwaway HOME.
+# Planted defects (each stops the tour short): the local rehearsal not allowing for the owners pin; program_deploy.ts checking a reversal before recording it.
+packed_tour() {
+    local at="$T/packed"
+    mkdir -p "$at/pack" "$at/home" "$at/tmp" "$at/work"
+    (cd "$ROOT" && HOME="$at/home" npm pack --offline --ignore-scripts --silent --pack-destination "$at/pack" >/dev/null) || return 1
+    tar -xzf "$at"/pack/*.tgz -C "$at" || return 1
+    rm -rf "$at/home" && mkdir "$at/home" || return 1
+    (cd "$at/work" && env -i PATH="$TOUR_PATH" HOME="$at/home" TMPDIR="$at/tmp" bash "$at/package/bin/loki" tour --delivery --json >"$at/out.json") || { tail -c 600 "$at/out.json"; return 1; }
+    [ -z "$(ls -A "$at/tmp" "$at/work" "$at/home" | grep -vE '^$|:$')" ] || { echo "the packed tour left files behind"; return 1; }
+    python3 -I - "$at/out.json" <<'PACKED'
+import json, sys
+data = json.load(open(sys.argv[1]))
+rows = data["events"]
+expected = "start building building building verified rules waiting merged merged merged rebuilt held tested tested production-held restored restored complete"
+ok = data["ok"] is True and [r["step"] for r in rows] == expected.split() and rows[-1]["healthChecks"] == 45 and rows[16]["automatic"] is True
+print("The packed tour ran to its end." if ok else "The packed tour: " + " ".join(r["step"] for r in rows))
+sys.exit(0 if ok else 1)
+PACKED
+}
 delivery_leg() {
     if [ "$1" = tour ]; then PATH="$TOUR_PATH" delivery_tour; return; fi
+    if [ "$1" = packed ]; then packed_tour; return; fi
     mkdir -p "$T/$1/home"
+    case "$1" in ship | ship-program) [ "${DPART#*/}" = 1 ] || local -x SHIP_PART="$DPART" ;; esac
     HOME="$T/$1/home" bun --no-install --no-env-file "$ROOT/tests/min/fixtures/$1.ts" "$ROOT" "$T/$1"
 }
-_min_parts delivery_leg "tour" "ship" "ship-program" "ship-adapters ship-open-targets deliver-line"
+drivers=(ship ship-program ship-adapters ship-open-targets deliver-line)
+if [ "${DPART%/*}" = 1 ]; then
+_min_parts delivery_leg "tour" "packed" "ship" "ship-program" "ship-adapters ship-open-targets deliver-line"
 _min_part_out tour
 printf '%s\n' "$part_out"
 if [ "$part_rc" = 0 ]; then ok "tour: three services through rollback with clean cancellation"; else bad "tour: local delivery rehearsal"; fi
+_min_part_out packed
+printf '%s\n' "$part_out"
+if [ "$part_rc" = 0 ]; then ok "tour: the packed product runs it to its end and leaves nothing"; else bad "tour: the packed product"; fi
 # Planted defect: cli.ts naming only runDeliveryTour, which lets the build drop the export the tour's worker calls.
 grep -qE 'export\{[^}]*runStore' "$ROOT"/loki-ts/dist/loki-*.js && ok "tour: the built chunk keeps the export its worker calls" || bad "tour: the build dropped the tour worker's export"
-for f in ship ship-program ship-adapters ship-open-targets deliver-line; do
+else
+    drivers=(ship ship-program)
+    _min_parts delivery_leg "${drivers[@]}"
+fi
+for f in "${drivers[@]}"; do
     _min_part_out "$f"
     res="$part_out" rc="$part_rc"
     while IFS= read -r l; do
@@ -794,6 +837,10 @@ for f in ship ship-program ship-adapters ship-open-targets deliver-line; do
     done <<< "$res"
     [ "$rc" = 0 ] || bad "$f exited $rc"
     grep -q '^PASS ' <<< "$res" || bad "$f printed no passing legs: $(head -3 <<< "$res" | tr '\n' ' ')"
+    if [ "${DPART#*/}" != 1 ] && { [ "$f" = ship ] || [ "$f" = ship-program ]; }; then
+        grep -q '^LEG_LISTED ' <<< "$res" || bad "$f named no legs, so no one can say all of them ran"
+        [ -z "${LOCAL_CI_LEGS:-}" ] || sed -n "s/^LEG_LISTED /all $f /p; s/^LEG_RAN /ran $f /p" <<< "$res" >> "$LOCAL_CI_LEGS"
+    fi
     case "$f" in
         ship)
             _min_enterprise_gate GITOPS_MOVE "$rc" "$res" \
@@ -864,7 +911,8 @@ for f in ship ship-program ship-adapters ship-open-targets deliver-line; do
             bad "ship-program did not complete both enterprise delivery scenarios"
         fi
     fi
-    if [ "$f" = ship ] && [ -z "${SHIP_LEGS:-}" ]; then
+    # the journey is checked where its leg ran; --shard-check sees that one part ran it
+    if [ "$f" = ship ] && [ -z "${SHIP_LEGS:-}" ] && { [ "${DPART#*/}" = 1 ] || grep -q '^LEG_RAN J28 a signed workspace admits one local PR' <<< "$res"; }; then
         if journey_summary check "$T/$f" <<< "$res"; then
             ok "ship completed the two-service journey and refused partial or reordered results"
         else
@@ -873,6 +921,7 @@ for f in ship ship-program ship-adapters ship-open-targets deliver-line; do
     fi
 done
 
+if [ "${DPART%/*}" = 1 ]; then # the rows of this file after the drivers
 # the words reach it through the real command, and the rest of loki deploy is unchanged
 R="$(mkrepo ship-cli)"; mkdir -p "$R/.loki"
 printf '{"production":{"targets":[{"name":"web","environments":["preview"],"provider":"rehearsal"}]}}' > "$R/.loki/policies.json"
@@ -1181,4 +1230,5 @@ mkdir -p "$T/cr"; cr="$(HOME="$T/cr" bun "$ROOT/tests/min/fixtures/condition-rea
 
 incident_rehearsal
 
+fi
 finish

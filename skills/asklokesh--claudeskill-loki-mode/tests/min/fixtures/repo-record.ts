@@ -42,7 +42,9 @@ if (a1 === "--child-append") {
 
 const T = a2!, HOME = process.env["HOME"]!;
 const out: string[] = [];
-const leg = async (name: string, f: () => void | Promise<void>) => { try { await f(); out.push(`PASS ${name}`); } catch (e) { out.push(`FAIL ${name}: ${(e as Error).message}`); } };
+// LOKI_LEG runs only the legs whose name matches it (a regular expression), to work on one; unset, every leg runs.
+const ONLY = new RegExp(process.env.LOKI_LEG ?? "");
+const leg = async (name: string, f: () => void | Promise<void>) => { if (!ONLY.test(name)) return; try { await f(); out.push(`PASS ${name}`); } catch (e) { out.push(`FAIL ${name}: ${(e as Error).message}`); } };
 const eq = (a: unknown, b: unknown, w: string) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${w}: got ${JSON.stringify(a)} want ${JSON.stringify(b)}`); };
 const yes = (c: unknown, w: string) => { if (!c) throw new Error(w); };
 const throws = (f: () => unknown, w: string) => { try { f(); } catch { return; } throw new Error(`${w}: did not throw`); };
@@ -821,7 +823,11 @@ await leg("I6 otherLiveRuns names a live run of this repository in another folde
       const no = await look([pull(7)]); eq([no?.code, no?.say.includes(`${at(7)} is already open`)], [2, true], "loki start --resume of it"); eq([await look([]), await look([pull(7, { headRefName: `loki/${mine}` })])], [null, null], "none is open, or its own is");
     } finally { process.env["PATH"] = was; }
     const GOAL = "Add paging to the list", k = mkRepo("ca10c", true, `https://github.com/${slug}.git`), left = (id: string, words: string) => run(k, id, { change_id: id }, { task: words, source: "text", title: "t" }, { verdict: "NOT_PROVEN", cost_usd: 0, not_proven: ["a hold"] }, [["pr.opened", "pr", { url: at(9), draft: true }]]);
-    left(theirs, GOAL); const its = pull(9, { body: "no issue here" }); eq((await start(k, GOAL, [its]))[0], "on 9", "a goal's own pull request"); left("e10-20261201T000005Z-cccc", `${GOAL}\n\n## ${wk.CONTINUE_HEAD}\nmore`); const twice = await start(k, GOAL, [its]); eq([twice[0], twice[1].includes("so far: 2 runs")], ["on 9", true], `the run that went on is the same goal's: ${twice[1]}`);
+    left(theirs, GOAL); const its = pull(9, { body: "no issue here" }); eq((await start(k, GOAL, [its]))[0], "on 9", "a goal's own pull request"); const went = left("e10-20261201T000005Z-cccc", `${GOAL}\n\n## ${wk.CONTINUE_HEAD}\nmore`); // a run that went on names the branch it went on with and leaves a receipt
+    writeFileSync(join(went, "continue.json"), JSON.stringify({ pr_url: at(9), branch: `loki/${theirs}`, head_sha: SHA, base_sha: SHA, holds: ["a hold"], holds_from: "the pull request body" }));
+    writeFileSync(join(went, "receipt.json"), JSON.stringify({ run_id: "e10-20261201T000005Z-cccc", head_sha: SHA, verdict: "NOT_PROVEN", not_proven: ["a hold"] })); const twice = await start(k, GOAL, [its]); eq([twice[0], twice[1].includes("so far: 2 runs")], ["on 9", true], `the run that went on is the same goal's: ${twice[1]}`);
+    const stamped = [theirs, "e10-20261201T000005Z-cccc"].map((id) => ({ folder: join(k, ".loki", "runs", id), checkout: k })), order = (f: typeof stamped) => wk.workOf(wk.workRefOf({ goal: GOAL })!, f).attempts.map((a: { run_id: string }) => a.run_id);
+    eq([order(stamped), order([...stamped].reverse())], [[theirs, "e10-20261201T000005Z-cccc"], [theirs, "e10-20261201T000005Z-cccc"]], "runs stamped at the same moment order by run id, however the folders were listed");
     eq([(await start(k, GOAL, [], "merged"))[0], (await start(k, "Another goal", [its]))[0]], ["start", "start"], "merged since, or other words: new work"); const fork = await start(k, GOAL, [pull(9, { headRepositoryOwner: { login: "someone" }, body: "" })]); eq([fork[0], fork[1].includes("second pull request")], [2, true], `from a fork: ${fork[1]}`);
     eq([...ir.coveredIssues(slug, [{ headRefName: "loki/x", body: "rewritten", title: "Add paging (#12)" }, { headRefName: "feature/x", title: "y (#13)" }])], [12], "Loki's title names the issue when a person rewrote the text");
     // One pull request per issue. Planted defects: the skip branch back; lastTryHolds always false; closeOlderOn always true; partLink writing a `#` in its suffix.
@@ -1426,6 +1432,41 @@ await leg("I6 otherLiveRuns names a live run of this repository in another folde
   await leg("TR1 the tree of a result is the tree the commit records, with .loki files the repository tracks and Loki's own run files beside them", () => {
     const d = mkRepo("tr1"); mkdirSync(join(d, ".loki", "runs"), { recursive: true }); writeFileSync(join(d, ".loki", "STATUS.txt"), "s"); g(d, "add", "-A"); g(d, "commit", "-qm", "tracked"); writeFileSync(join(d, "new.txt"), "n"); writeFileSync(join(d, ".loki", "runs", "x"), "r"); writeFileSync(join(d, ".loki", "STATUS.txt"), "changed");
     const before = sg.resultTree(d), old = sg.treeSnapshot(d); g(d, "add", "new.txt"); g(d, "commit", "-qm", "work"); eq([before, sg.resultTree(d)], [g(d, "rev-parse", "HEAD^{tree}"), before], "same id before and after the commit"); yes(old !== before, "treeSnapshot is another id here"); yes(g(d, "status", "--porcelain").includes(".loki/STATUS.txt"), "the folder is untouched");
+  });
+  await leg("TR3 one look asks git once, says no when a ref, a file or HEAD moved in the middle of it, drops what it kept on a write and takes no promise", () => {
+    const d = mkRepo("tr3"), head = () => sg.safeGit(d, ["rev-parse", "HEAD"]).trim(), first = head();
+    eq(sg.sameLook(() => head() === first && head() === first), true, "nothing moved");
+    const moved = (change: () => void) => sg.sameLook(() => { head(); change(); head(); return true; });
+    eq(moved(() => g(d, "update-ref", "refs/heads/moved", "HEAD")), false, "a ref moved");
+    eq(moved(() => writeFileSync(join(d, "a.txt"), "changed\n")), false, "a file changed");
+    g(d, "checkout", "-q", "--", "a.txt");
+    g(d, "remote", "add", "origin", "https://github.com/acme/app.git");
+    eq(moved(() => g(d, "remote", "set-url", "origin", "https://github.com/other/app.git")), false, "where a push goes changed");
+    const included = join(T, "tr3.include"); writeFileSync(included, "[core]\n\tabbrev = 9\n"); g(d, "config", "include.path", included);
+    eq(moved(() => writeFileSync(included, "[core]\n\tabbrev = 10\n")), false, "an included config changed");
+    eq(moved(() => g(d, "pack-refs", "--all")), true, "packing the refs moves none");
+    eq(moved(() => g(d, "symbolic-ref", "HEAD", "refs/heads/moved")), false, "HEAD moved to another branch at the same commit");
+    eq(sg.sameLook(() => false), false, "a no stays a no");
+    for (const write of [["hash-object", "-w", "--stdin"], ["diff", "HEAD"], ["diff-tree", "HEAD"], ["no-such-command"]]) {
+      let asked = "", again = "";
+      sg.sameLook(() => { asked = head(); g(d, "commit", "-q", "--allow-empty", "-m", "moved"); eq(head(), asked, "kept inside a look");
+        sg.safeGitSpawn(d, write, write[0] === "hash-object" ? { input: "x" } : {}); again = head(); return false; });
+      eq(again === asked, false, `${write.join(" ")} drops the kept answers`);
+    }
+    let held = "", now = "";
+    sg.sameLook(() => { held = head(); g(d, "commit", "-q", "--allow-empty", "-m", "moved");
+      sg.safeGit(d, ["hash-object", "-w", "--stdin"], { input: "x", stdio: ["pipe", "pipe", "ignore"] }); now = head(); return false; });
+    eq(now === held, false, "a write through safeGit with its input drops them too");
+    const bin = join(T, "tr3-bin"), count = join(bin, "count"), real = String(Bun.which("git")), path = process.env["PATH"];
+    mkdirSync(bin, { recursive: true }); writeFileSync(join(bin, "git"), `#!/bin/sh\necho x >> '${count}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    process.env["PATH"] = `${bin}:${path}`;
+    try { sg.sameLook(() => head().length > 0); } finally { process.env["PATH"] = path; }
+    const started = readFileSync(count, "utf8").split("\n").length - 1;
+    eq([started > 0, started < 40], [true, true], `one look over one checkout started ${started} git programs`);
+    let refused = "";
+    try { sg.sameLook((async () => true) as unknown as () => boolean); } catch (e) { refused = (e as Error).message; }
+    eq(refused, "sameLook: the check must return at once, not a promise", "no answer crosses an await");
+    eq(head(), g(d, "rev-parse", "HEAD"), "nothing is kept past a look");
   });
   await leg("TR2 a linked worker sees its own changes on every read without writing either real index", async () => {
     const { worktreeTree } = await import(join(ROOT, "loki-ts/src/engine10/proof_rerun.ts"));

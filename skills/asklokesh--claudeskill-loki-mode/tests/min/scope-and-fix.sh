@@ -701,7 +701,7 @@ git -C "$REPO" show HEAD:calc.ts 2>/dev/null | grep -A1 'function multiply' | gr
 grep -q -- '-n ' "$ITERS" && ok "never-stop: the '-n' never-stop resume ran" || bad "never-stop: no '-n' resume session"
 [ "$(consults)" = 1 ] && [ "$(ctrig)" = "stop" ] && ok "never-stop: exactly one consult, trigger stop" || bad "never-stop: $(consults) consult calls, triggers '$(ctrig)'"
 has "never-stop: the receipt discloses the settled conflict and the session's assumption" "$(rnp)" "spec conflict the run settled itself instead of stopping (implement): the task does not say whether multiply rounds its result -> implemented the most likely intent: multiply(a, b) is the product (after one Opus consult)"
-has "never-stop: the receipt discloses the consult with its model and dollars" "$(rnp)" 'Opus consult (stop, implement, claude-opus-5-6): ok, $0.0020'
+has "never-stop: the receipt discloses the consult with its model and dollars" "$(rnp)" 'Opus consult (stop, implement, claude-opus-5-6): ok, under $0.01'
 case "$(rusd)" in "0.002 0.002") ok "never-stop: the consult's \$0.002 reaches the receipt's measured dollars, run and children ($(rusd))" ;; *) bad "never-stop: receipt cost '$(rusd)', want the consult's 0.002" ;; esac
 grep -h 'opus-consult-stop' "$REPO"/.loki/metrics/child-sessions.jsonl >/dev/null 2>&1 && ok "never-stop: the consult is a child-ledger line (phase opus-consult-stop)" || bad "never-stop: no opus-consult-stop child-ledger line"
 # the cap: with LOKI_E10_CONSULT_MAX=0 no consult runs, never-stop still delivers (NOT PROVEN)
@@ -1470,7 +1470,7 @@ res("E5 caps: Sonnet, other stages and LOKI_E10_SESSION_CAPS=off get none; an en
   res("consult: LOKI_E10_CONSULT_MAX=2 allows a second; LOKI_E10_OPUS_CONSULT=0 and the default (unset) allow none", (await oc.runConsult({ ...base, trigger: "stop" }, { ...on, LOKI_E10_CONSULT_MAX: "2" })) !== null && (await oc.runConsult({ ...base, runDir: ocDir + "-off" }, { LOKI_E10_OPUS_CONSULT: "0" })) === null && (await oc.runConsult({ ...base, runDir: ocDir + "-default" }, {})) === null && calls === 2);
   oc.__setConsultCallForTests(null);
   res("consult: default model is claude-opus-5-6; consult and never-stop are off by default under LOKI_E10_LEAN_CALLS (EVAL-2026-11-12-1), on with =1 or LOKI_E10_LEAN_CALLS=0, off with =0 or the explicit interactive opt-in", oc.consultModel({}) === "claude-opus-5-6" && !oc.consultEnabled({}) && !oc.neverStopActive({}) && oc.consultEnabled({ LOKI_E10_OPUS_CONSULT: "1" }) && oc.neverStopActive({ LOKI_E10_OPUS_CONSULT: "1" }) && oc.neverStopActive({ LOKI_E10_LEAN_CALLS: "0" }) && !oc.neverStopActive({ LOKI_E10_LEAN_CALLS: "0", LOKI_E10_OPUS_CONSULT: "0" }) && !oc.neverStopActive({ LOKI_E10_OPUS_CONSULT: "1", LOKI_E10_INTAKE_ASK: "1" }));
-  res("consult: the disclosure names trigger, stage, model and dollars", oc.consultNotes(ocDir)[0]!.startsWith("Opus consult (open-choice, implement, claude-opus-5-6): ok, \$0.0300; advice: DIAGNOSIS: x INTENDED: y"));
+  res("consult: the disclosure names trigger, stage, model and dollars", oc.consultNotes(ocDir)[0]!.startsWith("Opus consult (open-choice, implement, claude-opus-5-6): ok, \$0.03; advice: DIAGNOSIS: x INTENDED: y"));
   res("never-stop: one seal NOT PROVEN line per settled conflict, none without a record", oc.neverStopNotes({ never_stop: [{ stage: "implement", conflict: "c", assumption: "a", consulted: true }] }).length === 1 && oc.neverStopNotes({}).length === 0 && oc.neverStopNotes(undefined).length === 0);
   res("never-stop: the brief forbids the stop, asks for an ASSUMPTION line and carries the advice; assumptionOf reads it", oc.neverStopBrief("r", "ADV").includes("Do not stop on this conflict") && oc.neverStopBrief("r", "ADV").includes("ADV") && oc.assumptionOf("x\nASSUMPTION: it is the product\nLOKI_DONE") === "it is the product");
   res("open-choice trigger: a choice the run settles itself (no evidence, or the precedent vote) is a trigger; one the task settles is not", runPickedChoice('Open choice: "a or b?" -> no evidence picks one (x).') && runPickedChoice('Open choice: "a or b?" -> implement option 2: "b". Evidence (precedent): v.') && !runPickedChoice('Open choice: "a or b?" -> implement option 1: "a". Evidence (task_preferred): t.'));
@@ -3385,6 +3385,18 @@ if command -v go >/dev/null 2>&1; then
 else
     if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "unused install: go is not installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: unused install: go is not installed"; fi
 fi
+# The cause of the red round of 2026-12-31: a .venv below the root has an absolute interpreter link and, before Python 3.13, no .gitignore. The snapshot
+# after implement threw on it and the engine ended with the work done and no receipt. Holds on every Python: the venv here is built by hand.
+nv="$(cd "$ROOT/loki-ts" && bun -e 'const { snapshotDiff, resetToBase } = await import("./src/e10ext/treeswap.ts"); const { reasonOf } = await import("./src/engine10/output.ts"); const fs = await import("node:fs"); const { join } = await import("node:path");
+const d = fs.mkdtempSync(join(process.argv[1], "venv-")); const git = (...a) => Bun.spawnSync(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t", ...a]).stdout.toString().trim();
+git("init", "-q"); fs.writeFileSync(join(d, "a"), "1"); git("add", "a"); git("commit", "-qm", "b"); const base = git("rev-parse", "HEAD");
+fs.mkdirSync(join(d, "pkg/.venv/bin"), { recursive: true }); fs.writeFileSync(join(d, "pkg/.venv/pyvenv.cfg"), "home = /usr/bin"); fs.symlinkSync("/usr/bin/env", join(d, "pkg/.venv/bin/python3")); fs.writeFileSync(join(d, "new"), "2");
+const read = () => { try { return snapshotDiff(d, base).map((e) => e.path).join(); } catch (e) { return "threw"; } };
+const out = [read()]; resetToBase(d, base); out.push(String(fs.existsSync(join(d, "pkg/.venv/pyvenv.cfg"))));
+fs.symlinkSync("/usr/bin/env", join(d, "stray")); out.push(read());
+const ev = (type, data) => ({ v: 1, seq: 0, ts: "", run: "r", type, stage: null, data }); out.push(String(reasonOf([ev("run.started", {}), ev("engine.ended", { why: "the engine process was ended by SIGKILL" })], false, null, "FAILED")).replace(/^.*engine ended/, "engine ended"));
+console.log(out.join("|"))' "$T" 2>&1)"
+[ "$nv" = "new|true|threw|engine ended before sealing a receipt: the engine process was ended by SIGKILL" ] && ok "nested venv: a snapshot skips it and reset leaves it, a stray absolute link is still refused, and an engine that ends with no receipt names why" || bad "nested venv: got '$nv'"
 # Issue-reported exception as fail-then-pass proof (rule 22, real pytest through the real engine; the receipt shape of L-Haiku-v132 mit-1277: the base raises
 # "RuntimeError: input already opened", which the issue itself shows as what happens now, so the base failure is not an assertion and the run read "no test shown to fail on the base commit and pass on the change: test fails without the fix: yes").
 # A base failure that is exactly an error the issue shows as observed (type and message) counts like an assertion, but only when the failed test asserts a result against a non-trivial
@@ -3621,6 +3633,18 @@ printf '#!/bin/sh\nfor i in 1 2 3 4 5 6 7; do echo "test t$i ... ok"; done\necho
 printf '#!/bin/sh\nexec /bin/sleep 30\n' > "$CN/slow/cargo"
 printf '#!/bin/sh\necho "test result: ok. 1 passed; 0 failed"\nexit 0\n' > "$CN/with/docker"
 printf '#!/bin/sh\necho "loki-check: line 1: cargo: command not found" >&2\nexit 127\n' > "$CN/without/docker"
+# The rest of rustup's words, as rustup 1.29 prints them: no default, a pinned toolchain that is not installed (also in colour, and from the base run), a
+# toolchain without its cargo component, a linked name given by RUSTUP_TOOLCHAIN, an interrupted install, and a name no command may repeat.
+cn_say() { local d="$CN/$1"; shift; mkdir -p "$d"; { echo '#!/bin/sh'; printf 'printf '"'"'%%b\\n'"'"' %q >&2\n' "$@"; echo 'exit 1'; } > "$d/cargo"; chmod +x "$d/cargo"; }
+cn_say nodefault "error: rustup could not choose a version of cargo to run, because one wasn't specified explicitly, and no default is configured." "help: run 'rustup default stable' to download the latest stable release of Rust and set it as your default toolchain."
+cn_say uninst "error: toolchain '1.60.0-x86_64-unknown-linux-gnu' is not installed" 'help: run `rustup toolchain install` to install it'
+cn_say colour "\\033[1m\\033[31merror:\\033[0m toolchain '1.60.0-x86_64-unknown-linux-gnu' is not installed" 'help: run `rustup toolchain install` to install it'
+cn_say part "error: 'cargo' is not installed for the toolchain '1.60.0-x86_64-unknown-linux-gnu'."
+cn_say partbare "error: 'cargo' is not installed for the toolchain."
+cn_say linked "error: override toolchain 'mine' is not installed: the RUSTUP_TOOLCHAIN environment variable specifies an uninstalled toolchain"
+cn_say broken "error: missing manifest in toolchain '1.60.0-x86_64-unknown-linux-gnu'" "help: this may happen if the toolchain installation was interrupted" "help: try reinstalling or updating the toolchain"
+cn_say shellname "error: custom toolchain '-x;rm' specified in override file '/r/rust-toolchain.toml' is not installed"
+mkdir -p "$CN/gone"; printf '#!/bin/sh\necho "bash: line 1: cargo: command not found" >&2\nexit 127\n' > "$CN/gone/cargo"; chmod +x "$CN/gone/cargo" # a shell that finds no cargo
 chmod +x "$CN"/custom/cargo "$CN"/fetch/cargo "$CN"/quoted/cargo "$CN"/slow/cargo "$CN"/with/docker "$CN"/without/docker
 CNO="$(cd "$ROOT/loki-ts" && env -u LOKI_ISOLATION -u LOKI_BOX_DRIVER CN="$CN" bun --no-env-file --config=/dev/null -e '
 const v = await import("./src/engine10/stages/verify.ts"), w = await import("./src/engine10/stages/wall.ts"), d = process.env.CN, sig = new AbortController().signal, base = process.env.PATH;
@@ -3632,12 +3656,28 @@ const out = [await check("custom"), await check("fetch"), `quoted ${q.missing}`,
 process.env.LOKI_ISOLATION = "container"; // the image legs first: the hardening flags are read once, and need bash on PATH
 for (const s of ["with", "without"]) { process.env.PATH = d + "/" + s + ":" + base; const a = await v.runOnce("cargo", ["test"], d + "/repo", sig, { path: d + "/empty" }); out.push(`image-${s} ${a.missing}:${a.spawnTool ?? "-"}`); }
 process.env.PATH = base; out.push(wall(d + "/empty"));
+delete process.env.LOKI_ISOLATION;
+for (const s of ["nodefault", "uninst", "colour", "part", "partbare", "linked", "broken", "shellname", "gone"]) out.push(await check(s));
+out.push(wall(d + "/uninst"), wall(d + "/colour"));
 console.log(out.join("\n"));' 2>&1)"
 CNW="not_run cargo could not be started (run: rustup toolchain link mine <the folder that holds it>)
 not_run cargo could not be started (run: rustup toolchain install 1.60.0-x86_64-unknown-linux-gnu)
 quoted false
 cargo could not start, so no test ran (install it: Rust with rustup from https://rustup.rs, then run: rustup default stable)
 the test runner did not start or timed out"
+TC=1.60.0-x86_64-unknown-linux-gnu
+CNR="not_run cargo could not be started (run: rustup default stable)
+not_run cargo could not be started (run: rustup toolchain install $TC)
+not_run cargo could not be started (run: rustup toolchain install $TC)
+not_run cargo could not be started (run: rustup component add cargo --toolchain $TC)
+not_run cargo could not be started (run: rustup component add cargo)
+not_run cargo could not be started (run: rustup toolchain link mine <the folder that holds it>)
+not_run cargo could not be started (run: rustup toolchain install $TC)
+not_run cargo could not be started (not installed) (install it: Rust with rustup from https://rustup.rs, then run: rustup default stable)
+not_run cargo could not be started (not installed) (install it: Rust with rustup from https://rustup.rs, then run: rustup default stable)
+cargo could not start, so no test ran (run: rustup toolchain install $TC)
+cargo could not start, so no test ran (run: rustup toolchain install $TC)"
+[ "$(sed -n '9,$p' <<< "$CNO")" = "$CNR" ] && ok "cargo-not-run: each message rustup prints for a toolchain it cannot start is not run with its own command, in colour too, from the check and from the base run, and an unsafe name is never put in a command" || bad "cargo-not-run messages gave: $(sed -n '9,$p' <<< "$CNO")"
 # The last line: with checks in a container and no cargo on this machine, the base run never says cargo is missing.
 [ "$(sed -n 1,7p <<< "$CNO")" = "$CNW
 image-with false:-

@@ -1618,6 +1618,7 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[HopLittleBunny/write-like-me](https://github.com/HopLittleBunny/write-like-me/tree/main/skills/write-like-me)** - Drafts posts and emails from an editable writing profile
 - **[conorbronsdon/avoid-ai-writing](https://github.com/conorbronsdon/avoid-ai-writing)** - Audits and rewrites text to remove AI writing patterns
 - **[zhangxun-ai/hongyan](https://github.com/zhangxun-ai/hongyan-mcp/blob/main/SKILL.md)** - Compare public creator engagement through the optional Hongyan browser extension
+- **[Rabbithole-llc/postkey-mcp](https://github.com/Rabbithole-llc/postkey-mcp)** - Automate Instagram DMs and schedule posts across 21 networks
 
 </details>
 
@@ -1719,6 +1720,8 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[saorsa-labs/x0x](https://github.com/saorsa-labs/x0x)** - Lets all your AIs talk to each other
 - **[atharva557/teach-me-everything](https://github.com/atharva557/teach-me-everything)** - Turn any topic or notes into an interactive study book
 - **[Rabbithole-llc/claude-skills](https://github.com/Rabbithole-llc/claude-skills)** - Seven human-in-the-loop business operations skills for Claude and Claude Code
+- **[HopLittleBunny/career-centre](https://github.com/HopLittleBunny/career-centre/tree/main/plugins/claude-career-centre/skills/career-centre)** - Checks job requirements against CV evidence before tailoring applications
+- **[simonediroma/claude-ghost-writer](https://github.com/simonediroma/claude-ghost-writer)** - Write full books: onboarding, drafting, hostile critique, integration
 
 </details>
 
@@ -1962,6 +1965,10 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[aw3703/zdr-secret-guard](https://github.com/aw3703/batchin-public/tree/main/skills/zdr-secret-guard)** - Redact secrets locally before sending model requests
 - **[n24q02m/crg-review-pr](https://github.com/n24q02m/claude-plugins/tree/main/plugins/crg/skills/review-pr)** - Call-graph blast-radius PR review skill using local AST graphs
 - **[vibeview/vibeview-agent](https://github.com/vibeview/skills/tree/main/skills/vibeview-agent)** - Run and test apps on cloud phones and real TVs
+- **[tony-sha/pressplot](https://github.com/tony-sha/pressplot/tree/main/skills/pressplot)** - Zero-dependency SVG charts and multi-chart HTML reports
+- **[lusor-ai/phone-cli](https://github.com/lusor-ai/phone-cli/tree/main/skills/phone)** - Control real iPhones (iOS 27+) and Androids via CLI
+- **[tony-sha/riglint](https://github.com/tony-sha/riglint/tree/main/skills/riglint)** - Audit agent rigs for context tax, collisions, and drift
+- **[runcrateai/runcrate](https://github.com/runcrateai/runcrate-mcp/tree/main/skills/runcrate)** - Rent and manage on-demand cloud GPUs via Runcrate
 
 </details>
 
@@ -2146,6 +2153,8 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[gxlarson/splytters](https://github.com/gxlarson/splytters/tree/main/skills/splytters)** - Embedding-based adversarial, overlap, balanced, and curriculum data splits for Python
 - **[popnow-ai/popnow-skills](https://github.com/popnow-ai/popnow-skills)** - AI video, image, music, and speech generation with USD quotes
 - **[birdeye-so/birdeye-data-ai](https://github.com/birdeye-so/birdeye-data-ai/tree/main/packages/birdeye-skills)** - Official Birdeye Data skills for token and wallet research
+- **[taza-ae/dubai-property-skills](https://github.com/taza-ae/dubai-property-skills)** - Cited Dubai real estate fees, mortgage, and rent calculators
+- **[mozhenzhen/mozhenzhen](https://github.com/mozhenzhen/mozhenzhen-skill/tree/main/skills/mozhenzhen)** - Verify AI API relays, compare model prices and free quotas
 
 </details>
 

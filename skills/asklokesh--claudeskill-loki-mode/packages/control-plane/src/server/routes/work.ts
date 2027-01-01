@@ -3,10 +3,11 @@
 // New file: no existing route module owns work grouping, runners or the checks view; runs.ts and diffstat.ts keep the per-run reads they share.
 // Every route is read-only. A scoped token sees only its organisation's repositories (the same repos list /v1/runs uses; the checks route is
 // checked by tenancyGuard through runInOrg). /v1/work counts every run in scope and pages the list by cursor, with a fixed number of queries per request, never one per run.
+import { rowsAhead } from "../../db/reads.ts";
 import { sameOrigin } from "./session_control.ts";
 import { and, asc, desc, eq, inArray, like, sql, type SQL } from "drizzle-orm";
 import type { Context } from "hono";
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, hash, randomBytes } from "node:crypto";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { basename, join, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -329,6 +330,13 @@ export function pausedRuns(db: Db, actor: ReturnType<typeof currentActor>): Paus
     and not exists (select 1 from runs z where z.source_id = p.source_id and z.run_id = p.run_id and z.ended_at is not null)
     order by p.ts desc limit 100`).all() as { s: string; r: string; ts: string; d: string }[];
   const out: PausedRun[] = [];
+  // whose each run is, read for all of them at once when the caller reads together
+  const have = actor && actor.kind !== "owner" ? rowsAhead(db.$client) : undefined;
+  if (have && rows.length) {
+    const keys = new Set(rows.map((x) => `of ${x.s}/${x.r}`));
+    for (const k of keys) have.set(k, null);
+    for (const r of db.select({ s: runs.sourceId, r: runs.runId, org: runs.orgId, repo: runs.originRepo }).from(runs).where(inArray(runs.runId, rows.map((x) => x.r))).all()) if (keys.has(`of ${r.s}/${r.r}`)) have.set(`of ${r.s}/${r.r}`, { org: r.org, repo: r.repo });
+  }
   for (const x of rows) {
     if (actor && actor.kind !== "owner" && !runInOrg(db, x.s, x.r, actor)) continue;
     let why: string | null = null;
@@ -374,7 +382,8 @@ function cannotStartNow(ctx: RouteCtx, at: { source_id: string; run_id: string }
   if (runBaseOf(ctx.db, at.source_id, at.run_id)?.kind === "checkout" && !hubQueues(ctx, true)) return null;
   return runFolderOf(ctx.db, at.source_id, at.run_id) ? "This task ran in Loki's own copy of the repository, and this computer has no other folder of it. Start the task again from New work." : notLocalSentence("retry");
 }
-const workHash = (identity: unknown): string => createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+// the one-call form: two of these for every run of a store, and the object form costs twice as much
+const workHash = (identity: unknown): string => hash("sha256", JSON.stringify(identity), "hex");
 const originHostOf = (r: Row): string | null => r.originHost;
 const issueAlias = (ref: string): string => `issue:scope-${workHash(ref)}:`;
 function ackKeys(id: string, change: string, issue: string | null, repo: string | null): string[] {

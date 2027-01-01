@@ -1192,7 +1192,8 @@ await leg("Ship decisions pin the displayed move and confirm the action-specific
         image: "registry.example.test/web:{commit}", port: 80, namespace: "web-{environment}" } } : {}) }],
   } }));
   try {
-    mkdirSync(journal, { recursive: true });
+    // 0700, as the product makes its record folders (util/repo_record.ts): a site record under a folder others can write to is not read, whatever the umask
+    mkdirSync(journal, { recursive: true, mode: 0o700 });
     const quote = (s: string) => "'" + s.replaceAll("'", "'\"'\"'") + "'";
     writeFileSync(shim, `#!/bin/sh\nprintf invoked > ${quote(marker)}\nexit 42\n`, { mode: 0o700 });
     setProvider("rehearsal");
@@ -1312,7 +1313,7 @@ if (held) process.exitCode = 1;
             review: app.history.find((l: { kind: string }) => l.kind === "migration_review") };
         };
         const pointer = join(journal, "rehearsal", "web.staging.json");
-        mkdirSync(join(journal, "rehearsal"), { recursive: true });
+        mkdirSync(join(journal, "rehearsal"), { recursive: true, mode: 0o700 });
         writeFileSync(pointer, JSON.stringify({ commit: destinationCommit, id: result }), { mode: 0o600 });
         const { state } = await history();
         if (variant === "before-write") {
@@ -1668,6 +1669,19 @@ await leg("NOCAP: no per_run_usd (absent, null or empty) starts with no cost cap
   const batch = JSON.parse(readFileSync(join(rec.dir, "batches", `${many.json.batch}.json`), "utf8"));
   eq(batch.per_run_usd, null, "batch file records no cap as null");
   for (const x of spawned.slice(s0)) x.exit();
+  t.close();
+});
+
+// Plants: the route drops --pr (argv), does it with no yes (argv), answers another site (403), or passes the command's refusal as done (409).
+await leg("close: the page first shows what Loki would write on the issue of a run and changes nothing; the yes closes it with the pull request that was shown; a refusal keeps its words; only this computer's page asks", async () => {
+  const dir = join(T, `app-${++n}`), bin = join(dir, "loki"), log = join(dir, "argv"); mkdirSync(join(dir, "repo"), { recursive: true });
+  writeFileSync(bin, `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in *'#41 '*) echo '{"ok":false,"error":"no merged pull request says it is for Acme/API#41"}'; exit 1 ;; *--yes*) c=true ;; *) c=false ;; esac\necho '{"ok":true,"closed":'$c',"issue":"Acme/API#31","pr":{"number":7},"body":"x"}'\n`, { mode: 0o755 });
+  const t = createApp({ dbPath: join(dir, "control.db"), repoDir: join(dir, "repo"), answerDir: join(dir, "answers"), loopbackOnly: true, startBin: bin, ghImpl: ghStub });
+  await put(t, "srcClose", "c-31", { repo: "Acme/API", issue: "Acme/API#31", verdict: "VERIFIED" }); await put(t, "srcClose", "c-41", { repo: "Acme/API", issue: "Acme/API#41", verdict: "VERIFIED" });
+  const see = await post(t, "/v1/runs/srcClose/c-31/close"), blind = await post(t, "/v1/runs/srcClose/c-31/close", { body: { yes: true } }), yes = await post(t, "/v1/runs/srcClose/c-31/close", { body: { yes: true, pr: 7 } }), no = await post(t, "/v1/runs/srcClose/c-41/close"), far = await post(t, "/v1/runs/srcClose/c-31/close", { peer: "10.0.0.9", body: { yes: true, pr: 7 } });
+  eq([see.status, see.json.closed, blind.status, yes.status, yes.json.closed, no.status, no.json.error, far.status], [200, false, 400, 200, true, 409, "no merged pull request says it is for Acme/API#41.", 403], "answers");
+  eq(readFileSync(log, "utf8").trim().split("\n"), ["issues close Acme/API#31 --json", "issues close Acme/API#31 --json --pr 7 --yes", "issues close Acme/API#41 --json"], "argv");
+  eq(audits(t, "run.close").map((a) => a.result), ["shown", "refused", "ok", "refused"], "audit");
   t.close();
 });
 

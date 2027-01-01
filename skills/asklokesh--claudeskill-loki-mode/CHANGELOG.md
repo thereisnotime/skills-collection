@@ -5,6 +5,139 @@ All notable changes to Loki Mode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v13.150.0 - Reviews cost less to start, and the checker writes checks that count
+
+### Lower cost for the same checks
+
+- The session that reviews a change now uses the five minute prompt cache, as the building and checking sessions already did. It paid the one hour price before, which costs more to write. `LOKI_E10_CACHE_TTL=1h` keeps the one hour cache for every session.
+
+### Checks that can be compared
+
+- Loki runs each check on the code with the change and without it, and compares the two only when the command and the files it names are the same. The checker is now told not to name a built copy of the product in a command, because that file is different on each side. Such checks did not count before, so a right change could end NOT PROVEN.
+- Nothing about what VERIFIED asks for has changed.
+
+## v13.149.0 - Close a finished issue from the terminal or the Hub, and a fair read of work that is already merged
+
+### Close an issue whose pull request is merged
+
+- `loki issues close owner/repo#N` shows the comment it would write on the issue, then asks. After a yes it writes the comment, links the pull request, gives the issue the pull request's labels and closes it as completed. The comment says what was asked, what Loki's own run showed for each line and what was left for a person to read.
+- `--dry-run` changes nothing, `--pr N` names the pull request, `--yes` skips the question and `--json` is for scripts. An issue with no merged pull request stays open.
+- `loki close issue 5`, in plain words, does the same.
+- In the Hub, a run that worked on an issue has Close the issue in its menu. It shows the same comment first.
+
+### When the work is already there
+
+- A run that finds a merged pull request for the issue now suggests closing the issue. It suggested building the work again before.
+- When Loki cannot use the model's answer, it says what was wrong and asks once more. The answer and the reason stay in the run's record.
+- A file path written from its package's folder is found, and a person's acceptance of a merged pull request no longer counts as work left to do.
+- The tests that came with the merged pull request run too.
+- The run says when it got no second reading it could use. It said that a second reading disagreed before.
+- The acceptance list says not checked when no line was checked. It said 0 met before.
+
+### Hub upgrades
+
+- On a computer with SQLite 3.54, such as a Mac on macOS 27.3, the Hub kept no safety copy of its store before an upgrade. It printed a line about it and went on. It keeps the copy again.
+
+### Replaced
+
+- The `--fresh` suggestion on an issue whose pull request is merged.
+- The second question that repeated the first one word for word.
+
+## v13.148.0 - Repair requests ask git once per check, and Needs you reads a page of cards together
+
+### Delivery
+
+- While the Hub checks who may act on a delivery, it asks git each question once per check instead of many times. Before it says yes, it looks at every checkout again. If a branch, a file or the address of the remote moved during the check, the answer is no.
+
+### In the Hub
+
+- Needs you reads the cards of a page together. A page of 50 cards takes about 135 database statements for the owner on SQLite, down from about 1,170.
+- Reading the work list again when nothing moved writes nothing.
+- When two code hosts have a repository with the same owner and name, the cards of the second one name their host and offer no button, because the button would act on the first one.
+
+### Checks and previews
+
+- `loki verify-pr` names a secret that a shared workflow no longer has, also when its callers could not be read.
+- A Rust toolchain that rustup cannot start reads as not run, with the command that repairs it. It read as failed tests before.
+- The app preview no longer moves to a metrics endpoint.
+
+### Replaced
+
+- One database statement for each card of Needs you.
+- The repeated git questions inside one delivery check.
+
+## v13.147.0 - Let the same signed report finish a receipt that a Hub restart interrupted
+
+### In the Hub
+
+- When the Hub stopped while it kept a signed observation, sending the same report again was refused. It now finishes that receipt. A different or expired report is refused as before.
+
+### Replaced
+
+- The check that only knew a confirmed receipt, or one that waits for its window, before a report was read again.
+
+## v13.146.0 - Queue rows: a refused repair on a slow machine, gh stand-in and SQLite error codes
+
+### What changes for you
+
+- Queue rows: a refused repair on a slow machine, gh stand-in and SQLite error codes.
+- Masking stays linear on Bun 1.4.2; a first run keeps its installed report.
+
+## v13.145.0 - Name only a launcher from an absolute PATH folder in the Hub's service
+
+### What changes for you
+
+- Name only a launcher from an absolute PATH folder in the Hub's service.
+- Read pages under a long temporary folder, and repair the delivery rows red on Bun 1.4.2.
+
+## v13.144.0 - Loki runs on the Bun it is installed with
+
+### Before you upgrade
+
+- Loki now runs on the Bun installed with it (1.4.2), and uses one on your PATH only when that one is missing or does not start. On Linux, Bun before 1.4.0 can close a file or a database that something else is using. If you run Loki on Linux with an older Bun on your PATH, upgrade. `loki runner start` and `loki runner listen` still need a Bun on your PATH: use 1.4.0 or newer there.
+
+### In the Hub
+
+- The Montrics page reads the signing key and the list of repositories once for each page, so it stays fast with a long delivery record and many repositories.
+
+### What changes for you
+
+- The workflow that `loki verify-pr` writes for your repository installs Bun 1.4.2. Write it again to take the new version.
+
+### Replaced
+
+- The rule that took a Bun on PATH before the one installed with Loki.
+
+## v13.143.0 - Write amounts of money one way; say unstated customer effect once
+
+### What changes for you
+
+- Write amounts of money one way; say unstated customer effect once.
+
+## v13.142.0 - Keep a sentence that ends with help a request, and run the delivery tour from the packed product
+
+### In the Hub
+
+- Make the Montrics page faster and ask again after a failed policy read.
+
+### What changes for you
+
+- Keep a sentence that ends with help a request, and run the delivery tour from the packed product.
+- A nested virtualenv no longer ends a run without a receipt.
+- Fix two false VERIFIED paths on Linux and guard two places that copy a verdict.
+
+## v13.141.0 - Repair three control-ui rows and speed up the Montrics page
+
+### What changes for you
+
+- Repair three control-ui rows and speed up the Montrics page.
+
+## v13.140.0 - Repair the remaining control-ui rows for goals, programs, queue and Montrics
+
+### What changes for you
+
+- Repair the remaining control-ui rows for goals, programs, queue and Montrics.
+
 ## v13.139.0 - A worker's large upload holds the Hub for less time
 
 ### In the queue
