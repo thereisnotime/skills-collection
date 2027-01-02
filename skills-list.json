@@ -10792,16 +10792,6 @@
       "languages": []
     },
     {
-      "name": "release-notes",
-      "description": "Draft release notes from merged pull requests since the last tag. Use when preparing a release.",
-      "path": "EveryInc--compound-engineering-plugin/tests/skill-eval-cell/fixtures/review-roster-skill-prose/skills/release-notes/SKILL.md",
-      "remote_path": "tests/skill-eval-cell/fixtures/review-roster-skill-prose/skills/release-notes/SKILL.md",
-      "lines": 13,
-      "words": 105,
-      "code_blocks": 0,
-      "languages": []
-    },
-    {
       "name": "ce-skill-work",
       "description": "\"Applies this repository's skill-authoring standard as a procedure. Use for any change to, or judgment about, a file under skills/** \u2014 a SKILL.md, a reference, a persona prompt, a bundled script's ins",
       "path": "EveryInc--compound-engineering-plugin/.agents/skills/ce-skill-work/SKILL.md",
@@ -10838,8 +10828,8 @@
       "description": "\"Review a named diff or PR for bugs, regressions, tests, and standards. Use when asked to review code or when a shipping skill needs a review receipt. Use when asked to apply this review's findings lo",
       "path": "EveryInc--compound-engineering-plugin/skills/ce-code-review/SKILL.md",
       "remote_path": "skills/ce-code-review/SKILL.md",
-      "lines": 42,
-      "words": 1215,
+      "lines": 71,
+      "words": 988,
       "code_blocks": 0,
       "languages": []
     },
@@ -10945,13 +10935,15 @@
     },
     {
       "name": "ce-doc-review",
-      "description": "Review requirements, plans, or specs with role-specific lenses. Use when the user wants to improve an existing planning document.",
+      "description": "Review requirements, plans, or specs with independent readers. Use when the user wants to improve an existing planning document.",
       "path": "EveryInc--compound-engineering-plugin/skills/ce-doc-review/SKILL.md",
       "remote_path": "skills/ce-doc-review/SKILL.md",
-      "lines": 76,
-      "words": 1095,
-      "code_blocks": 0,
-      "languages": []
+      "lines": 89,
+      "words": 1129,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
     },
     {
       "name": "ce-commit-push-pr",
@@ -11001,7 +10993,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-work/SKILL.md",
       "remote_path": "skills/ce-work/SKILL.md",
       "lines": 67,
-      "words": 1177,
+      "words": 1182,
       "code_blocks": 0,
       "languages": []
     },
@@ -11051,7 +11043,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-dogfood/SKILL.md",
       "remote_path": "skills/ce-dogfood/SKILL.md",
       "lines": 61,
-      "words": 1127,
+      "words": 1166,
       "code_blocks": 0,
       "languages": []
     },
@@ -11060,8 +11052,8 @@
       "description": "\"Generate and evaluate grounded ideas. Use when the user wants ideas, improvements, or surprising directions before choosing one to develop. Not for refining an idea they already have (ce-brainstorm) ",
       "path": "EveryInc--compound-engineering-plugin/skills/ce-ideate/SKILL.md",
       "remote_path": "skills/ce-ideate/SKILL.md",
-      "lines": 76,
-      "words": 1164,
+      "lines": 75,
+      "words": 1372,
       "code_blocks": 0,
       "languages": []
     },
@@ -11081,7 +11073,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-test-browser/SKILL.md",
       "remote_path": "skills/ce-test-browser/SKILL.md",
       "lines": 47,
-      "words": 1180,
+      "words": 1164,
       "code_blocks": 0,
       "languages": []
     },
@@ -11101,7 +11093,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-debug/SKILL.md",
       "remote_path": "skills/ce-debug/SKILL.md",
       "lines": 129,
-      "words": 3173,
+      "words": 3230,
       "code_blocks": 1,
       "languages": []
     },
@@ -11123,8 +11115,8 @@
       "description": "\"Simplify code for clarity, reuse, quality, and efficiency while preserving behavior, and prune tests and comments that carry no value. Use after implementation and before review, or to audit tests or",
       "path": "EveryInc--compound-engineering-plugin/skills/ce-simplify-code/SKILL.md",
       "remote_path": "skills/ce-simplify-code/SKILL.md",
-      "lines": 75,
-      "words": 1191,
+      "lines": 73,
+      "words": 1173,
       "code_blocks": 0,
       "languages": []
     },

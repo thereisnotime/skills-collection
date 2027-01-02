@@ -449,6 +449,43 @@ describe("retro-state ledger", () => {
     })
   })
 
+  test("sessions recover a removed sibling worktree only when Claude ties it to this checkout", () => {
+    const { root, env } = sandbox()
+    const main = repo(env, root)
+    const cwd = path.join(root, "repo-feature")
+    git(env, main, "worktree", "add", "-q", "--detach", cwd)
+    const project = path.join(env.HOME!, ".claude/projects/feature")
+    mkdirSync(project, { recursive: true })
+    function transcript(sessionId: string, originalCwd: string, worktreePath = cwd, stateId = sessionId) {
+      const worktreeSession = { originalCwd, worktreePath, sessionId: stateId }
+      const state = { type: "worktree-state", sessionId: stateId, worktreeSession }
+      const user = { type: "user", gitBranch: "main", sessionId, cwd }
+      writeFileSync(path.join(project, `${sessionId}.jsonl`), JSON.stringify(state) + "\n" + JSON.stringify(user))
+    }
+    transcript("archived", main)
+    transcript("other-repo", main + "-other")
+    transcript("different-space", main + " ")
+    transcript("nested-repo", path.join(main, "nested"))
+    transcript("other-path", main, cwd + "-other")
+    transcript("other-session", main, cwd, "stale")
+    const children = path.join(project, "archived/subagents")
+    mkdirSync(children, { recursive: true })
+    const child = { type: "user", gitBranch: "main", sessionId: "archived", cwd }
+    writeFileSync(path.join(children, "agent-a.jsonl"), JSON.stringify(child))
+    writeFileSync(path.join(children, "agent-b.jsonl"), JSON.stringify({ ...child, cwd: cwd + "-other" }))
+    git(env, main, "worktree", "remove", cwd)
+
+    const out = mkdtempSync(path.join(root, "run-"))
+    const found = run({ PATH: env.PATH, HOME: env.HOME }, main, ["sessions", "--days", "7", "--out", out])
+    expect(found.code, found.stderr).toBe(0)
+    expect(found.json).toMatchObject({ files_processed: 8, filtered_by_cwd: 6, parse_errors: 0 })
+    const rows = readFileSync(path.join(out, "sessions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line))
+    expect(rows).toMatchObject([
+      { session: "archived", cwd, subagents: 1 },
+      { parent_session: "archived", cwd, file: path.join(children, "agent-a.jsonl") },
+    ])
+  })
+
   test("sessions and extract fold subagents under their parent and extract them together", () => {
     const { root, env } = sandbox()
     const main = repo(env, root)
@@ -693,6 +730,26 @@ describe("retro-state ledger", () => {
     const meta = { timestamp: "2026-12-01T00:00:00Z", type: "session_meta", payload: { id: name, timestamp: "2026-12-01T00:00:00Z", cwd: main, source: "cli" } }
     writeFileSync(path.join(day, `rollout-${name}.jsonl`), `${JSON.stringify(meta)}\n${extra}`)
   }
+
+  test("extracts a fork and its original by their own Codex session ids", () => {
+    const { root, env: base } = sandbox()
+    const home = path.join(base.HOME as string, ".codex")
+    const env = { ...base, CODEX_HOME: home }
+    const main = repo(env, root)
+    const out = mkdtempSync(path.join(root, "run-"))
+    const source = readFileSync(path.join(__dirname, "../fixtures/session-history/codex-session.jsonl"), "utf8")
+      .replaceAll("/Users/test/Code/my-repo", main)
+    const day = path.join(home, "sessions", "2026", "12", "01")
+    mkdirSync(day, { recursive: true })
+    writeFileSync(path.join(day, "rollout-original.jsonl"), source)
+    codexRollout(home, main, "fork-2", source)
+
+    expect(run(env, main, ["sessions", "--days", "7", "--out", out]).code).toBe(0)
+    const rows = readFileSync(path.join(out, "sessions.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+    expect(rows).toContainEqual(expect.objectContaining({ session: "fork-2", ts: "2026-12-01T00:00:00Z" }))
+    expect(run(env, main, ["extract", "--out", out, "fork-2"]).code).toBe(0)
+    expect(run(env, main, ["extract", "--out", out, "test-codex-session-1"]).code).toBe(0)
+  })
 
   test.skipIf(process.platform === "win32")("sessions finds Orca's Codex homes unasked and lists a rollout kept in two of them once", () => {
     const { root, env: base } = sandbox()

@@ -7,7 +7,7 @@ import { hubGet } from "./pages";
 // imported: that file reaches server code the page build does not compile.
 export type ManyState = "to_add" | "added" | "already" | "skipped" | "failed" | "waiting";
 export interface ManyRow { name: string; address: string | null; folder: null; archived: boolean; fork: boolean; empty: boolean; size_kb: number | null; state: ManyState; why: string | null }
-export interface ManyRecord { schema: 1; id: string; place: string; kind: "folder" | "owner" | "file"; org: string | null; by: string; at: string; listed: number; rows: ManyRow[]; need_kb: number | null; free_kb: number; said: string | null; done_at: string | null; review_token?: string }
+export interface ManyRecord { schema: 1; id: string; place: string; kind: "folder" | "owner" | "file"; org: string | null; by: string; at: string; listed: number; rows: ManyRow[]; need_kb: number | null; free_kb: number; said: string | null; done_at: string | null; review_token?: string; factory?: ApplicationPolicy }
 export type ManyCounts = Record<ManyState, number>;
 /** A list as the server answers it for one id: the record, its counts, and whether this Hub is adding it now. */
 export type ManyView = ManyRecord & { counts?: ManyCounts; running?: boolean; /** why the last add stopped, when it did */ error?: string | null };
@@ -20,6 +20,169 @@ export const addMany = (id: string, review_token: string): Promise<{ id: string;
   sendJson("POST", "/v1/knowledge/connect", { go: true, id, review_token });
 export const getMany = (id: string): Promise<ManyView> => hubGet(`/v1/knowledge/connect/${encodeURIComponent(id)}`, { fresh: true });
 export const getManyOpen = (pendingOnly = false): Promise<ManyOpenAnswer> => hubGet(`/v1/knowledge/connect${pendingOnly ? "?pending_only=1" : ""}`, { fresh: true });
+
+interface ApplicationBranches { integration: string; supported?: string[] }
+interface ApplicationPlan {
+  branches?: ApplicationBranches & { hotfixBase?: string; forwardPort?: string; backport?: string };
+  versions?: { serviceVersion: string; releaseMode: string };
+  services?: Record<string, { repo: string; path?: string; branchMap?: ApplicationBranches; versionScheme?: string }>;
+  changes?: Record<string, { proofRefs: string[]; requireReproduction?: boolean; approvalRef?: string }>;
+  verification?: { checks: Record<string, { kind: string; repo: string; assertion: string }> };
+}
+
+/** The Hub resolves the customer file. A preview is not permission to start work. */
+export interface ApplicationPolicy {
+  id: string; name: string; scopeRef: string; repositories: string[]; yaml: string;
+  revision: string; previous_revision: string | null; review_token: string;
+  requestedMode: string; effectiveMode: "observe"; warnings: string[];
+  state: "preview" | "running" | "done" | "held"; error?: string | null;
+  saved_by?: string; saved_at?: string; planning?: ApplicationPlan;
+  order?: string[]; edges: { from: string; to: string; contract: string }[];
+  connected?: { repository: string; source_id: string; commit_sha: string }[];
+}
+
+export interface OverviewRepository {
+  repository: string; startRepo: string | null; saved: string | null; indexed: string | null;
+  freshness: "indexed" | "changed" | "missing" | "stale" | "unknown";
+  work: { all: number; running: number; waiting: number; ready: number; queued: number; costUsd: number | null } | null;
+}
+export interface Overview {
+  id: string; revision: string; changed: string; state: "held" | "running" | "done"; effectiveMode: "observe";
+  baseline_token?: string | null; repositories: OverviewRepository[]; order: string[]; impact: string[]; warnings: string[]; next: string[];
+  checks: { id: string; kind: string; repo: string; assertion: string | null }[];
+}
+
+/** Keep the answer tied to the reviewed scope, even when two requests finish out of order. */
+export function reviewedOverview(policy: ApplicationPolicy, changed: string, view: Overview): boolean {
+  if (policy.state === "preview" || policy.effectiveMode !== "observe" || view?.id !== policy.id ||
+      view.revision !== policy.revision || view.changed !== changed || view.effectiveMode !== "observe") return false;
+  const scope = new Set(policy.repositories);
+  const covers = (names: string[]) => names.length === scope.size && new Set(names).size === scope.size && names.every(r => scope.has(r));
+  if (!scope.has(changed) || !Array.isArray(view.order) || !covers(view.order) ||
+      (policy.order && (policy.order.length !== scope.size || policy.order.some((name, i) => name !== view.order[i]))) ||
+      !Array.isArray(view.repositories) || !covers(view.repositories.map(r => r.repository)) ||
+      !Array.isArray(view.impact) || !view.impact.includes(changed) ||
+      !Array.isArray(view.checks) || !view.checks.every(c => scope.has(c.repo)) ||
+      !Array.isArray(view.next) || !Array.isArray(view.warnings)) return false;
+  const affected = new Set([changed]);
+  const downstream = new Map<string, string[]>();
+  for (const { from, to } of policy.edges) {
+    if (!downstream.has(from)) downstream.set(from, []);
+    downstream.get(from)!.push(to);
+  }
+  for (const repo of affected) for (const consumer of downstream.get(repo) ?? []) affected.add(consumer);
+  return affected.size === view.impact.length && view.order.filter(r => affected.has(r)).every((r, i) => r === view.impact[i]);
+}
+
+export async function getOverview(policy: ApplicationPolicy, changed: string): Promise<Overview> {
+  const path = "/v1/knowledge/connect/" + encodeURIComponent(policy.id) + "/overview?changed=" + encodeURIComponent(changed);
+  const answer = await hubGet<Overview>(path, { fresh: true });
+  if (!reviewedOverview(policy, changed, answer)) throw new Error("The selection or configuration changed. Refresh the application before continuing.");
+  return answer;
+}
+
+const commit = (s: string | null) => typeof s === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s) && !/^0+$/.test(s);
+
+/** Plain text only. Even repository names can contain private folder names. R1 is the first affected row. */
+export function ticketReview(policy: ApplicationPolicy, view: Overview): string | null {
+  if (!reviewedOverview(policy, view.changed, view) || !commit(view.revision) || view.revision.length !== 64) return null;
+  const repos = new Map(view.repositories.map(r => [r.repository, r]));
+  const rows = view.impact.map(repo => repos.get(repo)!);
+  const affected = new Set(view.impact);
+  const checks = view.checks.filter(c => affected.has(c.repo));
+  const required = new Set(Object.values(policy.planning?.changes ?? {}).flatMap(c => c.proofRefs));
+  const unresolved = rows.findIndex(r => !commit(r.indexed) || r.freshness === "missing" || r.freshness === "stale");
+  const unknown = rows.findIndex(r => !commit(r.saved) || r.freshness === "unknown");
+  const moved = rows.findIndex(r => r.saved !== r.indexed || r.freshness === "changed");
+  const question = unresolved >= 0 ? `Which commit should R${unresolved + 1} show after refreshing its index?`
+    : view.state !== "done" ? "Who can finish the import and confirm the indexed commits?"
+    : unknown >= 0 ? `Which commit should be the comparison baseline for R${unknown + 1}?`
+    : moved >= 0 ? `Should the indexed change in R${moved + 1} be included in the comparison baseline?`
+    : !checks.length ? "Which outcome check should demonstrate that this change works?"
+    : rows.length === 1 && view.order.length > 1 ? "Which downstream consumers, if any, need to be added to this review?"
+    : "Where is the evidence that the declared checks passed on these commits?";
+  const hash = (value: string | null) => commit(value) ? value : "unknown";
+  const revisions = rows.map((r, i) => {
+    const state = r.freshness === "stale" ? "stale" : r.freshness === "missing" ? "missing" :
+      !commit(r.indexed) || !commit(r.saved) || r.freshness === "unknown" ? "unknown" :
+      r.saved === r.indexed && r.freshness === "indexed" ? "matches" : "changed";
+    return `R${i + 1} (${state})  ${hash(r.saved)} -> ${hash(r.indexed)}`;
+  });
+  return [
+    question,
+    `Declared impact of R${view.impact.indexOf(view.changed) + 1}: ${rows.length} of ${view.order.length} repositories in dependency order.`,
+    `Checks in scope: ${checks.length} declared, ${checks.filter(c => required.has(c.id)).length} required for at least one change type. None run by this review.`,
+    `Application revision: ${view.revision}`,
+    "Comparison baseline -> indexed commit",
+    ...revisions,
+    "Hub index snapshot only. Live branches, deployments and undeclared consumers are unverified. No approval granted.",
+  ].join("\n");
+}
+
+/** The Hub binds this token to the entire application, including repositories outside the changed subset. */
+export function canReviewBaseline(policy: ApplicationPolicy, view: Overview): boolean {
+  return policy.state === "done" && !!policy.review_token && view.state === "done" && !!view.baseline_token &&
+    reviewedOverview(policy, view.changed, view) && view.repositories.some(r => r.freshness !== "indexed") &&
+    view.repositories.every(r => commit(r.indexed) && (r.saved === null ? r.freshness === "unknown" :
+      commit(r.saved) && r.freshness === (r.saved === r.indexed ? "indexed" : "changed")));
+}
+
+export async function acceptBaseline(policy: ApplicationPolicy, view: Overview): Promise<ApplicationPolicy> {
+  if (!canReviewBaseline(policy, view)) throw new Error("Refresh the application and review the indexed commits.");
+  return sendJson("POST", "/v1/knowledge/connect", { factory: "baseline", id: policy.id,
+    revision: view.revision, review_token: policy.review_token, baseline_token: view.baseline_token });
+}
+
+/** Open the ordinary work form only for a unique checkout named by this Hub. Never infer a folder from a repository suffix. */
+export function workDestination(view: Overview): string | null {
+  const row = view.repositories.find(r => r.repository === view.changed);
+  const target = row?.startRepo;
+  if (view.state !== "done" || !target || !/^[a-zA-Z0-9_.-]+$/.test(target) || target === "." || target === ".." ||
+      view.repositories.filter(r => r.startRepo === target).length !== 1) return null;
+  const within = new Set(view.impact);
+  if (view.repositories.some(r => within.has(r.repository) && (r.freshness !== "indexed" || !commit(r.indexed) || r.indexed !== r.saved))) return null;
+  return target;
+}
+
+/** Rename only the single generated root key. A changed template or a saved file stays in the YAML editor. */
+export function namedStarter(policy: ApplicationPolicy, name: string): string | null {
+  if (policy.state !== "preview" || policy.previous_revision !== null || !policy.yaml.startsWith("schemaVersion: 0.2.0\nname: ")) return null;
+  const fields = policy.yaml.match(/^name: .*$/gm);
+  if (fields?.length !== 1 || ![policy.name, JSON.stringify(policy.name)].includes(fields[0].slice(6)) ||
+      !policy.yaml.startsWith("schemaVersion: 0.2.0\n" + fields[0] + "\nrepositories:\n")) return null;
+  if (policy.name === name) return policy.yaml;
+  return policy.yaml.replace(/^name: .*$/m, () => "name: " + JSON.stringify(name));
+}
+
+export type ApplicationSummary = Pick<ApplicationPolicy, "id" | "name"> & { count: number };
+export const getApplications = async (): Promise<ApplicationSummary[]> => {
+  const answer = await hubGet<{ factories?: ApplicationSummary[] }>("/v1/knowledge/connect?factories=1&summary=1", { fresh: true });
+  return Array.isArray(answer.factories) ? answer.factories : [];
+};
+
+export function applicationPreview(record: ManyRecord, checked: ApplicationPolicy | null): ApplicationPolicy | null {
+  const policy = record.factory;
+  if (!policy || policy.effectiveMode !== "observe" || !record.review_token || record.id !== policy.id || record.review_token !== policy.review_token) return null;
+  if (!checked) return policy.state === "preview" ? policy : null;
+  if (checked.effectiveMode !== "observe" || checked.state !== "preview" || checked.id !== policy.id || checked.scopeRef !== policy.scopeRef ||
+      checked.review_token !== record.review_token || checked.previous_revision !== (policy.state === "preview" ? null : policy.revision)) return null;
+  return checked;
+}
+
+/** An HTTP acknowledgement alone cannot establish that this exact application was saved. */
+export function applicationSaved(view: ManyView, expected: ApplicationPolicy): boolean {
+  const current = view.factory;
+  return !!current && current.state !== "preview" && view.id === expected.id && current.id === expected.id &&
+    current.revision === expected.revision && current.scopeRef === expected.scopeRef &&
+    current.effectiveMode === "observe" && current.yaml === expected.yaml;
+}
+
+export const reviewApplication = (record: ManyRecord, yaml: string): Promise<ApplicationPolicy> =>
+  sendJson("POST", "/v1/knowledge/connect", { id: record.id, review_token: record.review_token, factory: "preview", yaml,
+    ...(record.factory && record.factory.state !== "preview" ? { revision: record.factory.revision } : {}) });
+
+export const applyApplication = (preview: ApplicationPolicy): Promise<ApplicationPolicy> =>
+  sendJson("POST", "/v1/knowledge/connect", { id: preview.id, review_token: preview.review_token, factory: "apply", yaml: preview.yaml, revision: preview.revision });
 
 /** Tabs in the same authorized import scope exchange only an invalidation notice. */
 export async function importChannelName(): Promise<string | null> {

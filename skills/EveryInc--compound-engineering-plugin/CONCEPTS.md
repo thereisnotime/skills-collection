@@ -167,6 +167,9 @@ The single Skill, reference, script, or host surface that is responsible for a m
 
 The same holds for a decision inside one Skill: the block that owns a verdict is the only one that states it, and a block that owns something else says the case is outside it, because a second verdict for the same case competes with the owner wherever it sits.
 
+### Standing instruction
+A directive from the user or project that persists across sessions, held in an instruction file the agent loads or in the agent's memories, rather than given in the current request. Where a Skill names one as able to decide a choice (which branch to commit on, whether to push, which tool to drive), it carries the same authority as the user saying it in the session; a Skill default gives way to it, and a Skill that bans a method must say whether a standing instruction lifts the ban.
+
 ### Subordinated shape
 A concrete failing instance kept in a skill's prose underneath the condition that decides it, phrased so it illustrates that condition rather than ruling on its own. It is what separates a permitted example from a case list: a case list carries its own decision and can therefore contradict the condition beside it, while a subordinated shape carries none and cannot.
 
@@ -199,21 +202,21 @@ Because every non-empty body becomes a candidate, treating a candidate-only stat
 ## Review and workflow vocabulary
 
 ### Reviewer persona
-A single-lens reviewer role that evaluates work from one specific perspective — security, correctness, scope, design, and so on. Review Skills dispatch a panel of personas as subagents and merge their findings.
+A reviewer role that evaluates work from one stated perspective. `ce-code-review` and `ce-doc-review` send a few broad readers who share one brief, each in a fresh context, rather than a panel of narrow specialists; a persona file holds only what one of those readers does differently, such as challenging the work.
 
 ### Review depth
-The sizing decision a code review makes for itself once scope is resolved and before anything else loads. A named hard-block class, an uncountable file, or executable non-test changes at the full floor run the full multi-agent spine. Below that, consequence decides: a change whose wrong version fails loudly where it is made takes the lite path; one that fails silently elsewhere takes the focused path, or the full spine when the silent boundary is auth, money, or a public contract. A helper-named silent-pass class, such as a CI workflow path, is a floor on the lens rather than on depth: it forbids lite and leaves consequence to decide focused versus full. Callers never classify a review; they may only force the full spine.
+The sizing decision a review makes for itself from what a wrong change, or a wrong document, would cost. Lite is the cheapest path, full sends the most independent readers, and a code review also has focused, which adds one independent adversarial read (the Cross-model pass, or a local reader when the peer cannot run). A few conditions force full, such as authentication, money, a public contract, or a large executable change. Depth can rise during a review and never falls. Callers never classify a review; they may only force full.
 
-The lite path dispatches no Reviewer personas and reviews in the calling context, yet it still checks the change against the repo's own written criteria and still returns the same receipt shape the full spine does. The focused path is lite plus one independent adversarial read (the Cross-model pass, or a single local adversarial reviewer when the peer cannot run), merged in the same context with no finish leaves and no validator. Both check the change in context against the declared Compound Pack rules whose `applies_when` fits it, and their receipts name the rule files matched.
+Every depth checks the change against the repo's own written criteria and the declared Compound Pack rules whose `applies_when` fits it, and returns the same result shape.
 
 ### Detection condition
-The stated, observable circumstance under which a Reviewer persona check fires — what must be visible in the work under review, not a topic to opine on. When a check carries a canonical framework name from the design or security literature, the name supplies shared vocabulary for the finding while the detection condition alone decides whether the finding exists; a check may also attach an evidence guard, a requirement to quote the occurrences that satisfy the condition before claiming a high Confidence anchor.
+The stated, observable circumstance under which a review check fires — what must be visible in the work under review, not a topic to opine on. When a check carries a canonical framework name from the design or security literature, the name supplies shared vocabulary for the finding while the detection condition alone decides whether the finding exists; a check may also attach an evidence guard, a requirement to quote the occurrences that satisfy the condition before claiming a high Confidence anchor.
 
 ### Confidence anchor
-A discrete, self-scored confidence value on a fixed small scale, each level tied to a behavioral criterion the model can honestly apply, used to gate and rank review findings instead of a continuous score that invites false precision. Each review Skill sets its own actionable threshold; corroboration across personas promotes a finding by one level, but only when those personas meet the bar in Independence.
+A discrete, self-scored confidence value on a fixed small scale, each level tied to a behavioral criterion the model can honestly apply, used to gate and rank review findings instead of a continuous score that invites false precision. Each review Skill sets its own actionable threshold; corroboration may raise a finding by one level, but only when it meets the bar in Independence.
 
 ### Independence
-A property of the *execution context* a reviewer or researcher ran in, not of the lens it applied: two findings count as independent only when they came from separately dispatched contexts. Two personas reasoned inside one context are two perspectives, not two witnesses.
+A property of the *execution context* a reviewer or researcher ran in, not of the lens it applied: two findings count as independent only when they came from separately dispatched contexts. Two perspectives reasoned inside one context are not two witnesses.
 
 Only independence in this sense licenses corroboration — promoting a Confidence anchor, counting agreement, or describing a result as independently confirmed. When dispatch does not happen and the work runs inline, the findings remain valid but the corroboration signal does not exist, and the run says what coverage was lost rather than promoting on it.
 

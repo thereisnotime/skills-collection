@@ -194,6 +194,217 @@ done <<< "$out"
 PRJ="$T/proj"; mkdir -p "$PRJ"; git -C "$PRJ" init -q -b main && printf 'x\n' > "$PRJ/a" && git -C "$PRJ" add -A && git -C "$PRJ" commit -q -m init
 printf 'workspaces:\n  shop:\n    repos:\n      - {repo: acme/api, path: %s}\n      - {repo: acme/web, path: %s, after: [acme/api]}\n    integration: {command: "test -d \\"$LOKI_WS_DIR_ACME_API\\"", timeout_s: 30}\n' "$R/api" "$R/web" > "$PRJ/loki.yaml"
 [ -f "$ROOT/loki-ts/dist/loki.js" ] || { echo "workspace: build loki-ts/dist first (cd loki-ts && bun run build)" >&2; exit 2; }
+for case_name in factory-profile factory-replay factory-qualify factory-delivery; do
+    if result="$(bun --no-install --no-env-file "$ROOT/tests/min/fixtures/$case_name.ts" "$T" 2>&1)"; then
+        ok "$case_name"
+    else
+        bad "$case_name: $result"
+    fi
+done
+cat > "$T/factory.yaml" <<'YAML'
+schemaVersion: "0.2.0"
+name: shop
+repositories: [{owner: acme, name: api}, {owner: acme, name: web}]
+workerDefaults: {model: unbound}
+networkPolicy: {}
+x-autonomi:
+  profile: 1
+  scopeRef: demo/commerce/shop
+  autonomy: {requestedMode: observe}
+  services:
+    writer: {repo: acme/api, provides: [orders]}
+    reader: {repo: acme/web, consumes: [orders]}
+  contracts:
+    orders: {kind: library, source: writer, path: package.json, compatibility: backward}
+  verification:
+    checkSource: protected-base
+    checks:
+      view: {repo: acme/web, kind: outcome, script: check-view.sh, assertion: View uses the customer id.}
+YAML
+for part in api web; do git -C "$R/$part" remote add origin "https://github.com/acme/$part.git"; done
+factory_cli() {
+    GH_HOST=github.com bun "$ROOT/loki-ts/dist/loki.js" workspace factory "$T/factory.yaml" --root "$R" --changed "${factory_seed:-acme/api}" "$@"
+}
+if report="$(factory_cli)" && digest="$(python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["declaredImpact"]==["acme/api","acme/web"] and len(r["edges"])==1 and r["effectiveMode"]=="observe" and all(v for _,v in r["revisions"]);print(r["digest"])' <<< "$report")" &&
+    factory_cli --expect "$digest" >/dev/null; then
+    ok "packaged factory planning checks customer edges and current checkouts"
+else bad "factory CLI plan or readback failed"; fi
+# Only the consumer changed. A provider impact preview alone cannot validate the claim.
+mkdir -p "$T/factory-before"
+for part in api web; do cp -R "$R/$part" "$T/factory-before/$part"; done
+printf 'const a = row.name\n' > "$T/factory-before/web/src/view.ts"
+git -C "$T/factory-before/web" -c maintenance.auto=false commit -qm baseline -- src/view.ts
+cat > "$T/factory-check.sh" <<PROBE
+exec "$(command -v python3)" -IB - <<'PY'
+import json, os, pathlib
+web = pathlib.Path(json.loads(os.environ["LOKI_WORKSPACE_DIRS"])["acme/web"])
+print(json.dumps({"view": "pass" if "customer_id" in (web/"src/view.ts").read_text() else "fail"}))
+PY
+PROBE
+factory_probe=(--before "$T/factory-before" --probe "$(cd "$T" && pwd -P)/factory-check.sh")
+if factory_seed=acme/web factory_cli "${factory_probe[@]}" > "$T/factory-report" &&
+    python3 -c 'import json,sys; replay=json.load(sys.stdin)["replay"]; assert replay["passed"] and replay["changed"]==["acme/web"]; print(json.dumps(replay["record"]))' < "$T/factory-report" > "$T/factory-evidence" &&
+    factory_seed=acme/web factory_cli --replay "$T/factory-evidence" >/dev/null; then
+    ok "probe and imported replay identify the changed consumer"
+else bad "probe or replay missed the changed consumer"; fi
+for mode in probe replay; do
+    comparison=("${factory_probe[@]}")
+    if [ "$mode" = replay ]; then comparison=(--replay "$T/factory-evidence"); fi
+    factory_cli "${comparison[@]}" > "$T/factory-hold"; rc=$?
+    if [ "$rc" = 1 ] && python3 -c 'import json,sys; r=json.load(sys.stdin)["replay"]; assert not r["passed"] and r["changed"]==["acme/web"] and "--changed" in r["reasons"][0]' < "$T/factory-hold"; then
+        ok "$mode refuses the unchanged producer as the changed repository"
+    else bad "$mode did not hold the wrong impact seed"; fi
+done
+# Compare real descendants of the same broken checkout with the packaged CLI.
+if GH_HOST=github.com python3 - "$ROOT/loki-ts/dist/loki.js" "$T" <<'COMPARE'
+import json, pathlib, shutil, subprocess, sys
+root = pathlib.Path(sys.argv[2]).resolve()
+base = root/"factory-before"
+probe = root/"factory-check.sh"
+command = ["bun", sys.argv[1], "workspace", "compare", root/"factory.yaml", "--before", base]
+def git(repo, *args):
+    subprocess.run(["git", "-c", "maintenance.auto=false", *args], cwd=repo, check=True)
+def candidate(name, content):
+    path = shutil.copytree(base, root/("trial-" + name))
+    (path/"web/src/view.ts").write_text(content)
+    git(path/"web", "commit", "-qm", name, "--", "src/view.ts")
+    return path
+def compare(*choices, code=0, check=probe, flags=(), reason=""):
+    argv = command + ["--probe", check, *flags]
+    for label, path in choices:
+        argv.extend(["--candidate", label, path])
+    result = subprocess.run(argv, cwd=root, text=True, capture_output=True)
+    assert result.returncode == code, (choices, result.returncode, result.stderr, result.stdout[:400])
+    if code == 2:
+        assert reason in result.stderr and '"preferred"' not in result.stdout, result.stderr
+        return
+    report = json.loads(result.stdout)
+    assert report["schema"] == "autonomi.comparison/1" and report["advisoryOnly"]
+    return report
+
+tiny = candidate("tiny", "")
+target = candidate("target", "const a = row.customer_id\n")
+# Derive both candidates from the untouched baseline. Never copy an active commit's transient Git locks.
+wide = candidate("wide", "const a = row.customer_id\n")
+git(wide/"api", "mv", "src/identity.ts", "src/moved.ts")
+git(wide/"api", "commit", "-qm", "also rename")
+choices = [("wide", wide), ("tiny", tiny), ("target", target)]
+report = compare(*choices)
+assert report["preferred"] == ["target"] and report["decision"] == "lowest-churn-passing"
+brief = report["reviewBrief"]
+assert "C1 | passed, least churn" in brief and "C2 | ineligible" in brief and "C3 | passed |" in brief
+assert report["digest"] in brief and "No approval granted" in brief and brief.count("?") == 1
+assert all(x not in brief for x in ("target", "tiny", "wide", "acme", "src/", str(root)))
+rows = {r["name"]:r for r in report["candidates"]}
+assert not rows["tiny"]["eligible"] and rows["tiny"]["lines"] == 1
+assert rows["target"]["eligible"] and rows["target"]["lines"] == 2
+assert rows["wide"]["eligible"] and (rows["wide"]["lines"], rows["wide"]["files"], rows["wide"]["repositories"]) == (4, 3, 2)
+assert rows["target"]["checks"]["before"]["checks"][0]["status"] == "fail"
+assert rows["target"]["checks"]["after"]["checks"][0]["status"] == "pass"
+
+other = candidate("other", "const a = Number(row.customer_id)\n")
+tie = compare(("z", other), ("a", target))
+assert tie["reviewBrief"].count("passed, tied") == 2 and "decide the tie?" in tie["reviewBrief"]
+assert tie["decision"] == "tied" and tie["preferred"] == ["a", "z"]
+green = root/"always-green.sh"
+green.write_text("""echo '{"view":"pass"}'\n""")
+none = compare(("green", target), ("tiny", tiny), check=green, code=1)
+assert none["reviewBrief"].count("ineligible") == 2 and "different fix?" in none["reviewBrief"]
+assert none["decision"] == "no-eligible-candidate" and none["preferred"] == []
+assert all(not r["eligible"] and "No outcome assertion" in r["reasons"][0] for r in none["candidates"])
+
+compare(("same", target), ("same", tiny), code=2)
+compare(("one", target), ("two", target), code=2, reason="separate")
+compare(*choices, flags=("--before", base), code=2)
+drift = root/"moving-check.sh"
+drift.write_text("echo changed >> moving-check.sh\n" + probe.read_text())
+compare(("a", target), ("b", tiny), check=drift, code=2, reason="changed")
+for name, reason in [("scratch", "untracked"), ("ignored", "tracked regular files")]:
+    if name == "ignored":
+        (target/"web/.git/info/exclude").write_text("/ignored\n")
+    scratch = target/"web"/name
+    scratch.write_text("extra input")
+    compare(("a", target), ("b", tiny), code=2, reason=reason)
+    scratch.unlink()
+# The stricter inventory must also run between probes, not just on the initial snapshot.
+import shlex
+during = root/"ignored-during.sh"
+during.write_text("touch " + shlex.quote(str(scratch)) + "\n" + probe.read_text())
+compare(("a", target), ("b", tiny), check=during, code=2, reason="ignored")
+scratch.unlink()
+# The earlier checkout is a child of the original web commit, so the original cannot be its candidate.
+compare(("a", root/"repos"), ("b", tiny), code=2, reason="descend")
+git(target/"web", "commit", "--allow-empty", "-qm", "new head, same content")
+compare(*choices, flags=("--expect", report["digest"]), code=2, reason="inputs changed")
+(target/"web/data.bin").write_bytes(b"\x00\x01")
+git(target/"web", "add", "data.bin")
+git(target/"web", "commit", "-qm", "binary")
+compare(("a", target), ("b", tiny), code=2, reason="binary")
+COMPARE
+then ok "candidate comparison ranks passing changes and refuses ambiguous, stale or incomplete evidence"
+else bad "packaged comparison did not respect the checks or changed inputs"; fi
+# Two real revision differences. Only the web change fixes the tested behavior.
+printf 'export const customerId = 4\n' > "$T/factory-before/api/src/customer.ts"
+git -C "$T/factory-before/api" commit -qm "unrelated baseline difference" -- src/customer.ts
+if factory_cli --isolate-changes "${factory_probe[@]}" > "$T/factory-isolated" &&
+    python3 - "$T/factory-isolated" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["replay"]
+i = r["isolation"]
+assert r["passed"] and i["advisoryOnly"] and i["extraRuns"] == 2
+api, web = i["results"]
+assert api["repo"] == "acme/api" and api["classification"] == "review-removal"
+assert web["repo"] == "acme/web" and web["classification"] == "required-by-check" and web["reproduced"] == ["view"]
+for row in (api, web):
+    for repo, head in row["revisions"].items():
+        assert head == r["record"]["before" if repo == row["repo"] else "after"]["revisions"][repo]
+PY
+then ok "isolated each changed checkout against the full candidate"
+else bad "change isolation misclassified the consumer or unrelated producer"; fi
+if factory_cli --isolate-changes --replay "$T/factory-evidence" >/dev/null 2>&1; then
+    bad "isolated a supplied replay without running a check"
+else ok "isolating changes needs a live probe"; fi
+cat > "$T/factory-check-crash.sh" <<PROBE
+exec "$(command -v python3)" -IB - <<'PY'
+import json, os, pathlib
+paths = json.loads(os.environ["LOKI_WORKSPACE_DIRS"])
+api, web = pathlib.Path(paths["acme/api"]), pathlib.Path(paths["acme/web"])
+if api.parent != web.parent and "customer_id" not in (web/"src/view.ts").read_text():
+    raise SystemExit(1)
+print(json.dumps({"view": "pass" if "customer_id" in (web/"src/view.ts").read_text() else "fail"}))
+PY
+PROBE
+factory_cli --before "$T/factory-before" --probe "$(cd "$T" && pwd -P)/factory-check-crash.sh" --isolate-changes > "$T/partial-out" 2> "$T/partial-err"; rc=$?
+if [ "$rc" = 2 ] && grep -q "acme/web" "$T/partial-err" && python3 - "$T/partial-out" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["replay"]
+i = r["isolation"]
+assert not r["passed"] and i["incomplete"] and i["failedRepo"] == "acme/web"
+assert len(i["results"]) == 1 and i["results"][0]["repo"] == "acme/api"
+assert r["record"]["after"]["checks"][0]["status"] == "pass"
+PY
+then ok "a failed mixed check preserves prior diagnostics without passing"
+else bad "missing or unsafe partial isolation report"; fi
+# Dirty the test-only baseline after the first substitution. Neither the result nor follow-up checks can be trusted.
+cat > "$T/factory-check-drift.sh" <<PROBE
+exec "$(command -v python3)" -IB - <<'PY'
+import json, os, pathlib
+paths = json.loads(os.environ["LOKI_WORKSPACE_DIRS"])
+api, web = pathlib.Path(paths["acme/api"]), pathlib.Path(paths["acme/web"])
+if api.parent != web.parent:
+    (api/"src/customer.ts").write_text("modified during isolation")
+print(json.dumps({"view": "pass" if "customer_id" in (web/"src/view.ts").read_text() else "fail"}))
+PY
+PROBE
+factory_cli --before "$T/factory-before" --probe "$(cd "$T" && pwd -P)/factory-check-drift.sh" --isolate-changes > "$T/isolation-out" 2> "$T/isolation-err"; rc=$?
+if [ "$rc" = 2 ] && grep -q "modified tracked revision" "$T/isolation-err" && [ ! -s "$T/isolation-out" ]; then
+    ok "checkout drift during a mixed probe invalidated the comparison"
+else bad "a changed checkout produced a comparison"; fi
+printf '\n' >> "$T/factory.yaml"
+if factory_cli --expect "$digest" >/dev/null 2>&1; then bad "accepted stale plan"; else ok "stale plan refused"; fi
+git -C "$R/api" remote set-url origin https://github.com/another/api
+if factory_cli >/dev/null 2>&1; then bad "accepted swapped repository"; else ok "checkout identity mismatch refused"; fi
+for part in api web; do git -C "$R/$part" remote remove origin; done
 e2e="$(cd "$PRJ" && bun "$ROOT/loki-ts/dist/loki.js" workspace list 2>&1)"
 [ "$e2e" = "shop: acme/api, acme/web" ] && ok "loki workspace list reads the loki.yaml" || bad "workspace list: $e2e"
 printf 'workspaces:\n  shop:\n    repoz: []\n' > "$PRJ/loki.yaml"

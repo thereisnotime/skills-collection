@@ -449,7 +449,7 @@ run_case failed wrong ""
 check_case failed 'FAILED|STALLED'
 run_case sigterm done TERM
 check_case sigterm Stopped
-grep -Eq '^Who:[[:space:]]+you$' <<< "$OUT" && grep -Eq '^Left:[[:space:]]+the run was stopped before it finished$' <<< "$OUT" && [ "$RC" != 0 ] && python3 -I -c 'import glob, json, sys; e = [json.loads(l) for f in glob.glob(sys.argv[1] + "/.loki/runs/*/events.jsonl") for l in open(f) if l.strip()]; d = [x["data"] for x in e if x["type"] == "run.completed"]; sys.exit(0 if d and d[-1].get("outcome") == "CANCELLED" else 1)' "$R" && ok "sigterm: the screen says Stopped, whose turn it is and what is left; the log keeps CANCELLED and the exit code is not 0" || bad "sigterm: rows, log or exit code: rc $RC $(grep -E '^(Outcome|Left|Who):' <<< "$OUT" | tr '\n' '|')"
+grep -Eq '^Who:[[:space:]]+you$' <<< "$OUT" && grep -Eq '^Left:[[:space:]]+the run was stopped before it finished$' <<< "$OUT" && [ "$RC" != 0 ] && python3 -I -c 'import glob, json, sys; e = [json.loads(l) for f in glob.glob(sys.argv[1] + "/.loki/runs/*/events.jsonl") for l in open(f) if l.strip()]; d = [x["data"] for x in e if x["type"] == "run.completed"]; sys.exit(0 if d and d[-1].get("outcome") == "CANCELLED" and d[-1]["stop_detail"]["signal"] == "SIGTERM" and d[-1]["stop_detail"]["trigger"] == "signal" and [x["data"] for x in e if x["type"] == "outcome"][-1]["cause"] is None else 1)' "$R" && ok "sigterm: the screen says Stopped, whose turn it is and what is left; the log keeps CANCELLED and the exit code is not 0" || bad "sigterm: rows, log or exit code: rc $RC $(grep -E '^(Outcome|Left|Who):' <<< "$OUT" | tr '\n' '|')"
 has "sigterm: the summary names the branch holding the run's work" "$OUT" "the run's work is on branch loki/"
 }
 
@@ -1708,6 +1708,40 @@ console.log([...pure, names, ...real, status() === before ? "tree-same" : "TREE-
 X10="1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | yyynn | ok:1:1/1 | no:0:1/1 | no:0:0/0 | no:0:0/0 | null | no:0:0/0 | no:0:1/0 | ok:1:built:1/1 | no:0:0/0 | ok:1:1/1 | no:0:1/1 | no:0:1/1 | no:0:1/1 | no:0:1/1 | tree-same"
 [ "$A10" = "$X10" ] && ok "unit, own proof (F1 to F12, N, O1 to O15): a proof-script step is the change's own proof only when it ran repository code, passed on the change and in an untouched copy of the checkout, and printed FAILED in a copy without the change; stale build output is rebuilt in the copy; the user's tree is untouched" \
     || bad "own-proof unit gave: $A10 (want: $X10)"
+# A new tree is made for each proof. Only immutable base bytes may be shared.
+ROOT="$ROOT" G="$G6" GIT_TRACE2_EVENT="$T/base-trace" bun --no-env-file --config=/dev/null -e '
+const { proofWithoutChange } = await import(process.env.ROOT + "/loki-ts/src/engine10/proof_rerun.ts");
+const { readFileSync, writeFileSync } = await import("node:fs"), { execFileSync } = await import("node:child_process");
+const g = process.env.G, git = (...args) => execFileSync("git", ["-C", g, ...args], {encoding:"utf8"}).trim();
+const bytes = Buffer.from([0, 255, 1]), files = ["model.bin", "check.bin"];
+for (const path of files) writeFileSync(g + "/" + path, bytes);
+git("add", ...files); git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "bytes");
+const sha = git("rev-parse", "HEAD");
+for (const path of files) writeFileSync(g + "/" + path, "edited");
+writeFileSync(g + "/expected", bytes);
+const script = `#!/bin/bash
+. "$LOKI_SCRATCH/loki-check.sh"
+loki_cmd 1 model cmp model.bin expected
+loki_cmd 1 test cmp check.bin expected
+echo edited > check.bin
+`;
+const base = path => ({path, added:false});
+let copies = 0;
+for (const ref of [sha, sha, "HEAD"]) {
+  await proofWithoutChange(g, g+"/.loki/runs/r1", ref, {}, [base(files[0])], [], undefined, process.env, {
+    outside: {testSide:[base(files[1])]},
+    probe: async (once) => {
+      for (const mode of ["without","stand-ins"]) {
+        const checks = await once(mode, false, script);
+        if (Array.isArray(checks) && checks.length === 2 && checks.every(c => c.ok)) copies++;
+      }
+    }
+  });
+}
+const reads = readFileSync(process.env.GIT_TRACE2_EVENT,"utf8").trim().split("\n").map(line => JSON.parse(line)).filter(e => e.event === "start");
+const count = ref => reads.filter(e => files.some(path => e.argv.includes(ref + ":" + path))).length;
+if (copies !== 6 || count(sha)!==4 || count("HEAD")!==4) throw Error(JSON.stringify({copies,pinned:count(sha),floating:count("HEAD")}));
+' && ok "own proof copies restore binary originals, reuse pinned bytes only within one proof and reread moving refs" || bad "proof copy base reads"
 # STAGE-A (not yet run): expected string derived by reading the code on 2026-11-22.
 # CHANGE-PROOF (proof_rerun.ts failsWithoutChange readersCount): a step that only reads a file is the proof only when readers count (a change with no code file).
 CPF="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
@@ -2754,6 +2788,11 @@ EOS
 import glob, json, subprocess, sys
 runs = glob.glob(sys.argv[1] + "/.loki/runs/e10-*")
 r = json.load(open(runs[-1] + "/receipt.json"))
+events = [json.loads(line) for line in open(runs[-1] + "/events.jsonl") if line.strip()]
+if r["resumed"]:
+    resume = next(e for e in events if e["type"] == "run.resumed")
+    prior = resume["data"]["previous_stop"]
+    assert prior["trigger"] == "missing_completion" and prior["last_stage"] and prior["last_seq"] < resume["seq"]
 files = subprocess.run(["git", "-C", sys.argv[1], "diff", "--name-only", r["base_sha"], r["head_sha"]], capture_output=True, text=True).stdout.split()
 print(len(runs), r["verdict"], str(r["resumed"]).lower(), ",".join(files) or "none")
 PY

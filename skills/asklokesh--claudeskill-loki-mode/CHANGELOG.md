@@ -5,6 +5,92 @@ All notable changes to Loki Mode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v13.156.0 - Find affected repositories and compare candidate fixes
+
+### Follow a change through an application
+
+- In Hub, open Repositories > Applications, reopen a saved application and select a changed repository. Review declared consumers, indexed revisions, configured checks and visible work. For a matching local checkout, New work rechecks the selection and opens the existing form.
+- Preview one unresolved question for your existing ticket or PR. Copy review checks the indexed snapshot again. The CLI comparison also returns a `reviewBrief` for a team decision. Both omit repository names. Nothing is posted automatically.
+- Migration 0071 preserves the initial indexed commits for newly completed imports. Administrators can review and confirm all indexed commits for older applications or after changes, keeping the YAML and revision history. A YAML edit cannot silently reset the baseline.
+
+### Compare fixes against the same outcome
+
+- Use `loki workspace compare` with an operator-owned probe, a baseline and two to six candidate checkout sets. Only changes that reproduce the failing outcome and pass every declared check are ranked. The report shows measured changes per file, keeps ties and can return no eligible fix.
+- Add `--isolate-changes` to a local factory replay to replace each changed repository with its earlier version one at a time. Review changes that appear unnecessary before removing them. Separate reversions do not prove that several changes can be removed together.
+- The comparisons run trusted local code. They grant no merge or deployment permission. For examples and limits, see docs/FACTORY-REPLAY.md.
+
+### Save a project provider
+
+- The installation guide and settings help now show the working command, `loki config set provider NAME`. An explicit flag or environment setting still takes precedence.
+
+## v13.155.0 - Connect an application and compare a historical incident
+
+### Connect repositories together
+
+- In Hub, open Repositories > Applications. Review the repositories visible to the signed-in host, then connect the eligible selection in one action. The Hub records the shared configuration and indexed commits. It leaves the repositories unchanged.
+- Review, edit and download factory.yaml. Configuration revisions belong to the reviewed selection. Stale or conflicting revisions need a new review. This release adds database migration 0070 for application records.
+
+### Inspect what a change affects
+
+- Use `loki workspace factory factory.yaml --root ./checkouts --changed owner/repo` to see declared service dependencies alongside local evidence. Supply the previous digest with `--expect` to detect drift.
+- Add `--replay incident.json` to compare supplied baseline and candidate checks against the current checkout revisions. Missing, skipped and inconsistent checks hold the comparison. See docs/FACTORY-REPLAY.md.
+- The supported Open Factory Spec 0.2.0 root subset is for observation and planning. It grants no writes. Replay compares supplied records and does not itself establish test provenance, authorize merges or change live services.
+
+### Run local checks and review rollout options
+
+- Use an explicitly chosen local operator script with `--before DIR --probe /absolute/path/check.sh` to run the same assertions on two checkout sets. Only run trusted code. The profile cannot choose the executable. The supplied-record mode remains available separately.
+- Use `--qualify FILE` to compare matched model trials including retries and failed spend. Use `--delivery FILE` to check reported consumer coverage and intermediate release and reversal states. These reports do not change model settings or deploy software.
+
+## v13.154.0 - New files, local Pi edits and verification diagnostics
+
+### Make a focused edit
+
+- Use `loki edit --bounded --create src/report.py "write the report module"` to create one named source file in an existing source directory. Start in a clean, small repository. Inspect the unstaged file and run your tests.
+- Bounded edits can use an experimental local Pi connection. Set `LOKI_PROVIDER=pi`, `LOKI_EDIT_MODEL` to the exact served model and `OPENAI_BASE_URL` to your local streaming endpoint at `http://127.0.0.1:PORT/v1`. This mode uses no tools and requires an independent check. Claude Code remains the default.
+- Regular edit summaries count new untracked files, include reported model IDs and leave unavailable model costs unknown.
+
+### Reduce verification overhead
+
+- On macOS, verification checks which eligible processes still hold a working file without scanning every process. Repeated proof commands reuse encoded arguments within each call.
+- The release regression suite limits simultaneous jobs on macOS by default and records the run, last available stage, elapsed time and worker settings when a case times out. Explicit test settings still take precedence. A timeout remains an invalid result.
+
+## v13.153.0 - Smaller edits and more reliable verification
+
+### Try one bounded edit
+
+- Run `LOKI_EDIT_MODEL=haiku loki edit --bounded "describe the edit"` at the root of a clean Git repository. This opt-in Claude Code path sends up to 32 KiB of tracked source and test context for one tool-free response. It applies only unambiguous replacements in existing source files.
+- The command returns JSON with the model, reported cost when available, elapsed time and included paths. A patch is explicitly unverified. Review the diff and run independent tests before merging. Normal Loki workflows are unchanged.
+
+### Keep independent checks working
+
+- Verification copies can reuse the same immutable base file bytes within one proof. Every copy still runs its own checks.
+- Node checks that refer to supported checkout aliases retain those references when run again in another copy. Loki still rejects a wrong result.
+- A command with an explicit finite deadline can now finish reporting a timeout even if an output stream or process notification never closes. Long runs without a deadline stay unlimited.
+
+## v13.152.0 - Pi SDK and recovery for long builds
+
+### Choose a coding provider
+
+- Claude Code remains the default. Choose OpenCode or the bundled Pi SDK with `loki provider set opencode` or `loki provider set pi`. Pi runs in a container and supports OpenAI-compatible chat and Anthropic-compatible messages endpoints, including a model server you operate.
+- If your project used the old `loki` provider, switch to `pi` and replace `LOKI_ACP_MODEL` with `LOKI_PI_MODEL`. The former Codex and Gemini agent options now report migration instructions. Model selection and the editor protocol remain separate.
+- Set `LOKI_PI_COMPACT_READS=1` to try sending a short reference for identical long reads already visible to the model. Each read still runs and the session retains the full result. This option is off by default.
+
+### Keep long jobs running
+
+- Kubernetes Jobs and KEDA ScaledJobs have no chart deadline by default. Explicit limits still apply. Check saved values for an earlier 24-hour limit. A worker renews its lease during setup and execution and records failed renewals.
+- Interrupted runs record their last stage and available stop evidence. Recovery distinguishes missing completion from a known cancellation. The benchmark keeps hidden-test passes separate from interrupted deliveries.
+
+## v13.151.0 - Clearer requirements and more reliable checks
+
+### Keep the original request intact
+
+- When an issue describes a fault, Loki keeps the original wording and shows its interpretation separately. A proposed explanation cannot add a requirement to the issue.
+
+### More reliable checks
+
+- The checker now gets instructions on its first attempt to recreate any helpers it needs in a clean workspace, exercise changed branches and check observable effects.
+- Loki matches repeated test names individually. A test that moves or changes its name can account for only one original test. This helps catch missing tests and avoids reporting lost assertions when two suites use the same name.
+
 ## v13.150.0 - Reviews cost less to start, and the checker writes checks that count
 
 ### Lower cost for the same checks

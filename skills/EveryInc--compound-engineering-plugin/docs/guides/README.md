@@ -38,7 +38,7 @@ The steps of every engineering iteration. `/ce-ideate` runs only when you need t
 
 | Skill | Description |
 |-------|-------------|
-| [`/ce-ideate`](./ce-ideate.md) | *Optional first step*: discover grounded directions worth exploring (six frames, tagged basis, adversarial cut) |
+| [`/ce-ideate`](./ce-ideate.md) | *Optional first step*: discover grounded directions worth exploring (four independent agents, a basis for every idea, a critic that tries to refute them) |
 | [`/ce-brainstorm`](./ce-brainstorm.md) | Define what something should become: one question at a time, ask only decisions, named gap lenses, requirements-only unified plan |
 | [`/ce-plan`](./ce-plan.md) | Bound execution with guardrails (U-IDs, test scenarios, automatic confidence check). WHAT decisions, not HOW code |
 | [`/ce-work`](./ce-work.md) | Execute an implementation-ready plan: figure out the HOW with code in front of you, then ship through quality gates |
@@ -70,7 +70,7 @@ Invoked when a specific need arises, not part of any chain.
 | [`/ce-explain`](./ce-explain.md) | An evidence-backed explanation of how something works and why, delivered for learning or further work; standalone teaching artifacts when useful. |
 | [`/ce-prototype`](./ce-prototype.md) | Build a throwaway prototype so someone can experience how the product should work, feel, or read, then write those decisions into an existing plan or continue into brainstorm or plan |
 | [`/ce-debug`](./ce-debug.md) | Find the root cause of broken behavior: causal chain, predictions, then an optional fix and PR handoff |
-| [`/ce-code-review`](./ce-code-review.md) | Structured review of a diff or PR: skill-local personas, confidence-gated findings, and the rules you write in `CODING_STANDARDS.md` |
+| [`/ce-code-review`](./ce-code-review.md) | Review of a diff or PR, sized to its risk: findings checked against the code, and the rules you write in `CODING_STANDARDS.md` |
 | [`/ce-doc-review`](./ce-doc-review.md) | Structured review of a requirements or plan document: findings, not a holistic verdict |
 | [`/ce-simplify-code`](./ce-simplify-code.md) | Refine changed code for reuse, quality, and efficiency, and prune low-value tests and comments, with behavior preserved |
 | [`/ce-optimize`](./ce-optimize.md) | Keep confirmed improvements to a measurable target: attribute cost or score variants |

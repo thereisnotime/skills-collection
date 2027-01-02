@@ -118,16 +118,6 @@ ARG PNPM_VERSION=10.34.10
 ARG YARN_VERSION=1.22.22
 RUN npm install -g pnpm@${PNPM_VERSION} yarn@${YARN_VERSION} --ignore-scripts
 
-# The agents Loki reaches through the Agent Client Protocol. npm ci installs exactly
-# what docker/agents/package-lock.json names and refuses a package whose sha512 is
-# not the one written there, so a pin is a version and a checksum. No install
-# script runs.
-WORKDIR /opt/loki-agents
-COPY docker/agents/package.json docker/agents/package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
-    && node_modules/.bin/codex-acp --version \
-    && node_modules/.bin/gemini --version
-
 #-------------------------------------------------------------------------------
 # Stage 2: Runtime - Minimal production image
 #-------------------------------------------------------------------------------
@@ -213,13 +203,6 @@ RUN ln -sf /usr/lib/node_modules/pnpm/bin/pnpm.cjs /usr/bin/pnpm \
     && ln -sf /usr/lib/node_modules/yarn/bin/yarn.js /usr/bin/yarn \
     && pnpm --version && yarn --version
 
-# The protocol agents, linked from their own folder so each finds its packages.
-COPY --from=builder /opt/loki-agents /opt/loki-agents
-RUN ln -sf /opt/loki-agents/node_modules/.bin/codex-acp /usr/bin/codex-acp \
-    && ln -sf /opt/loki-agents/node_modules/.bin/gemini /usr/bin/gemini \
-    && codex-acp --version \
-    && gemini --version
-
 # Validate the Claude CLI is on PATH and runnable in the runtime stage. This
 # fails the build if the copy above did not land a working binary, preventing a
 # silently dead image (mirrors the single-stage Dockerfile's `claude --version`
@@ -243,8 +226,8 @@ RUN groupadd --gid ${USER_GID} loki \
 # The labels change with every release, so they come after the layers that do not: a rebuild for a new
 # Loki (a session image must be this Loki's own) then takes the tools from the build cache.
 LABEL maintainer="Lokesh Mure"
-LABEL version="13.150.0"
-LABEL org.opencontainers.image.version="13.150.0"
+LABEL version="13.156.0"
+LABEL org.opencontainers.image.version="13.156.0"
 LABEL description="Security-hardened sandbox for Loki Mode by Autonomi"
 LABEL url="https://www.autonomi.dev/"
 LABEL org.opencontainers.image.source="https://github.com/asklokesh/loki-mode"

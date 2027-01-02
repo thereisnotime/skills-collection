@@ -315,6 +315,157 @@ await leg("V3: a list with nothing to add says so, and no size is claimed when n
   ok(said === "1 listed. 0 to add, 1 already here.", said);
   ok(diskText({ need_kb: 0, free_kb: 1000 }) === null, String(diskText({ need_kb: 0, free_kb: 1000 })));
 });
+await leg("The connect route decides import access and the picker reflects only the loaded application", async () => {
+  const { ReposAddMany, loadedApplication } = await import(join(ui, "src/components/ReposAddMany.tsx"));
+  for (const caps of [null, { act: false }, { act: true }]) {
+    const wait = draw(ReposAddMany, { caps, onAdded: noop });
+    ok(wait.includes("Checking application access") && !wait.includes("Review repositories"), "work controls must not decide import access: " + wait);
+  }
+  const id = "km-000000000123", saved = [{ id, name: "Checkout", count: 1 }];
+  ok(loadedApplication(saved, null) === "", "a restored pending ID must leave the single saved option selectable");
+  ok(loadedApplication(saved, { id, factory: { state: "preview" } }) === "", "a preview is not a saved app");
+  ok(loadedApplication(saved, { id, factory: { state: "done" } }) === id, "a saved app should be selected once loaded");
+  ok(loadedApplication([], { id, factory: { state: "done" } }) === "", "a missing application must not stay selected");
+});
+await leg("The application preview belongs to this exact import, mode, revision and review", async () => {
+  const { applicationPreview, applicationSaved } = await import(join(ui, "src/lib/connect_many.ts"));
+  const { ApplicationSettings } = await import(join(ui, "src/components/ReposAddMany.tsx"));
+  const rec = { id: "km-000000000123", review_token: "reviewed" };
+  const factory = { ...rec, name: "Checkout", repositories: ["acme/order", "acme/pay"], scopeRef: "hub/tenant/list",
+    yaml: "name: Checkout", state: "preview", effectiveMode: "observe", requestedMode: "observe",
+    revision: "revision-1", previous_revision: null, warnings: [], edges: [{ from: "acme/order", to: "acme/pay", contract: "order-events" }] };
+  const listing = { ...rec, factory };
+  ok(applicationPreview(listing, null) === factory, "default preview was unavailable");
+  ok(applicationPreview(rec, null) === null, "old Hub incorrectly enabled policy actions");
+  const saved = { ...factory, state: "done" }, reviewed = { ...factory, previous_revision: saved.revision, revision: "revision-2" };
+  const current = { ...rec, factory: saved };
+  ok(applicationSaved(current, factory) && !applicationSaved(listing, factory), "an unsaved preview cannot count as a saved policy");
+  for (const patch of [{ yaml: "name: Changed" }, { revision: "other" }, { scopeRef: "other" }, { id: "other" }]) {
+    ok(!applicationSaved({ ...rec, factory: { ...saved, ...patch } }, factory), "wrong saved application accepted");
+  }
+  ok(applicationPreview(current, null) === null && applicationPreview(current, reviewed) === reviewed, "saved policy reused as a preview");
+  for (const change of [{ id: "km-other" }, { review_token: "other" }, { scopeRef: "other" }, { previous_revision: "stale" },
+    { state: "running" }, { effectiveMode: "merge" }]) {
+    ok(applicationPreview(current, { ...reviewed, ...change }) === null, "stale preview accepted " + JSON.stringify(change));
+  }
+  const view = (policy: unknown) => draw(ApplicationSettings, { policy, draft: null, disabled: false, onEdit: noop, onReset: noop });
+  const first = view(factory), done = view(saved), held = view({ ...factory, requestedMode: "merge", state: "held", error: "Missing source" });
+  ok(first.includes("Observe only") && first.includes("Generated from this list") && first.includes("2 repositories") && !first.includes("Saved in this Hub"), first);
+  ok(done.includes("Saved in this Hub") && done.includes("revision-1"), done);
+  ok(done.includes("Provides order-events to acme/pay") && done.includes("--changed acme/order"), done);
+  ok(view({ ...factory, edges: [] }).includes("Other consumers may still exist"), "an empty graph cannot imply no impact");
+  ok(held.includes("Missing source") && held.includes("import needs attention") && held.includes("requests merge"), held);
+});
+await leg("Only a fresh application can be renamed in the form. Service settings and evidence remain distinct.", async () => {
+  const { namedStarter } = await import(join(ui, "src/lib/connect_many.ts"));
+  const { ApplicationSettings } = await import(join(ui, "src/components/ReposAddMany.tsx"));
+  const { starterFactoryYaml, parseFactoryYaml } = await import(join(ROOT, "loki-ts/src/factory.ts"));
+  const repositories = ["acme/order", "acme/pay"], scopeRef = "hub/tenant/list", name = "Checkout";
+  const yaml = starterFactoryYaml(name, repositories, scopeRef);
+  const policy = { name, repositories, scopeRef, yaml, state: "preview", previous_revision: null, warnings: [],
+    revision: "revision-1", edges: [], effectiveMode: "observe", requestedMode: "observe" };
+  const label = 'Checkout "$&": #2';
+  const renamed = namedStarter(policy, label);
+  const parsed = parseFactoryYaml(renamed);
+  ok(parsed.name === label && parsed.scopeRef === scopeRef && parsed.repositories.join() === repositories.join(), "only the root name may change");
+  ok(renamed.slice(renamed.indexOf("repositories:")) === yaml.slice(yaml.indexOf("repositories:")), "preserve generated fields exactly");
+  for (const change of [{ state: "done" }, { previous_revision: "a" }, { yaml: yaml + "name: other\n" }, { yaml: "# Custom\n" + yaml }])
+    ok(namedStarter({ ...policy, ...change }, "Other") === null, "saved or unexpected YAML must remain untouched");
+  const planning = { branches: { integration: "trunk", supported: ["release/2.7"] }, versions: { serviceVersion: "semver", releaseMode: "independent" },
+    services: { api: { repo: "acme/order" }, client: { repo: "acme/pay", branchMap: { integration: "develop", supported: [] }, versionScheme: "calver" } },
+    verification: { checks: { once: { repo: "acme/order", kind: "outcome", assertion: "Refund exactly once" },
+      optional: { repo: "acme/order", kind: "integration", assertion: "Report totals" } } },
+    changes: { hotfix: { proofRefs: ["once"], requireReproduction: true, approvalRef: "owners" } } };
+  const view = (draft: unknown) => draw(ApplicationSettings, { policy: { ...policy, planning }, draft, disabled: false, onName: noop, onEdit: noop, onReset: noop });
+  const first = view(null);
+  for (const line of ["Application name", "Application branches · trunk · Maintenance release/2.7", "Service branches · develop · No maintenance branches",
+    "Service version · calver", "Refund exactly once", "Required for hotfix", "Reproduction required", "Approval from owners", "No change type requires this check", "have not run"])
+    ok(first.includes(line), line + " missing. " + first);
+  const manual = view({ text: yaml + "# custom", checked: null });
+  ok(!manual.includes("Application name") && !manual.includes("Refund exactly once"), "manual YAML hides the name control and stale rules");
+});
+await leg("Application impact stays on the reviewed revision and only opens a unique, current checkout", async () => {
+  const { reviewedOverview, workDestination } = await import(join(ui, "src/lib/connect_many.ts"));
+  const { OverviewDetails } = await import(join(ui, "src/components/ApplicationOverview.tsx"));
+  const order = ["acme/orders", "acme/store", "acme/help"];
+  const policy = { id: "km-000000000123", state: "done", effectiveMode: "observe", revision: "r1", repositories: order, order, warnings: [],
+    edges: [{ from: order[0], to: order[1], contract: "orders" }], planning: { changes: { hotfix: { proofRefs: ["once"] } } } };
+  const repositories = order.map((repository, i) => ({ repository, indexed: "a".repeat(40), saved: "a".repeat(40), freshness: "indexed",
+    startRepo: i === 0 ? "orders-local" : null, work: i === 1 ? { all: 3, ready: 1, waiting: 1, running: 1, queued: 0, costUsd: null } : null }));
+  const view = { ...policy, repositories, changed: order[0], impact: order.slice(0, 2), next: ["Review waiting work."],
+    checks: [{ id: "once", repo: order[0], assertion: null, kind: "outcome" }] };
+  ok(reviewedOverview(policy, order[0], view) && workDestination(view) === "orders-local", "eligible local checkout missing");
+  for (const patch of [{ id: "other" }, { revision: "r2" }, { changed: order[2] }, { effectiveMode: "merge" },
+    { order: order.slice().reverse() }, { impact: [order[0]] }, { impact: order }, { impact: [order[0], order[0]] },
+    { repositories: repositories.slice(0, 2) }, { checks: [{ repo: "other/foreign" }] }])
+    ok(!reviewedOverview(policy, order[0], { ...view, ...patch }), "stale or foreign impact accepted " + JSON.stringify(patch));
+  const html = renderToStaticMarkup(createElement(OverviewDetails, { policy, view, checking: false, onStart: noop }));
+  for (const text of ["New work in acme/orders", "2 of 3 in declared impact", "2 need attention", "Cost unknown", "Work unavailable", "Matches baseline",
+    "#work/needs?repo=acme%2Fstore", "#work?repo=acme%2Fstore", "1 required by change type", "No checks ran here", "Review waiting work."])
+    ok(html.includes(text), text + " missing. " + html);
+  ok(!draw(OverviewDetails, { policy, view }).includes("New work"), "no start permission");
+  for (const patch of [{ state: "held" }, { state: "running" }, ...[null, "../orders", "other/checkout"].map(startRepo =>
+    ({ repositories: [{ ...repositories[0], startRepo }, ...repositories.slice(1)] }))])
+    ok(workDestination({ ...view, ...patch }) === null, "invalid work destination");
+  for (const patch of [{ freshness: "stale" }, { freshness: "changed" }, { freshness: "unknown" }, { freshness: "missing" }, { saved: null },
+    { startRepo: "orders-local" }, { indexed: "b".repeat(40) }, { indexed: "0".repeat(40), saved: "0".repeat(40) }]) {
+    const blocked = { ...view, repositories: [repositories[0], { ...repositories[1], ...patch }, repositories[2]] };
+    ok(!workDestination(blocked) && !draw(OverviewDetails, { policy, view: blocked, onStart: noop }).includes("New work"), "ambiguous checkout or impact");
+  }
+});
+await leg("Comparison baseline review requires every source and does not update a policy on view", async () => {
+  const { canReviewBaseline } = await import(join(ui, "src/lib/connect_many.ts"));
+  const { OverviewDetails } = await import(join(ui, "src/components/ApplicationOverview.tsx"));
+  const order = ["a/web", "a/api"];
+  const policy = { id: "km-000000000123", revision: "r1", review_token: "reviewed", effectiveMode: "observe", state: "done",
+    repositories: order, order, warnings: [], edges: [] };
+  const before = "a".repeat(40), after = "b".repeat(40);
+  const changed = { repository: order[0], freshness: "changed", saved: before, indexed: after, work: null };
+  const other = { repository: order[1], freshness: "unknown", saved: null, indexed: before, work: null };
+  const view = { ...policy, changed: order[0], impact: [order[0]], repositories: [changed, other], checks: [], next: [], baseline_token: "snapshot" };
+  let writes = 0;
+  const controls = { policy, view, onBaseline: () => writes++, folderImport: true };
+  const html = draw(OverviewDetails, controls);
+  ok(canReviewBaseline(policy, view) && html.includes("Review comparison baseline") && html.includes("Changed since baseline") &&
+    html.includes("verified Git host") && !html.includes("Confirm comparison baseline") && !writes, html);
+  const indexed = view.repositories.map(r => ({ ...r, freshness: "indexed", saved: r.indexed }));
+  for (const patch of [{ baseline_token: null }, { state: "held" }, { revision: "old" }, { repositories: indexed },
+    ...[{ indexed: null }, { indexed: "0".repeat(40) }, { freshness: "stale" }, { freshness: "missing" }].map(p =>
+      ({ repositories: [changed, { ...other, ...p }] }))]) {
+    const invalid = { ...view, ...patch };
+    ok(!canReviewBaseline(policy, invalid) && !draw(OverviewDetails, { ...controls, view: invalid }).includes("Review comparison baseline"),
+      "ineligible comparison baseline " + JSON.stringify(patch));
+  }
+});
+await leg("Ticket review uses only indexed revisions, counts and one question, with no customer text", async () => {
+  const { ticketReview } = await import(join(ui, "src/lib/connect_many.ts"));
+  const { OverviewDetails } = await import(join(ui, "src/components/ApplicationOverview.tsx"));
+  const privateText = "@someone https://example.com/private /secret token: private";
+  const order = ["a/web", "local/secret", privateText], saved = "a".repeat(40), indexed = "b".repeat(40);
+  const policy = { id: "km-000000000123", revision: "c".repeat(64), effectiveMode: "observe", state: "done", repositories: order,
+    order, warnings: [privateText], yaml: privateText, name: privateText, edges: [{ from: order[0], to: order[1], contract: privateText }],
+    planning: { changes: { feature: { proofRefs: [privateText] } } } };
+  const repositories = order.map(repository => ({ repository, startRepo: null, saved, indexed: saved, freshness: "indexed",
+    work: { all: 0, waiting: 0, ready: 0, costUsd: 187.04 } }));
+  const view = { ...policy, repositories, changed: order[0], impact: order.slice(0, 2), next: [privateText], baseline_token: privateText,
+    checks: [{ id: privateText, repo: order[0], kind: privateText, assertion: privateText }, { id: "other", repo: order[2] }] };
+  const summary = ticketReview(policy, view);
+  ok(summary.includes("2 of 3") && summary.includes("1 declared, 1 required") && summary.includes("None run by this review") &&
+    summary.includes(saved) && summary.includes(policy.revision) && summary.includes("No approval granted") &&
+    summary.includes("index snapshot only") && summary.split("?").length === 2 && !/[@/]|secret|private|187|token/.test(summary), summary);
+  const review = (patch: object) => ticketReview(policy, { ...view, repositories: [repositories[0], { ...repositories[1], ...patch }, repositories[2]] });
+  ok(review({ indexed, freshness: "changed" }).includes("indexed change in R2") &&
+    review({ saved: null, freshness: "unknown" }).includes("baseline for R2") &&
+    review({ indexed: privateText, freshness: "stale" }).includes("refreshing its index") &&
+    !review({ indexed: privateText, freshness: "stale" }).includes("@someone"), "commit or index guidance");
+  ok(ticketReview(policy, { ...view, checks: [] }).includes("Which outcome check") &&
+    ticketReview(policy, { ...view, changed: order[1], impact: [order[1]], checks: [{ id: "safe", repo: order[1] }] }).includes("downstream consumers"),
+    "check and graph ambiguity");
+  ok(ticketReview(policy, { ...view, revision: "stale" }) === null && ticketReview(policy, { ...view, impact: [order[0]] }) === null,
+    "invalid scope or version");
+  const html = draw(OverviewDetails, { policy, view });
+  ok(html.includes("No matching work") && html.includes("Review for a ticket or PR") && !html.includes("Copy review") && !html.includes(summary), "collapsed preview");
+});
 await leg("V4: the page to open after sign-in is kept up to the length the sign-in route keeps", async () => {
   const { parseQuery } = await import(join(ui, "src/lib/router.ts"));
   const to = "montrics?open=" + "x".repeat(400);

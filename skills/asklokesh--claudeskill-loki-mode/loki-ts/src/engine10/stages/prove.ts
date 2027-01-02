@@ -7,7 +7,7 @@
 // THIN-WRAP (#712): runProofAuthor below is the independent proof session of the implement stage's thin route; implement imports it, so the same rule
 // keeps this file from importing implement.ts back.
 import { checkerPin } from "../../runner/router/policy.ts";
-import { cmdSilenceS, defaultBudgetsOn, MAX_TIMER_MS, noProgressRounds } from "../types.ts";
+import { armTimer, cmdSilenceS, defaultBudgetsOn, noProgressRounds } from "../types.ts";
 import { createHash } from "node:crypto";
 import { maskFilesIn } from "../session.ts";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -274,7 +274,7 @@ export async function runPass(root: string, dir: string, out: string, ids: strin
   const live: LivePass = { pgid: proc.pid, dir, root, tmp, out, env, before: files, scratch, values }; LIVE.add(live);
   let cut = false, endpoints: PassResult["endpoints"] = [], skipped: string | null = null, done = false;
   const stop = (): void => { cut = true; killGroup(proc.pid, "SIGKILL"); };
-  const timer = setTimeout(stop, Math.min(MAX_TIMER_MS, Math.max(1, passS) * 1000)); // a pass with no limit (Infinity) waits the longest a timer can (Bun fires a longer delay at once)
+  const timer = armTimer(stop, Math.max(1, passS) * 1000);
   if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
   void proc.exited.then(() => { done = true; });
   try {
@@ -287,7 +287,7 @@ export async function runPass(root: string, dir: string, out: string, ids: strin
       writeFileSync(join(out, "go"), skipped ? "skip\n" : "run\n");
     }
     await proc.exited;
-  } finally { clearTimeout(timer); signal.removeEventListener("abort", stop); killGroup(proc.pid, "SIGKILL"); }
+  } finally { timer.clear(); signal.removeEventListener("abort", stop); killGroup(proc.pid, "SIGKILL"); }
   if (!existsSync(join(out, "driver.done")) && !existsSync(join(out, "teardown.exit"))) { // teardown always runs, even after a cut or an abort
     const t = Bun.spawn(withScratchMarker(scratch, ["bash", "-c", DRIVER, "loki-prove-driver", "teardown", out, ...limArgs(teardownS), dir]), { cwd: root, env, stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true });
     const tt = setTimeout(() => killGroup(t.pid, "SIGKILL"), (teardownS + 5) * 1000);
@@ -530,11 +530,11 @@ export function proveTable(prove: unknown): string[] {
 // A fresh session that never saw the author's reply writes the same loki-proof.sh contract the author used to write, so Loki's own re-run, the base
 // comparison, the without-change run and the receipt read it unchanged. It may not change the repository: every path it changed is put back and listed.
 // The prove stage above (LOKI_E10_PROVE) is a different session and stays off.
-export const PROOF_AUTHOR_ROLE = "You did not write this change. Write the checks that decide whether it does what the issue asks.";
+export const PROOF_AUTHOR_ROLE = "You did not write this change. Write the checks that decide whether it does what the issue asks. Exercise each changed branch through a real entry point. If a function returns nothing, assert its observable effect. Include a nearby wrong behavior your check must reject and an unchanged case it must preserve. Keep inferred risks separate from stated requirements.";
 export const PROOF_AUTHOR_RULES = "Take what each check expects from the issue's line and from the code that calls the product, never from what the changed code currently returns. Do not change, add or delete any file in the repository: Loki restores every such change and reports it. Run your script until every failure left is a fault of the product, not of the script. End with one line per such failure: PRODUCT FAILS <item number>: <the command or request> | <what it returned> | <what the issue line requires>. Then finish with LOKI_DONE.";
 // PROOF-WRITE (speed): on 3 of 3 FireLater#79 seeds the prover put its whole script in a shell heredoc, the host guard refused it, and it wrote the script
 // again with Write (70 to 91 s each). The guard stays; the brief says which tools to use.
-export const PROOF_WRITE_LINE = "Write the script file with the Write tool and change it with the Edit tool. Do not put the script's text inside a shell command (a heredoc, a redirect, python or sed): such a command is refused and the text has to be written again. Copying a file with cp is fine.";
+export const PROOF_WRITE_LINE = "Write the script file with the Write tool and change it with the Edit tool. Do not put the script's text inside a shell command (a heredoc, a redirect, python or sed): such a command is refused and the text has to be written again. Copying a repository file with cp is fine. Loki reruns loki-proof.sh in fresh scratch. Create each custom helper, fixture and config under $1 inside the script on every run. Embed the contents with Write. In loki-probe.sh, each loki_call must run on its own without custom helper files. Put any inline program in the call itself.";
 /** RELEASE A: Loki counts a check as proof only when, run on the code without the change, it starts and reports a wrong result (proof_rerun.ts ownProofOf);
  *  a check that fails there only because something the change adds is missing proves nothing. The prover is told so, so its checks can count. */
 export const PROOF_WITHOUT_CHANGE_LINE = "Loki also runs your script on the code as it was before the change. A check proves the change only when it starts there, runs and reports a result the issue's line does not accept. A check that fails there only because something the change adds is missing (an import, a function, a command, a file or a route) proves nothing. So reach what is new through what already existed before the change wherever the issue allows it (an existing command, page, route or public function), and check the result the line asks for. Loki also compares the command of each check and the bytes of every scratch file it names: a build of the product has other bytes on each code, so never name one in a check's command. Let the script you run find it itself.";
@@ -543,7 +543,7 @@ export const PROOF_WITHOUT_CHANGE_LINE = "Loki also runs your script on the code
 export const PROOF_ONE_WHOLE_RUN_LINE = "Loki runs your whole script itself when you finish, on the change and on the code before it. Run the whole script yourself until one run has no failure of the script's own. After that run, when you change a check, do not start another whole run only to see the same result: Loki's run is that run.";
 export const PROOF_CHANGE_LEAD = "Loki read from git which files this change touches. The list says where to look. What to prove is what the issue asks, line by line, never what the code does.";
 /** VALUE ASK: the probe. It names calls only; proof_rerun.ts tellingCalls picks among them and stages/blind.ts readers, which never see the change, say what each must give. A function: proof_rerun.ts loads this file before its own constants. */
-export const proofProbeLine = (): string => `Also leave a second script at $LOKI_SCRATCH/${PROBE_SCRIPT}: Loki runs its calls to find those that tell the change from a wrong version of it, and asks others what they must give. It sources the same helper by the same path and has one line \`loki_call <item number> <command...>\` for each call: several different inputs for each numbered item, its limits and the cases its words cover as well as its example. Each command stands by itself (it starts what it needs, from $LOKI_REPO, the repository's folder), reaches the product and prints only what that gives, as JSON when it is a value of a program, so a text keeps its quotes. Write no expected value in it.`;
+export const proofProbeLine = (): string => `Also leave a second script at $LOKI_SCRATCH/${PROBE_SCRIPT}: Loki runs its calls to find those that tell the change from a wrong version of it, and asks others what they must give. It sources the same helper by the same path and has one line \`loki_call <item number> <command...>\` for each call: several different inputs for each numbered item, its limits and the cases its words cover as well as its example. Loki replays the command and its working directory in a fresh shell. Use $LOKI_REPO directly or paths relative to it, without setup variables. Each command stands by itself, reaches the product and prints only what that gives, as JSON when it is a value of a program, so a text keeps its quotes. Write no expected value in it.`;
 /** The paths of the change as a block of data for the prover, or null when nothing changed. A name with a control character or a line break is left out and
  *  counted; a name equal to a block marker is prefixed so it cannot close the block. */
 export function changeFacts(pre: ReturnType<typeof snapshotDiff>): string | null {

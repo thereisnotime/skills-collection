@@ -16,13 +16,15 @@ import { budgetStart, parseCapUsd, resolveCap, unenforceableNote } from "../e10e
 import { resolveRunProvider } from "../runner/state.ts";
 import { agentModelVar, unsupportedProviderMessage, VALID_PROVIDERS } from "../runner/types.ts";
 import { canonicalSessionPin } from "../util/claude_model.ts";
-import { checkoutOf, reviewSources, inferEdges, localRoots, orderRepos, REF_RE } from "./select.ts";
+import { checkoutOf, reviewSources, factoryDependencies, orderByDependencies, inferEdges, localRoots, orderRepos, REF_RE } from "./select.ts";
 import type { RepoEntry } from "./config.ts";
 import { loadSchema, loadWorkspaces, unusedKeys, workspaceEnabled } from "./config.ts";
 import type { Workspaces } from "./config.ts";
 
 const say = (s: string): void => { process.stdout.write(`${s}\n`); };
-const USAGE = `Usage: loki workspace list | show <name> | infer <name> | impact <name> <owner/repo> [--json] | run <name> <owner/repo#N | task text> | status [<run-id>]
+const USAGE = `Usage: loki workspace factory <factory.yaml> [--root DIR] [--changed owner/repo] [--expect DIGEST] [--replay FILE | --before DIR --probe FILE [--isolate-changes]] [--qualify FILE] [--delivery FILE]
+  loki workspace compare <factory.yaml> --before DIR --probe FILE --candidate NAME DIR --candidate NAME DIR [--expect DIGEST]
+  loki workspace list | show <name> | infer <name> | impact <name> <owner/repo> [--json] | run <name> <owner/repo#N | task text> | status [<run-id>]
 Run options: --no-pr | --pr, --fresh, --parallel N, --max-cost USD (or --budget or --budget-limit),
   --provider NAME, --session-model TIER | --model NAME, --brief TEXT | -- TEXT
 Use --no-pr to keep changes on local branches. Issue lookup, missing clones and provider calls may still use the network.
@@ -336,10 +338,154 @@ export function status(baseDir: string, runId: string | null, say: (s: string) =
   return 0;
 }
 
+// A factory root supplies inventory and dependency declarations only. Operator
+// settings and permissions never come from the document being inspected.
+async function factoryCommand(args: readonly string[], compare = false): Promise<number> {
+  const { parseFactoryYaml, MAX_FACTORY_BYTES } = await import("../factory.ts");
+  const { approvedSlugOnHost } = await import("../util/code_host.ts");
+  const { createHash } = await import("node:crypto");
+  const { realpathSync, lstatSync } = await import("node:fs");
+  const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+  const flags = new Map<string, string>();
+  const candidates = new Map<string, string>();
+  const file = args[0];
+  if (!file || file.startsWith("-")) { say(USAGE); return 2; }
+  for (let i = 1; i < args.length; i++) {
+    const key = args[i]!;
+    if (compare && key === "--candidate") {
+      const label = args[++i], dir = args[++i];
+      if (!label || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(label) || candidates.has(label) ||
+          !dir || dir.startsWith("--") || candidates.size >= 6) { say(USAGE); return 2; }
+      candidates.set(label, dir);
+      continue;
+    }
+    if (compare && !["--before", "--probe", "--expect"].includes(key)) { say(USAGE); return 2; }
+    if (key === "--isolate-changes" && !flags.has(key)) {
+      flags.set(key, "true");
+      continue;
+    }
+    const value = args[++i];
+    if (!["--root", "--changed", "--expect", "--replay", "--before", "--probe", "--qualify", "--delivery"].includes(key) || !value || value.startsWith("--") || flags.has(key)) {
+      say(USAGE); return 2;
+    }
+    flags.set(key, value);
+  }
+  const read = () => {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size > MAX_FACTORY_BYTES) throw new Error("Expected a regular factory.yaml up to 256 KiB.");
+    return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file));
+  };
+  try {
+    const raw = read(), factory = parseFactoryYaml(raw);
+    const { profile, repositories, name, warnings } = factory;
+    const root = flags.get("--root");
+    const base = root ? realpathSync(root) : null;
+    const seed = flags.get("--changed");
+    if (seed && !repositories.includes(seed)) throw new Error("The changed repository is outside this application.");
+    const { dependencies, edges } = factoryDependencies(repositories, profile.services ?? {}, profile.contracts ?? {});
+    const members = (base: string | null) => repositories.map(repo => {
+      const after = dependencies[repo]!;
+      if (!base) return { repo, after, path: undefined };
+      const choices = [join(base, repo), join(base, basename(repo))].filter(p => existsSync(join(p, ".git")));
+      if (choices.length !== 1 || realpathSync(choices[0]!) !== choices[0]) throw new Error("Use one non-linked checkout under --root for " + repo);
+      return { repo, after, path: choices[0]! };
+    });
+    const repos = members(base);
+    const ordered = base ? orderRepos({ repos }) : orderByDependencies(repos);
+    const inspect = (entries = ordered) => entries.map(({ repo, path }) => {
+      if (!path) return [repo, null];
+      const origin = safeGitSpawn(path, ["config", "--local", "--get-all", "remote.origin.url"], { encoding: "utf8" });
+      const top = safeGitSpawn(path, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
+      if (origin.status !== 0 || top.status !== 0 || top.stdout.trim() !== path || realpathSync(path) !== path ||
+          approvedSlugOnHost(origin.stdout)?.toLowerCase() !== repo.toLowerCase()) throw new Error("Checkout identity mismatch for " + repo);
+      const head = cleanHead(path);
+      if (!head) throw new Error("Missing or modified tracked revision for " + repo);
+      // Candidate comparison checks a stricter inventory in versions() on every snapshot.
+      if (!compare && flags.has("--probe")) {
+        const untracked = safeGitSpawn(path, ["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory"], { encoding: "utf8" });
+        if (untracked.status !== 0 || untracked.stdout) throw new Error("Probe needs clean checkouts without untracked files: " + repo);
+      }
+      return [repo, head];
+    });
+    if (compare) {
+      const before = flags.get("--before"), probe = flags.get("--probe");
+      if (!before || !probe || candidates.size < 2) { say(USAGE); return 2; }
+      const { compareCandidates } = await import("./candidates.ts");
+      const comparison = await compareCandidates({
+        raw, read, before, probe, candidates, expect: flags.get("--expect"),
+        snapshot: dir => {
+          const rows = orderRepos({ repos: members(realpathSync(dir)) });
+          return { dirs: Object.fromEntries(rows.map(e => [e.repo, e.path!])), revisions: inspect(rows) };
+        },
+      });
+      say(JSON.stringify(comparison, null, 2));
+      return comparison.preferred.length ? 0 : 1;
+    }
+    const revisions = inspect();
+    const impact = seed && base ? workspaceImpact(name, seed, { repos }) : undefined;
+    if (impact?.preview.unconfirmed.length || raw !== read() || JSON.stringify(revisions) !== JSON.stringify(inspect()))
+      throw new Error("Application inputs changed during inspection. Replan.");
+    const hit = new Set(seed ? [seed] : repositories);
+    for (const { repo, after } of ordered) if (after?.some(d => hit.has(d))) hit.add(repo);
+    const services = Object.entries(profile.services ?? {}).map(([id, service]) => ({
+      id, repo: service.repo, path: service.path ?? ".", branches: service.branchMap ?? profile.branches ?? null,
+      version: service.versionScheme ?? profile.versions?.serviceVersion ?? null,
+    }));
+    const unresolved = Object.entries(profile.contracts ?? {}).map(([contract, c]) =>
+      ({ contract, coverageRef: c.coverageRef ?? null, replayEvidenceRef: c.replayEvidenceRef ?? null }));
+    const report = { application: name, scope: factory.scopeRef, requestedMode: factory.requestedMode, effectiveMode: "observe",
+      config: sha(raw), revisions, services, edges, changed: seed ?? null,
+      declaredImpact: ordered.filter(e => hit.has(e.repo)).map(e => e.repo),
+      checkScope: repositories, unresolved, observedImpact: impact?.preview ?? null,
+      topology: { workspaces: { [name]: { repos: ordered } } },
+      warnings: [...warnings, "Planning only. Consumer coverage, deployment state, checks and permissions are unverified. Verify the entire scope."],
+    };
+    const digest = sha(JSON.stringify(report));
+    if (flags.has("--expect") && (!base || digest !== flags.get("--expect"))) throw new Error("Application plan changed or --root missing. Replan.");
+    const evidence = flags.get("--replay"), cohort = flags.get("--qualify"), rollout = flags.get("--delivery");
+    const probe = flags.get("--probe"), prior = flags.get("--before");
+    if (!!probe !== !!prior || (probe && evidence)) throw new Error("Use --before with --probe instead of --replay.");
+    const isolate = flags.has("--isolate-changes");
+    if (isolate && !probe) throw new Error("--isolate-changes requires --before and --probe.");
+    if ((evidence || cohort || rollout || probe) && !base) throw new Error("Evidence comparison requires local checkouts under --root.");
+    const earlier = prior ? orderRepos({ repos: members(realpathSync(prior)) }) : null;
+    const initial = earlier && inspect(earlier);
+    const dirs = (rows: RepoEntry[]) => Object.fromEntries(rows.map(e => [e.repo, e.path!]));
+    const recheck = () => {
+      if (earlier && JSON.stringify(initial) !== JSON.stringify(inspect(earlier))) throw new Error("Baseline changed during comparison.");
+      if (raw !== read() || JSON.stringify(revisions) !== JSON.stringify(inspect()))
+        throw new Error("Changed during comparison. Replan.");
+    };
+    const [replay, qualification, delivery] = await Promise.all([
+      probe && earlier && initial ? import("./replay.ts").then(m => m.runComparison(probe, raw,
+        { dirs: dirs(earlier), revisions: initial }, { dirs: dirs(ordered), revisions }, isolate ? { recheck, seed } : undefined)) :
+      evidence ? import("./replay.ts").then(m => m.evaluateReplay(evidence, raw, revisions)) : undefined,
+      cohort ? import("./qualify.ts").then(m => m.evaluateModels(cohort, raw, revisions)) : undefined,
+      rollout ? import("./delivery.ts").then(m => m.evaluateDelivery(rollout, raw, revisions)) : undefined,
+    ]);
+    if (probe || evidence || cohort || rollout) recheck();
+    // An impact seed is a hypothesis until a comparison is requested.
+    // A downstream-only change cannot prove that its producer was changed.
+    if (seed && replay?.passed && !replay.changed.includes(seed)) {
+      replay.passed = false;
+      replay.reasons.push("The --changed repository has identical baseline and candidate revisions.");
+    }
+    say(JSON.stringify({ ...report, digest, replay, qualification, delivery }, null, 2));
+    return [replay, qualification, delivery].some(r => r && !r.passed) ? 1 : 0;
+  } catch (e) {
+    if (e instanceof (await import("./replay.ts")).IncompleteIsolation)
+      say(JSON.stringify({ replay: e.diagnostic }, null, 2));
+    const why = e instanceof Error && !("code" in e) ? e.message : "Cannot read the profile or checkout.";
+    process.stderr.write((compare ? "workspace compare: " : "workspace factory: ") + why + "\n");
+    return 2;
+  }
+}
+
 /** `loki workspace ...`. Config errors exit 2; workspaces may be passed in (a test, or a caller that already read loki.yaml). */
 export async function runWorkspaceCli(argv: readonly string[], given?: Workspaces): Promise<number> {
   if (!workspaceEnabled()) { say("loki workspace is disabled (LOKI_WORKSPACES=0). Unset it to use workspaces."); return 2; }
   if (!argv.length || ["-h", "--help", "help"].includes(argv[0]!)) { say(USAGE); return argv.length ? 0 : 2; }
+  if (argv[0] === "factory" || argv[0] === "compare") return factoryCommand(argv.slice(1), argv[0] === "compare");
   // The Hub runs the scan in a bounded child. Never consult a user's
   // fallback configuration for a workspace selected in the local checkout.
   if (argv[0] === "impact" && argv.length === 4 && argv[3] === "--snapshot-json") {

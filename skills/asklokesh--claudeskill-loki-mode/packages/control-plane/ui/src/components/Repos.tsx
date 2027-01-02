@@ -123,7 +123,7 @@ export function Repos({ repos, tick, onHandIn, loading = false, error = null, on
   const available = shown ?? (counted.length ? counted : null);
   const rows = (available ?? []).filter((r) => !words || r.repo.toLowerCase().includes(words));
   const failed = err ?? error;
-  const add = <Button kind="main" icon="plus" onClick={() => { setCaps(undefined); setDlg(true); }}>Add a repository</Button>;
+  const add = <><Button onClick={() => { setCaps(undefined); setMany(true); }}>Applications</Button><Button kind="main" icon="plus" onClick={() => { setCaps(undefined); setDlg(true); }}>Add a repository</Button></>;
   const retry = useCallback(() => { setErr(null); setAgain((n) => n + 1); onRetry(); }, [onRetry]);
   // an empty list holds the button itself
   const none = !!available && !failed && !rows.length && !words && !loading;
@@ -144,7 +144,7 @@ export function Repos({ repos, tick, onHandIn, loading = false, error = null, on
           ) : !available || failed ? null : words ? <Empty icon="repo" title="No repository matches that" action={<Button onClick={() => setQ("")}>Clear the search</Button>}>Search by repository name or owner.</Empty>
           : <Empty icon="repo" title="No repository yet" action={add}>Connect a repository to see its work here.</Empty>}
       </div>
-      {many ? <Dialog title="Add many repositories" onClose={() => setMany(false)}>{caps === undefined ? <Loading what="Reading what you may add" rows={1} /> : <ReposAddMany caps={caps} onAdded={refreshedAfterImport} />}</Dialog> : null}
+      {many ? <Dialog title="Add many repositories" onClose={() => setMany(false)}>{caps === undefined ? <Loading what="Reading what you may add" rows={1} /> : <ReposAddMany caps={caps} onAdded={refreshedAfterImport} onStart={repo => { setMany(false); onHandIn(repo); }} />}</Dialog> : null}
       {dlg ? <AddDialog caps={caps} onClose={() => setDlg(false)} onAdded={(r) => setAdded((o) => [r, ...o.filter((x) => x !== r)])} onMany={() => { setDlg(false); setMany(true); }} onStart={onHandIn} /> : null}
     </>
   );

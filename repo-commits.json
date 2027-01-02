@@ -691,64 +691,64 @@
   ],
   "EveryInc--compound-engineering-plugin": [
     {
-      "sha": "8a3dd33",
-      "message": "fix(afg): report all conflicting local policy settings at once (#2300)",
+      "sha": "11dc80f",
+      "message": "chore: release main (#2307)",
+      "date": "2027-01-02",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "87c1e48",
+      "message": "fix(ce-retro): keep the fork's own Codex session id (#2303)",
+      "date": "2027-01-02",
+      "author": "Kerem"
+    },
+    {
+      "sha": "b523edf",
+      "message": "fix(ce-sweep): keep late failures in Riffrec reports (#2304)",
+      "date": "2027-01-02",
+      "author": "Kerem"
+    },
+    {
+      "sha": "7e3912e",
+      "message": "fix(review): slim ce-code-review and ce-doc-review for current models (#2305)",
+      "date": "2027-01-02",
+      "author": "Trevin Chow"
+    },
+    {
+      "sha": "501009b",
+      "message": "chore: release main (#2268)",
       "date": "2027-01-01",
-      "author": "Kieran Klaassen"
+      "author": "github-actions[bot]"
     },
     {
-      "sha": "195be44",
-      "message": "fix(afg): explain when a direct landing requires a person (#2299)",
-      "date": "2026-12-31",
-      "author": "Kieran Klaassen"
-    },
-    {
-      "sha": "0352f7c",
-      "message": "fix(afg): separate stack survey coverage from update eligibility (#2296)",
-      "date": "2026-12-30",
-      "author": "Kieran Klaassen"
-    },
-    {
-      "sha": "30b8134",
-      "message": "fix(peer-job-runner): stop killing unrelated processes on Windows (#2294)",
-      "date": "2026-12-30",
+      "sha": "107d7a7",
+      "message": "fix(skills): honor standing instructions on branch, push, and browser (#2081)",
+      "date": "2027-01-01",
       "author": "Trevin Chow"
     },
     {
-      "sha": "e1d6c3d",
-      "message": "docs(ce-setup): show how to turn unwritten principles into a pack (#2293)",
-      "date": "2026-12-30",
-      "author": "Trevin Chow"
+      "sha": "6320848",
+      "message": "fix(research): dispatch evidence-gathering subagents on the mid tier (#1783)",
+      "date": "2027-01-01",
+      "author": "Giuseppe Bisemi"
     },
     {
-      "sha": "8470ac3",
-      "message": "refactor(ce-work): review and ship with less than half the instructions (#2291)",
-      "date": "2026-12-30",
-      "author": "Trevin Chow"
+      "sha": "54871e8",
+      "message": "fix(ce-polish,ce-test-browser): ignore ports from unrelated package.json scripts (#2302)",
+      "date": "2027-01-01",
+      "author": "Asadulelah"
     },
     {
-      "sha": "9f8bbff",
-      "message": "fix(lfg): apply an implementation model to bug fixes too (#2292)",
-      "date": "2026-12-30",
-      "author": "Trevin Chow"
+      "sha": "ef74e1c",
+      "message": "fix(ce-simplify-code): apply reviewer prompts during inline reviews (#2298)",
+      "date": "2027-01-01",
+      "author": "Ivan Magda"
     },
     {
-      "sha": "0b415a7",
-      "message": "fix(ce-pov): follow the team's Compound Pack rules when making a recommendation (#2290)",
-      "date": "2026-12-30",
-      "author": "Trevin Chow"
-    },
-    {
-      "sha": "9dcccca",
-      "message": "refactor(ce-work): build plans faster with less than half the instructions (#2289)",
-      "date": "2026-12-29",
-      "author": "Trevin Chow"
-    },
-    {
-      "sha": "40111d3",
-      "message": "refactor(skills): retire ce-commit and ce-worktree (#2284)",
-      "date": "2026-12-29",
-      "author": "Trevin Chow"
+      "sha": "f592ce8",
+      "message": "fix(ce-retro): recover Claude sessions from removed worktrees (#2286)",
+      "date": "2027-01-01",
+      "author": "Ivan Magda"
     }
   ],
   "Eyadkelleh--awesome-claude-skills-security": [
@@ -877,6 +877,36 @@
   ],
   "Imbad0202--academic-research-skills": [
     {
+      "sha": "a0bea6a",
+      "message": "docs(academic-paper): add the APA 7 bibliography command and the Chinese equal-contribution text (#1184 item 58) (#1427)",
+      "date": "2027-01-02",
+      "author": "TEACH"
+    },
+    {
+      "sha": "6ef2827",
+      "message": "docs(adapters): clarify Obsidian Convention A requires a citekey key (#1184 item 81) (#1423)",
+      "date": "2027-01-02",
+      "author": "XuJian"
+    },
+    {
+      "sha": "65b311b",
+      "message": "test(socratic): pin exploratory early-end probe status rule (#1184 item 67) (#1422)",
+      "date": "2027-01-02",
+      "author": "XuJian"
+    },
+    {
+      "sha": "b9ae9cc",
+      "message": "fix(adapters): preserve U+0085 (NEL) in dump_yaml_stable round-trips (#1421)",
+      "date": "2027-01-02",
+      "author": "XuJian"
+    },
+    {
+      "sha": "a4a7ad1",
+      "message": "fix(evals): match role-count arms to repeated solo calls (#1418)",
+      "date": "2027-01-02",
+      "author": "Jeongseung Lee"
+    },
+    {
       "sha": "4c01450",
       "message": "fix(adapters): ignore fenced examples when reading Obsidian metadata (#1416)",
       "date": "2027-01-01",
@@ -904,36 +934,6 @@
       "sha": "bc1c115",
       "message": "fix(obsidian): bound Convention B line regexes to splitlines breaks (#1410)",
       "date": "2027-01-01",
-      "author": "Dillon Rodriguez"
-    },
-    {
-      "sha": "9fe6657",
-      "message": "Score valid PARTIAL verdicts consistently in claim calibration (#1409)",
-      "date": "2027-01-01",
-      "author": "Dillon Rodriguez"
-    },
-    {
-      "sha": "d67623a",
-      "message": "docs: explain how the claim-audit gold set grew from 20 to 25 tuples (#1407)",
-      "date": "2026-12-31",
-      "author": "yanglqangela"
-    },
-    {
-      "sha": "b5cc1b1",
-      "message": "fix(sr-screener): strip only HTML tags in norm_title so comparison operands stay distinct (#1404)",
-      "date": "2026-12-31",
-      "author": "zhengqiuyang"
-    },
-    {
-      "sha": "16a97a3",
-      "message": "fix(adapters): restrict Obsidian Convention B field regexes to a single line (#1403)",
-      "date": "2026-12-31",
-      "author": "zhengqiuyang"
-    },
-    {
-      "sha": "7be42bf",
-      "message": "test(adapters): tighten folder_scan collision and space-URI tests (#1406)",
-      "date": "2026-12-31",
       "author": "Dillon Rodriguez"
     }
   ],
@@ -1949,6 +1949,12 @@
   ],
   "conorbronsdon--avoid-ai-writing": [
     {
+      "sha": "48cd2aa",
+      "message": "build(deps): bump actions/setup-node (#676)",
+      "date": "2027-01-01",
+      "author": "dependabot[bot]"
+    },
+    {
       "sha": "7ded79e",
       "message": "docs: link Brazilian Portuguese adaptation in Community / Multilingual (#675)",
       "date": "2026-12-31",
@@ -1999,12 +2005,6 @@
     {
       "sha": "6b579c1",
       "message": "fix(validate): pair backticks across wrapped lines (#668)",
-      "date": "2026-12-31",
-      "author": "Conor Bronsdon"
-    },
-    {
-      "sha": "451924e",
-      "message": "Make every justified cut in the first editing pass (#660)",
       "date": "2026-12-31",
       "author": "Conor Bronsdon"
     }
@@ -4471,63 +4471,63 @@
   ],
   "asklokesh--claudeskill-loki-mode": [
     {
-      "sha": "0bb547e",
-      "message": "release: v13.150.0",
-      "date": "2027-01-01",
+      "sha": "714fde9",
+      "message": "Merge pull request #1399 from asklokesh/test/registration-readiness",
+      "date": "2027-01-02",
+      "author": "Lokesh Mure"
+    },
+    {
+      "sha": "f2ebe21",
+      "message": "release: v13.156.0",
+      "date": "2027-01-02",
       "author": "asklokesh"
     },
     {
-      "sha": "cd63219",
-      "message": "The review session uses the five minute cache, and the checker never names a built file in a check's command",
-      "date": "2027-01-01",
+      "sha": "38c10a7",
+      "message": "Run isolated queue scenarios under a shared deadline and measure Hub latency separately",
+      "date": "2027-01-02",
       "author": "asklokesh"
     },
     {
-      "sha": "80c93d2",
-      "message": "release: v13.149.0",
-      "date": "2026-12-31",
+      "sha": "18f43b7",
+      "message": "Exercise application name and YAML in the Hub field registry",
+      "date": "2027-01-02",
       "author": "asklokesh"
     },
     {
-      "sha": "d6561e7",
-      "message": "The generated docs are up to date",
-      "date": "2026-12-31",
+      "sha": "c87bc5e",
+      "message": "Require evidence before attributing a run stop to a person in RR1",
+      "date": "2027-01-02",
       "author": "asklokesh"
     },
     {
-      "sha": "779672e",
-      "message": "Merge remote-tracking branch 'origin/main' into rel-r150",
-      "date": "2026-12-31",
+      "sha": "3a53039",
+      "message": "Isolate registration readiness by signal in the GitHub App test",
+      "date": "2027-01-02",
       "author": "asklokesh"
     },
     {
-      "sha": "19564ef",
-      "message": "Close a finished issue from the terminal or the Hub, read merged work fairly, and keep the Hub's copy before an upgrade ",
-      "date": "2026-12-31",
+      "sha": "bb66d48",
+      "message": "Run pinned agents in the built image and align CLI settings and summaries",
+      "date": "2027-01-02",
       "author": "asklokesh"
     },
     {
-      "sha": "94015a0",
-      "message": "README: open with what Loki Mode is for and what each result means",
-      "date": "2026-12-31",
+      "sha": "05e9153",
+      "message": "Apply the same Linux isolation setting to every provider fixture",
+      "date": "2027-01-02",
       "author": "asklokesh"
     },
     {
-      "sha": "e0e4870",
-      "message": "release: v13.148.0",
-      "date": "2026-12-31",
+      "sha": "37f2bce",
+      "message": "Inventory tracked and untracked files together and count the external stop assertion",
+      "date": "2027-01-02",
       "author": "asklokesh"
     },
     {
-      "sha": "6dde23d",
-      "message": "Run the written cases on merging, shared workflows and pull request checks, and repair what failed (#1395)",
-      "date": "2026-12-31",
-      "author": "asklokesh"
-    },
-    {
-      "sha": "16de6d9",
-      "message": "Delivery: a fast authority check, and an identical observation retry restores its receipt (#1392)",
-      "date": "2026-12-31",
+      "sha": "52d6c58",
+      "message": "Avoid racing Git in comparison fixtures and clarify duplicate inputs and replaced sources",
+      "date": "2027-01-02",
       "author": "asklokesh"
     }
   ],
@@ -5147,6 +5147,12 @@
   ],
   "jeremylongshore--claude-code-plugins-plus-skills": [
     {
+      "sha": "6903d2e",
+      "message": "content(blog): dual-publish docker-exit-code-0-process-oomkilled to tonsofskills.com/blog",
+      "date": "2027-01-02",
+      "author": "Jeremy Longshore"
+    },
+    {
       "sha": "53c3df7",
       "message": "content(blog): dual-publish python-runs-old-code-stale-pyc-pycache to tonsofskills.com/blog",
       "date": "2027-01-01",
@@ -5199,74 +5205,68 @@
       "message": "fix(ci-infra): check release signatures against the workflow that signs them [skip auto-bump] (#2047)",
       "date": "2026-12-28",
       "author": "intentsolutions.io"
-    },
-    {
-      "sha": "f43b28f",
-      "message": "content(blog): replace a hard tab that fails the markdown check",
-      "date": "2026-12-28",
-      "author": "Jeremy Longshore"
     }
   ],
   "rohitg00--awesome-claude-code-toolkit": [
     {
-      "sha": "bee1b18",
-      "message": "Merge PR #1596: Add Saavos website chatbot MCP config",
-      "date": "2026-12-30",
-      "author": "Rohit  Ghumare"
+      "sha": "95aa41a",
+      "message": "Merge PR #1836: Add Vibe Coders Club to Resources",
+      "date": "2027-01-01",
+      "author": "rohitg00"
     },
     {
-      "sha": "2f1ef04",
-      "message": "Merge PR #1725: Add PobBot to Companion Apps & GUIs",
-      "date": "2026-12-30",
-      "author": "Rohit  Ghumare"
+      "sha": "6ca48bd",
+      "message": "Merge PR #1796: Add These Guys Know AI Coding Harnesses & Benchmarks to Resources",
+      "date": "2027-01-01",
+      "author": "rohitg00"
     },
     {
-      "sha": "a68fccb",
-      "message": "Merge PR #1660: Add Godbot to Companion Apps & GUIs",
-      "date": "2026-12-30",
-      "author": "Rohit  Ghumare"
+      "sha": "f743727",
+      "message": "Merge PR #1845: Add App Ideas MCP config (AppOpportunity)",
+      "date": "2027-01-01",
+      "author": "rohitg00"
     },
     {
-      "sha": "16cc844",
-      "message": "Merge PR #1618: Add affiliate-program-skills to Community Skills",
-      "date": "2026-12-30",
-      "author": "Rohit  Ghumare"
+      "sha": "e8295f5",
+      "message": "Merge PR #1827: Add GenMagic hosted MCP config for AI video, image, voice, and music generation",
+      "date": "2027-01-01",
+      "author": "rohitg00"
     },
     {
-      "sha": "bbf349c",
-      "message": "Merge PR #1600: Add botfeed to Community Skills",
-      "date": "2026-12-30",
-      "author": "Rohit  Ghumare"
+      "sha": "1b80d9c",
+      "message": "Merge PR #1874: Add MarketScope MCP config",
+      "date": "2027-01-01",
+      "author": "rohitg00"
     },
     {
-      "sha": "4cf8c25",
-      "message": "Merge PR #1425: Add ramen-memory to All Plugins",
-      "date": "2026-12-30",
-      "author": "Rohit  Ghumare"
+      "sha": "b346312",
+      "message": "Merge PR #1870: Add Stepthrough MCP config",
+      "date": "2027-01-01",
+      "author": "rohitg00"
     },
     {
-      "sha": "0cbfaac",
-      "message": "Merge PR #1629: Add callmedoe to All Plugins",
-      "date": "2026-12-30",
-      "author": "Rohit  Ghumare"
+      "sha": "5171cf1",
+      "message": "Merge PR #1867: Add LeanTab to MCP Configs",
+      "date": "2027-01-01",
+      "author": "rohitg00"
     },
     {
-      "sha": "54f0772",
-      "message": "Merge PR #1575: Add agents-md-appsec-starter",
-      "date": "2026-12-30",
-      "author": "Rohit  Ghumare"
+      "sha": "7a2db2d",
+      "message": "Merge PR #1855: Add giftback MCP config",
+      "date": "2027-01-01",
+      "author": "rohitg00"
     },
     {
-      "sha": "f03e8ba",
-      "message": "Merge PR #1491: Add agentcv-blueprints to Templates",
-      "date": "2026-12-30",
-      "author": "Rohit  Ghumare"
+      "sha": "2f8a4f0",
+      "message": "Merge PR #1837: Add Utah Group Chats hosted MCP config",
+      "date": "2027-01-01",
+      "author": "rohitg00"
     },
     {
-      "sha": "5d1a360",
-      "message": "Merge PR #1682: Add claude-code-plugin-template to Templates",
-      "date": "2026-12-30",
-      "author": "Rohit  Ghumare"
+      "sha": "ae2f7ff",
+      "message": "Merge PR #1832: Add Findadomain.name MCP config",
+      "date": "2027-01-01",
+      "author": "rohitg00"
     }
   ],
   "daymade--claude-code-skills": [
@@ -5395,62 +5395,62 @@
   ],
   "affaan-m--everything-claude-code": [
     {
+      "sha": "e5e497c",
+      "message": "Merge pull request #4590 from affaan-m/integrate-desktop-notify-markup",
+      "date": "2027-01-02",
+      "author": "haelyra"
+    },
+    {
+      "sha": "88adfc3",
+      "message": "Merge main into integrate-desktop-notify-markup",
+      "date": "2027-01-02",
+      "author": "haelyra"
+    },
+    {
+      "sha": "f6d4705",
+      "message": "fix(worktrees): keep locked worktrees out of cleanup plans (#4686)",
+      "date": "2027-01-02",
+      "author": "\u5f20\u667a\u535a"
+    },
+    {
+      "sha": "59f89e5",
+      "message": "fix(lib): normalize unbracketed IPv6 hosts in buildAllowedHostnames (#4682)",
+      "date": "2027-01-02",
+      "author": "\u5f20\u667a\u535a"
+    },
+    {
+      "sha": "69baee7",
+      "message": "fix(orchestration): look up plan sessions by the name the orchestrator uses (#4537)",
+      "date": "2027-01-02",
+      "author": "mmoore950"
+    },
+    {
+      "sha": "0c45ed8",
+      "message": "fix(hooks): stop the dev server from killing the user's tmux session (#4560)",
+      "date": "2027-01-02",
+      "author": "Hicham Benamara"
+    },
+    {
+      "sha": "b8c2d82",
+      "message": "fix(sessions): resolve saved aliases when inspecting a Claude session (#4662)",
+      "date": "2027-01-02",
+      "author": "Ibrahim Elkamali"
+    },
+    {
+      "sha": "d2ea884",
+      "message": "ci: allow coverage jobs to finish (#4683)",
+      "date": "2027-01-01",
+      "author": "haelyra"
+    },
+    {
       "sha": "72d0fe2",
       "message": "Merge pull request #4626 from affaan-m/maintainer/context-discovery-listing",
       "date": "2027-01-01",
       "author": "haelyra"
     },
     {
-      "sha": "786797c",
-      "message": "test(context): clean up synced fixture formatting",
-      "date": "2027-01-01",
-      "author": "haelyra"
-    },
-    {
-      "sha": "13cd7e6",
-      "message": "Merge main into maintainer/context-discovery-listing",
-      "date": "2027-01-01",
-      "author": "haelyra"
-    },
-    {
-      "sha": "8992e13",
-      "message": "test(context): anchor Latin-1 fixture insertion",
-      "date": "2027-01-01",
-      "author": "haelyra"
-    },
-    {
-      "sha": "229a81a",
-      "message": "Merge pull request #4675 from affaan-m/stewardship/audio-state-work-items",
-      "date": "2027-01-01",
-      "author": "haelyra"
-    },
-    {
-      "sha": "5f4c295",
-      "message": "fix(hooks): return PostToolUse warnings as additionalContext (#4645)",
-      "date": "2027-01-01",
-      "author": "Akshit Gupta"
-    },
-    {
-      "sha": "3b1d096",
-      "message": "fix(claw): keep reply text after a horizontal rule (#4535)",
-      "date": "2027-01-01",
-      "author": "mmoore950"
-    },
-    {
-      "sha": "e6f428a",
-      "message": "chore: preserve trigger manifest formatting",
-      "date": "2027-01-01",
-      "author": "haelyra"
-    },
-    {
-      "sha": "3a3f79e",
-      "message": "fix: keep bypass out of audio recall comparisons",
-      "date": "2027-01-01",
-      "author": "haelyra"
-    },
-    {
-      "sha": "afc749a",
-      "message": "fix: report unverified work item closures",
+      "sha": "d01cd7c",
+      "message": "Merge main into integrate-desktop-notify-markup",
       "date": "2027-01-01",
       "author": "haelyra"
     }
@@ -5519,63 +5519,63 @@
   ],
   "shanraisshan--claude-code-best-practice": [
     {
-      "sha": "7e48172",
+      "sha": "75efbc5",
       "message": "Update Last Updated badge in subagents report",
-      "date": "2027-01-01",
+      "date": "2027-01-02",
       "author": "Claude"
     },
     {
-      "sha": "9f35ce3",
-      "message": "Append 2027-01-01 subagents drift check entry to changelog",
-      "date": "2027-01-01",
+      "sha": "83fc074",
+      "message": "Add 2027-01-02 subagents drift check entry to changelog",
+      "date": "2027-01-02",
       "author": "Claude"
     },
     {
-      "sha": "0c0bc3c",
-      "message": "Add 2027-01-01 no-drift entry to claude-commands changelog",
-      "date": "2027-01-01",
+      "sha": "c3012d6",
+      "message": "Bump Last Updated badge in commands report to Jan 02, 2027",
+      "date": "2027-01-02",
       "author": "Claude"
     },
     {
-      "sha": "9dcb8c2",
-      "message": "Update Last Updated badge in claude-commands report",
-      "date": "2027-01-01",
+      "sha": "8739252",
+      "message": "Append 2027-01-02 no-drift run to commands report changelog",
+      "date": "2027-01-02",
       "author": "Claude"
     },
     {
-      "sha": "dfd8377",
-      "message": "Update Last Updated badge in claude-skills report to Jan 01, 2027",
-      "date": "2027-01-01",
+      "sha": "91dc9ac",
+      "message": "docs(skills): update Last Updated badge to Jan 02, 2027",
+      "date": "2027-01-02",
       "author": "Claude"
     },
     {
-      "sha": "4f99256",
-      "message": "Add 2027-01-01 skills drift changelog entry (no drift, 11 items ON HOLD)",
-      "date": "2027-01-01",
+      "sha": "9c10c40",
+      "message": "docs(changelog): add 2027-01-02 skills drift check entry (no drift)",
+      "date": "2027-01-02",
       "author": "Claude"
     },
     {
-      "sha": "923a89c",
-      "message": "chore(readme): bump Last Updated badge to Jan 01, 2027 9:36 AM PKT",
-      "date": "2027-01-01",
+      "sha": "5211d65",
+      "message": "chore(readme): bump Last Updated badge to Jan 02, 2027 9:35 AM PKT",
+      "date": "2027-01-02",
       "author": "Claude"
     },
     {
-      "sha": "6888d0f",
-      "message": "chore(changelog): append daily CONCEPTS drift-check entry for 2027-01-01",
-      "date": "2027-01-01",
+      "sha": "18812ae",
+      "message": "chore(concepts): append 2027-01-02 daily drift-check changelog entry",
+      "date": "2027-01-02",
       "author": "Claude"
     },
     {
-      "sha": "cd4040e",
-      "message": "Add development workflows changelog entry for 2027-01-01",
-      "date": "2027-01-01",
+      "sha": "1e6e9c8",
+      "message": "Append 2027-01-02 development-workflows changelog entry",
+      "date": "2027-01-02",
       "author": "Claude Routine"
     },
     {
-      "sha": "d32da49",
-      "message": "Update development workflows stars and last-updated badge (2027-01-01)",
-      "date": "2027-01-01",
+      "sha": "6d788f0",
+      "message": "Update DEVELOPMENT WORKFLOWS: mattpocock/skills stars 364k \u2192 365k, refresh badge",
+      "date": "2027-01-02",
       "author": "Claude Routine"
     }
   ],
@@ -5643,6 +5643,54 @@
   ],
   "hesreallyhim--awesome-claude-code": [
     {
+      "sha": "e353f90",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2027-01-02",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "1ed30da",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2027-01-02",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "d83ca71",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2027-01-02",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "5fabde6",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2027-01-02",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "bcd0d41",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2027-01-02",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "2a68b17",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2027-01-01",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "4d16741",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2027-01-01",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "1f97272",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2027-01-01",
+      "author": "github-actions[bot]"
+    },
+    {
       "sha": "3e8bac0",
       "message": "chore: update repo ticker data and SVGs [skip ci]",
       "date": "2027-01-01",
@@ -5652,54 +5700,6 @@
       "sha": "103fd71",
       "message": "chore: update repo ticker data and SVGs [skip ci]",
       "date": "2027-01-01",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "fac4744",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2027-01-01",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "c705d7a",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2027-01-01",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "faf2f52",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2027-01-01",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "fa50444",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-31",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "d5b999c",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-31",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "413ecef",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-31",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "cda9229",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-31",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "181ecb0",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-31",
       "author": "github-actions[bot]"
     }
   ],
